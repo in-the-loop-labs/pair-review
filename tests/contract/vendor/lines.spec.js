@@ -128,7 +128,7 @@ test('F34: from 1.7 a line longer than tokenizeMaxLineLength is cut, with a "Sho
   // the same option also cuts the line. The bridge keeps the limit (1000)
   // and answers Infinity for `DiffHunksRenderer.prototype.getLineCutLength`;
   // 0 would draw the line whole but tokenize every line however long (ledger
-  // H188: a worker busy for a minute on a minified line of 20,000
+  // H191: a worker busy for a minute on a minified line of 20,000
   // characters). The line is the one of E2E diff-render.spec.js "a very long
   // line wraps".
   const page = await harness.open();

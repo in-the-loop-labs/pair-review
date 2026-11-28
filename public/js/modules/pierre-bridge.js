@@ -494,7 +494,7 @@
      * Switching the option off (0) draws lines whole but has the highlighter
      * tokenize them all: a minified line of 20,000 characters keeps a worker
      * busy for about 60 s, one of 200,000 for more than 90 s (contract
-     * harness, ledger H188), while the application highlights a patch of up
+     * harness, ledger H191), while the application highlights a patch of up
      * to 300 KB. So the limit stays 1000 and the cut alone is switched off:
      * the row renderer's `getLineCutLength`, which the cut asks for its
      * length (at layout and at render), answers Infinity, as it does itself
