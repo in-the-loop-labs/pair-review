@@ -17,17 +17,18 @@ import { test, expect } from '../harness/contract-test.js';
 
 /** The one message the vendor logs when worker initialization times out. */
 const INIT_TIMEOUT_ERROR = /WorkerPoolManager: worker initialization timed out after \d+ms/;
+const ALL_SLOTS_FAILED_ERROR = /WorkerPoolManager: all \d+ worker slots failed/;
 
 /** Frames between "rows are in the DOM" and "rows are highlighted" for one item. */
-async function highlightProfile(page, { pool, workerUrl, poolExtra }) {
-  return page.evaluate(async ({ pool, workerUrl, poolExtra }) => {
+async function highlightProfile(page, { pool, workerUrl, poolExtra, poolSize }) {
+  return page.evaluate(async ({ pool, workerUrl, poolExtra, poolSize }) => {
     const H = window.H;
     const { roles } = H.workload;
     // 20,000 added lines: the whole file is in the patch and is tokenized as one job.
     const T = roles.hugeAdded;
     H.parse({});
     H.buildItems({ only: [T] });
-    if (pool) H.createPool({ workerUrl, extra: poolExtra, onWorkerError: true });
+    if (pool) H.createPool({ workerUrl, poolSize, extra: poolExtra, onWorkerError: true });
     H.create({ ...H.APP_OPTIONS }, H.APP_CALLBACKS, { pool });
     const codeView = H.cv;
     H.cv.setItems(H.items);
@@ -50,7 +51,7 @@ async function highlightProfile(page, { pool, workerUrl, poolExtra }) {
       clean: H.auditClean(),
       orphans: H.orphanHosts(),
     };
-  }, { pool, workerUrl, poolExtra });
+  }, { pool, workerUrl, poolExtra, poolSize });
 }
 
 test('F18: with the pool a 20,000-line file is highlighted off the main thread; without it the main thread does it in one task', async ({ harness }) => {
@@ -89,12 +90,16 @@ test('F18: a worker script that fails to load falls back to main-thread renderin
   expect(result.orphans).toBe(0);
 });
 
-test('G7: a worker that never answers falls back after workerInitializationTimeout', async ({ harness }) => {
-  // The timeout is shortened to keep the test quick; the app passes 15000.
+for (const poolSize of [1, 2]) {
+test(`G7: a worker that never answers falls back after workerInitializationTimeout (pool of ${poolSize})`, async ({ harness }) => {
+  // The timeout is shortened to keep the test quick; the app passes 15000,
+  // and a pool of 1 or 2 workers (PierreBridge._createWorkerManager: half the
+  // cores, at most 2).
   const page = await harness.open();
-  harness.allowErrors(page, INIT_TIMEOUT_ERROR);
+  harness.allowErrors(page, poolSize === 1 ? INIT_TIMEOUT_ERROR : ALL_SLOTS_FAILED_ERROR);
   const result = await highlightProfile(page, {
     pool: true,
+    poolSize,
     workerUrl: '/worker/silent.js',
     poolExtra: { workerInitializationTimeout: 500 },
   });
@@ -105,19 +110,27 @@ test('G7: a worker that never answers falls back after workerInitializationTimeo
   expect(result.stats.workersFailed).toBe(true);
   // No error event: the script loaded. The vendor's timeout is the only signal.
   expect(result.workerErrorEvents).toBe(0);
-  // It is reported with exactly one console.error. The E2E console guard must
-  // expect this message in a test that breaks the worker on purpose.
-  expect(harness.errors(page).filter((text) => INIT_TIMEOUT_ERROR.test(text)).length).toBe(1);
+  // It is reported with exactly one console.error: for one worker the
+  // timeout itself, for two (from 1.7) one report of both slots. The E2E
+  // console guard must expect these messages in a test that breaks the
+  // worker on purpose.
+  const errors = harness.errors(page);
+  expect(errors.filter((text) => INIT_TIMEOUT_ERROR.test(text) || ALL_SLOTS_FAILED_ERROR.test(text)).length).toBe(1);
+  expect(errors.filter((text) => (poolSize === 1 ? INIT_TIMEOUT_ERROR : ALL_SLOTS_FAILED_ERROR).test(text)).length).toBe(1);
   expect(result.clean).toBe(true);
-  await harness.record('G7-silent-worker', { stats: result.stats, framesWithPlainRows: result.framesWithPlainRows });
+  await harness.record(`G7-silent-worker-${poolSize}`, { stats: result.stats, framesWithPlainRows: result.framesWithPlainRows });
 });
+}
 
-test('G7: nothing is mounted while the pool is still initializing', async ({ harness }) => {
-  // Depends on it: the timeout the app passes is how long a user with a
-  // broken worker looks at an empty diff pane. The first render pass waits
-  // for the pool whether or not it ever becomes ready.
+test('G7: while the pool is still initializing, items are mounted as plain text; they are highlighted once it has fallen back', async ({ harness }) => {
+  // Depends on it: nothing in the bridge waits for the pool. On 1.6.4 the
+  // first render pass waited for the pool whether or not it ever became
+  // ready, so a user with a broken worker looked at an empty diff pane for
+  // the whole timeout (15 s in the app). From 1.7.2 ("Improved WorkerPool
+  // Initialization Rendering") the rows are there at once, uncoloured.
   const page = await harness.open();
   harness.allowErrors(page, INIT_TIMEOUT_ERROR);
+  harness.allowErrors(page, ALL_SLOTS_FAILED_ERROR);
   const result = await page.evaluate(async () => {
     const H = window.H;
     const { roles } = H.workload;
@@ -128,11 +141,18 @@ test('G7: nothing is mounted while the pool is still initializing', async ({ har
     H.cv.setItems(H.items);
     H.cv.render(true);
     await H.raf(5);
-    const whileWaiting = { mounted: H.mounted().length, state: H.pool.getStats().managerState };
-    const mounted = await H.until(() => H.mounted().length === 2, 30000);
-    return { whileWaiting, mounted: mounted.ok, failed: H.pool.getStats().workersFailed };
+    const whileWaiting = {
+      mounted: H.mounted().length,
+      state: H.pool.getStats().managerState,
+      rows: H.mounted().every((id) => H.shape(id).rows > 0),
+      tokens: H.mounted().reduce((sum, id) => sum + H.shape(id).tokens, 0),
+      clean: H.auditClean(),
+    };
+    const highlighted = await H.until(() => H.mounted().length === 2 && H.mounted().every((id) => H.shape(id).tokens > 0), 30000);
+    return { whileWaiting, highlighted: highlighted.ok, failed: H.pool.getStats().workersFailed, clean: H.auditClean() };
   });
-  expect(result.whileWaiting.mounted).toBe(0);
-  expect(result.mounted).toBe(true);
+  expect(result.whileWaiting).toEqual({ mounted: 2, state: 'initializing', rows: true, tokens: 0, clean: true });
+  expect(result.highlighted).toBe(true);
   expect(result.failed).toBe(true);
+  expect(result.clean).toBe(true);
 });

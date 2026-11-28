@@ -197,8 +197,9 @@ test('F11: a line target set while that line\'s diff swap is pending is not retr
     H.cv.render(true);
     const displayedSync = !!H.findRow(T, target, 'additions');
     // The signal that the swap has landed (what whenLineDisplayed polls): the
-    // instance displays the published metadata and the line is renderable in it.
-    const displayed = await H.until(() => H.instance(T).getRenderedDiff() === merged && H.instance(T).isLineRenderable(target), 30000);
+    // instance displays the published metadata (the bridge then knows the
+    // line from its own data).
+    const displayed = await H.until(() => H.instance(T).getRenderedDiff() === merged, 30000);
     await H.settle(200);
     const row = H.findRow(T, target, 'additions');
     const errorWithoutRetry = row ? +(H.viewportTopOf(row) - center).toFixed(2) : null;

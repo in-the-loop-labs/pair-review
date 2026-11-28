@@ -454,6 +454,40 @@ describe('PierreGutter.createGutterButtons', () => {
     expect(deps.selectLines).toHaveBeenCalledTimes(3);
   });
 
+  it('during a drag the viewer is told where the pointer is before the hovered row is read, once per move', () => {
+    // From @pierre/diffs 1.7 the viewer drops its hover on a move with a
+    // button held; hoverAtPointer puts it back (the bridge dispatches a move
+    // without buttons, which reaches this listener too and is ignored).
+    let row = { lineNumber: 7, side: 'RIGHT' };
+    const order = [];
+    const hoverAtPointer = vi.fn((event) => {
+      order.push(`tell:${event.clientY}`);
+      row = { lineNumber: 9, side: 'RIGHT' };
+      // The move it dispatches comes back to the document listener.
+      document.dispatchEvent(pointer('pointermove', { clientY: event.clientY }));
+    });
+    const { container, deps } = build({
+      getHoveredRow: vi.fn(() => { order.push(`read:${row.lineNumber}`); return row; }),
+      hoverAtPointer,
+    });
+    const comment = container.querySelector('.pierre-comment-btn');
+    comment.dispatchEvent(pointer('pointerdown'));
+    order.length = 0;
+    document.dispatchEvent(pointer('pointermove', { clientY: 120 }));
+    expect(hoverAtPointer).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['tell:120', 'read:9']);
+    expect(deps.selectLines).toHaveBeenCalledTimes(1);
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 9, 'RIGHT');
+    document.dispatchEvent(pointer('pointerup'));
+    // Without the dependency the drag reads the hovered row as before.
+    const plain = build({ getHoveredRow: vi.fn(() => ({ lineNumber: 3, side: 'RIGHT' })) });
+    const button = plain.container.querySelector('.pierre-comment-btn');
+    plain.deps.getHoveredRow.mockReturnValueOnce({ lineNumber: 1, side: 'RIGHT' });
+    button.dispatchEvent(pointer('pointerdown'));
+    document.dispatchEvent(pointer('pointermove'));
+    expect(plain.deps.selectLines).toHaveBeenLastCalledWith(1, 3, 'RIGHT');
+  });
+
   it('a click inside the selected range acts on the range and clears the selection', () => {
     const { container, deps } = build({ getLineSelection: vi.fn(() => ({ start: 5, end: 9, side: 'RIGHT' })) });
     const comment = container.querySelector('.pierre-comment-btn');
