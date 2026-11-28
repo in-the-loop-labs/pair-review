@@ -2078,9 +2078,13 @@ const BASE_CHANGE_KEEPS_CARDS = false;
  */
 const SMALL_CONTEXT_GAP_LINES = 5;
 
-/** The label of a hidden gap of `n` lines of a context file (the viewer's separator). */
+/**
+ * The label of a hidden gap of `n` lines of a context file (the viewer's
+ * separator). From @pierre/diffs 1.7 the count is formatted for the locale
+ * ('en': "1,234 unmodified lines").
+ */
 function contextGapLabel(n) {
-  return `${n} unmodified line${n === 1 ? '' : 's'}`;
+  return `${new Intl.NumberFormat('en').format(n)} unmodified line${n === 1 ? '' : 's'}`;
 }
 
 /**
