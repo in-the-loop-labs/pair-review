@@ -301,6 +301,9 @@
       this._listWriteRunning = false;
       this._afterListWrite = [];
       this._destroyed = false;
+      // The line selection the reader made, from which every selection the
+      // viewer holds is derived (_setSelectionSource).
+      this._selectionSource = null;
       // The ids the page was told are mounted and not yet told are
       // unmounted (id -> how many times): 'unmount' is told only for those.
       this._mountsTold = new Map();
@@ -348,6 +351,7 @@
       this._scrollbarPress = null;
       this._touchY = null;
       this._onReaderScrollInput = (event) => this._noteReaderScrollInput(event);
+      this._onReaderAction = (event) => this._handleReaderAction(event);
       // How often each file's element was drawn, and the press in progress (_handleRootPointerDown).
       this._hostDraws = new WeakMap();
       this._press = null;
@@ -576,6 +580,9 @@
     /** @private */
     _bindRoot() {
       this.root.addEventListener('pointerdown', this._onRootPointerDown, { passive: true });
+      // Before the viewer's own handlers: a gesture that starts with this
+      // press replaces the selection the reader made anyway.
+      this.root.addEventListener('pointerdown', this._onReaderAction, { capture: true, passive: true });
       this.root.addEventListener('click', this._onRootClick, { capture: true, passive: true });
       this.root.addEventListener('contextmenu', this._onRootContextMenu, { capture: true, passive: true });
       this.root.addEventListener('mousedown', this._onRootPressKind, { capture: true, passive: true });
@@ -585,6 +592,7 @@
       this.root.addEventListener('touchmove', this._onReaderScrollInput, { capture: true, passive: true });
       this.root.addEventListener('pointerdown', this._onReaderScrollInput, { capture: true, passive: true });
       document.addEventListener('keydown', this._onReaderScrollInput, { capture: true, passive: true });
+      document.addEventListener('keydown', this._onReaderAction, { capture: true, passive: true });
     }
 
     /** @private */
@@ -742,24 +750,25 @@
             element: props.lineElement,
           });
         },
-        // Every range the viewer reports is cut back at hidden lines before
-        // anything uses it (_cutViewerSelection): the press (a shift-click
-        // extends a selection there), each row the pointer reaches, the
-        // release. The page is told the cut range only.
+        // Every range the viewer reports is the reader's gesture: cut back at
+        // hidden lines and named before anything uses it
+        // (_onViewerSelection): the press (a shift-click extends a selection
+        // there), each row the pointer reaches, the release. The page is
+        // told the derived range only.
         onLineSelectionStart: (range, context) => {
-          this._cutViewerSelection(this._listedRecord(context?.item?.id)?.id, range);
+          this._onViewerSelection(this._listedRecord(context?.item?.id)?.id, range);
         },
         onLineSelectionChange: (range, context) => {
-          this._cutViewerSelection(this._listedRecord(context?.item?.id)?.id, range);
+          this._onViewerSelection(this._listedRecord(context?.item?.id)?.id, range);
         },
         onLineSelected: (range, context) => {
           const record = this._listedRecord(context?.item?.id);
-          const cut = this._cutViewerSelection(record?.id, range);
+          const cut = this._onViewerSelection(record?.id, range);
           if (this._isCurrent(record) && this.options.onLineSelect) this.options.onLineSelect(record.id, cut);
         },
         onLineSelectionEnd: (range, context) => {
           const record = this._listedRecord(context?.item?.id);
-          const cut = this._cutViewerSelection(record?.id, range);
+          const cut = this._onViewerSelection(record?.id, range);
           if (this._isCurrent(record) && this.options.onLineSelectionEnd) this.options.onLineSelectionEnd(record.id, cut);
         },
       };
@@ -800,6 +809,17 @@
     /**
      * Switch every file between unified and split (side-by-side) layout. The
      * viewer keeps the first visible line where it is.
+     *
+     * The viewer keeps its line selection across the switch, as it was
+     * named, and the two layouts draw rows differently (split: an unchanged
+     * line on both sides of its row, a change's n-th deleted and added lines
+     * on one row; unified: an unchanged line once, as a row of the new side,
+     * a change's deleted rows before its added ones). The selection is
+     * derived again from the one the reader made (_deriveSelection), never
+     * from the name the other layout gave it: switching back gives back the
+     * same highlight and name, and a bottom row named on the old side of an
+     * unchanged line, which has no row in unified layout, does not leave the
+     * gutter's buttons nowhere.
      * @param {'unified'|'split'} style
      * @returns {boolean} false for an invalid style
      */
@@ -811,6 +831,8 @@
       if (style === this.diffStyle) return true;
       this.diffStyle = style;
       this._replaceViewerOptions({ diffStyle: style });
+      const id = this._selectionSource?.id ?? this.codeView?.getSelectedLines?.()?.id;
+      if (id != null) this._reapplySelection(id);
       return true;
     }
 
@@ -1036,6 +1058,7 @@
         _splitLayoutQueued: false,
         _trimCheckQueued: false,
         _trimAttempt: null,
+        _selectionDrawQueued: false,
       };
       if (kind === 'context') {
         record.upgraded = true;
@@ -1590,10 +1613,18 @@
       } else if (view.scrollTop > 0) {
         this.root.scrollTop = view.scrollTop;
       }
-      if (selection && selection.id != null && this._listed.has(selection.id)) {
-        // The file may have another diff now: what it hides is cut off.
-        const range = this._cutForList(selection.id, selection.range);
-        if (range) this.codeView.setSelectedLines(range === selection.range ? selection : { id: selection.id, range });
+      // The file may have another diff now: the selection is derived from
+      // the one the reader made, against it (what it hides is not selected,
+      // and is selected again once the file shows it, _setSelectionSource).
+      // The viewer dropped its selection with the old list.
+      if (selection && selection.id != null && this._selectionSource?.id !== selection.id) {
+        this._setSelectionSource(selection.id, selection.range);
+      }
+      const source = this._selectionSource;
+      if (source && this._listed.has(source.id)) {
+        this._applySelection(source.id, { notify: true, force: true });
+      } else if (source) {
+        this._selectionSource = null;
       }
       if (focus && focus.element.isConnected && document.activeElement !== focus.element) {
         focus.element.focus({ preventScroll: true });
@@ -1630,9 +1661,8 @@
       record.version++;
       this.codeView.updateItem({ ...item, ...this._itemFor(record) });
       // The viewer put its selection back on the new diff without a
-      // callback (CodeView syncSelection); what the new diff hides is cut.
-      const selection = this.codeView.getSelectedLines?.();
-      if (selection?.id === id && selection.range) this._cutViewerSelection(id, selection.range);
+      // callback (CodeView syncSelection): derived again for the new diff.
+      this._reapplySelection(id);
       this._requestFlush();
       return true;
     }
@@ -1755,7 +1785,7 @@
           getHoveredRow: () => this.getHoveredRow(id),
           getLineSelection: () => this.getLineSelection(id),
           clearLineSelection: () => this.clearLineSelection(id),
-          selectLines: (start, end, side) => this.selectLines(id, start, end, side),
+          selectLines: (start, end, side, endSide) => this.selectLines(id, start, end, side, endSide),
           onChatClick: this.options.onChatClick
             ? (line, side, target) => this.options.onChatClick(id, line, side, target)
             : null,
@@ -1812,7 +1842,24 @@
       this._queueHoverRestore(id);
       this._queueTrimmedCardCheck(record);
       this._queueEndHoldLook();
+      if (this._selectionSource?.id === id) this._queueSelectionAfterDraw(record);
       this._notifyLifecycle(record, phase);
+    }
+
+    /**
+     * After a draw of the file the selection is in: the diff drawn may be
+     * a new one (F28: the diff of the contents is drawn once highlighted),
+     * which shows more of the selection the reader made, or less. Once the
+     * pass is over (the next frame; never inside a viewer callback).
+     * @private
+     */
+    _queueSelectionAfterDraw(record) {
+      if (record._selectionDrawQueued) return;
+      record._selectionDrawQueued = true;
+      schedule(() => {
+        record._selectionDrawQueued = false;
+        if (this._selectionSource?.id === record.id) this._applySelection(record.id);
+      });
     }
 
     /**
@@ -2681,8 +2728,23 @@
     /**
      * The line selection, when it is in this file. The viewer has one
      * selection for the whole pane.
+     *
+     * Derived from the selection the reader made (_selectionSource) for the
+     * layout and the diff drawn now (_nameRange). Named in one side's
+     * numbers (`start` <= `end`, both on `side`) whenever that side has a
+     * line on the first and on the last highlighted row: that range is what
+     * the gutter's + opens a form for and what the form posts, and the rows
+     * between are the rows the viewer highlights. `buttonRow` is there when
+     * the row the gutter's buttons sit on is named on the other side (unified
+     * layout draws an unchanged line as a row of the new side only). A
+     * selection no one side's numbers can name is answered with `endSide`:
+     * `start` and `side` are its top row, `end` and `endSide` its bottom row,
+     * each in its own side's numbers; the gutter's buttons then
+     * act on the one row they sit on, as main's did for every range that was
+     * not drawn downward on one side (PierreGutter.resolveClickTarget).
      * @param {string} fileName
-     * @returns {{start: number, end: number, side: string}|null}
+     * @returns {{start: number, end: number, side: string, endSide?: string,
+     *   buttonRow?: {lineNumber: number, side: string}}|null}
      */
     getLineSelection(fileName) {
       const record = this._record(fileName);
@@ -2690,12 +2752,8 @@
       // is in the file it replaced.
       const selection = this._isListed(record) ? this.codeView?.getSelectedLines?.() : null;
       if (!selection || selection.id !== record.id || !selection.range) return null;
-      // The bridge keeps the viewer's selection cut (_cutViewerSelection);
-      // asked again here so that no reader ever gets a hidden line.
-      const range = this._cutForList(record.id, selection.range);
-      if (!range) return null;
-      const { start, end, side } = range;
-      return { start: Math.min(start, end), end: Math.max(start, end), side: this._appSide(record, side) };
+      const source = this._selectionSource?.id === record.id ? this._selectionSource.range : selection.range;
+      return this._deriveSelection(record.id, source)?.name || null;
     }
 
     /**
@@ -2709,8 +2767,8 @@
      * the other: an end in the other column is cut at that column's run.
      * A diff where a run has lines on one side only (hunks without context
      * lines; neither GitHub's patches nor the local diff make them) keeps
-     * the one line the gesture started on. A cut end is the run's first or
-     * last row, named as _addressCutEnd says.
+     * the one line the gesture started on. The cut end stays in its own
+     * side's numbers; _nameRange names the range.
      * @param {Object} record
      * @param {Object} metadata - the diff the range is a range of
      * @param {{start: number, end: number, side?: string, endSide?: string}|null} range
@@ -2740,67 +2798,112 @@
         run = other[index];
       }
       const end = Math.min(Math.max(range.end, run.startLine), run.endLine);
-      return end === range.end ? range : this._addressCutEnd(record, metadata, range, end);
+      return end === range.end ? range : { ...range, end };
     }
 
     /**
-     * The range cut at `end`, a boundary row of the run, with that row named
-     * on the side the viewer and the page can use. The row is normally an
-     * unchanged line (a hunk's context or a line drawn outside the hunks),
-     * which has a number on both sides, and is named:
-     *
-     * - on the side the range started on, so that the whole range is in one
-     *   side's numbers: getLineSelection answers `start` and `end` under the
-     *   start's side, and an end left in the other side's numbers names
-     *   another line wherever old and new numbers differ (a comment on new
-     *   64 up to the old 56 would post new 56-64, three hidden lines);
-     * - except in unified layout for a range that started on a deleted row
-     *   and is cut at its bottom: unified layout draws an unchanged line
-     *   once, as an additions row, and the viewer places the gutter's
-     *   buttons on the bottom row of a selection by that row's own side
-     *   (InteractionManager.targetForSelectionPoint); named on the deletions
-     *   side, the row is found by its index and highlighted, but no button
-     *   is placed on it, nor, while the selection lasts, on any other row of
-     *   the file. Named on the additions side, it is what the viewer reports
-     *   for a release on that row.
-     *
-     * A boundary row that is not an unchanged line (a run that ends in a
-     * change; no patch GitHub or the local diff makes has one next to
-     * hidden lines) keeps the side it was cut on.
-     * @param {Object} record
-     * @param {Object} metadata - the diff the range is a range of
-     * @param {{start: number, end: number, side?: string, endSide?: string}} range
-     * @param {number} end - the boundary row, on the side the range ends on
-     * @returns {Object} a copy of `range`
+     * The selection the reader made, as the present layout and the diff
+     * drawn now show it: cut at hidden lines (_cutForList) and named
+     * (_nameRange). Context files are one-sided: their range is only cut.
+     * @param {string} id
+     * @param {Object|null} source - a viewer range: the line a gesture
+     *   started on as `start`/`side`, its other end as `end`/`endSide`
+     * @returns {{viewer: Object, name: Object|null}|null} the range the
+     *   viewer is to hold and what getLineSelection answers; null when its
+     *   first line is not shown
      * @private
      */
-    _addressCutEnd(record, metadata, range, end) {
-      const cut = { ...range, end };
-      if (record.kind === 'context') return cut;
-      const startSide = PierreBridge.toPierreSide(range.side || 'additions');
-      const endSide = PierreBridge.toPierreSide(range.endSide || range.side || 'additions');
-      const bottom = range.end > end;
-      const named = this.diffStyle !== 'split' && startSide === 'deletions' && bottom ? 'additions' : startSide;
-      if (named === endSide) return cut;
-      const twin = PierreBridge._unchangedTwin(metadata, end, endSide);
-      if (twin == null) return cut;
-      cut.end = twin;
-      if (named === startSide) delete cut.endSide;
-      else cut.endSide = named;
-      return cut;
+    _deriveSelection(id, source) {
+      if (!source) return null;
+      const record = this._listedRecord(id);
+      const item = record ? this.codeView?.getItem?.(id) : null;
+      if (!item) return { viewer: source, name: null };
+      const cut = this._cutForList(id, source);
+      if (!cut) return null;
+      if (record.kind === 'context') {
+        return { viewer: cut, name: { start: Math.min(cut.start, cut.end), end: Math.max(cut.start, cut.end), side: 'RIGHT' } };
+      }
+      return this._nameRange(record, this._drawnDiff(record) || item.fileDiff, cut);
     }
 
     /**
-     * The number on the other side of a line of `metadata` that is
-     * unchanged: in a context block of a hunk, or outside the hunks (hidden
-     * or drawn by an expansion). Null for a deleted or added line.
+     * Name a range so that the highlighted rows, the gutter's buttons, the
+     * form they open and what it posts describe the same lines. The viewer
+     * highlights the rows between a range's two ends by index and puts the
+     * gutter's buttons on the bottom row, found by that row's own side
+     * (InteractionManager.placeUtilityFromSelection -> targetForSelectionPoint;
+     * no buttons when that side has no cell there). The page reads one side's
+     * numbers, so an end left in the other side's numbers named other lines
+     * wherever old and new numbers differ (a drag from new 65 up to old 58,
+     * the row of new 61, posted new 58-65).
+     *
+     * The rows decide, not the direction: the range is named on the side the
+     * gesture started on when that side has a line on its first and on its
+     * last row, otherwise on the other side when that one has; the rows
+     * between are highlighted either way (a range of one side holds the
+     * other side's changed rows between its ends, in both layouts, as on
+     * main). When neither side has a line on both of those rows, the range
+     * keeps its two ends on their sides (H188). Each end of the range the
+     * viewer holds is a cell the layout draws: in unified layout an
+     * unchanged line is drawn once, as a row of the new side, so an end
+     * named on the old side at an unchanged line is that row (and the name
+     * carries `buttonRow` when the buttons sit on it).
+     * @param {Object} record
+     * @param {Object} metadata - the diff drawn (its rows)
+     * @param {Object} range - cut, in the gesture's cells
+     * @returns {{viewer: Object, name: Object}}
+     * @private
+     */
+    _nameRange(record, metadata, range) {
+      const split = this.diffStyle === 'split';
+      const PB = PierreBridge;
+      const fromSide = PB.toPierreSide(range.side || 'additions');
+      const toSide = PB.toPierreSide(range.endSide || range.side || 'additions');
+      const a = PB._drawnCell(metadata, range.start, fromSide, split);
+      const f = PB._drawnCell(metadata, range.end, toSide, split);
+      const endBelow = PB._compareRows(metadata, f, a, split) >= 0;
+      const top = endBelow ? a : f;
+      const bottom = endBelow ? f : a;
+      const appSide = (side) => this._appSide(record, side);
+      const viewerOf = (start, end) => {
+        const viewer = { start: start.line, side: start.side, end: end.line };
+        if (end.side !== start.side) viewer.endSide = end.side;
+        return PB._sameRange(viewer, range) ? range : viewer;
+      };
+      for (const side of [fromSide, fromSide === 'deletions' ? 'additions' : 'deletions']) {
+        if (PB._lineOnRow(metadata, top, side, split) == null || PB._lineOnRow(metadata, bottom, side, split) == null) continue;
+        const start = PB._lineOnRow(metadata, a, side, split);
+        const end = PB._lineOnRow(metadata, f, side, split);
+        const startCell = PB._drawnCell(metadata, start, side, split);
+        const endCell = PB._drawnCell(metadata, end, side, split);
+        const name = { start: Math.min(start, end), end: Math.max(start, end), side: appSide(side) };
+        const button = endBelow ? endCell : startCell;
+        if (button.side !== side) name.buttonRow = { lineNumber: button.line, side: appSide(button.side) };
+        return { viewer: viewerOf(startCell, endCell), name };
+      }
+      // Two-sided: named top row first, whichever end the drag started on.
+      return {
+        viewer: viewerOf(a, f),
+        name: { start: top.line, end: bottom.line, side: appSide(top.side), endSide: appSide(bottom.side) },
+      };
+    }
+
+    /**
+     * Where a line of `metadata` is drawn, read from the hunks. For an
+     * unchanged line (in a context block of a hunk, or outside the hunks:
+     * hidden, or drawn by an expansion), `twin` is its number on the other
+     * side. For a deleted or added line, `change` is the change block it is
+     * in: its index among the block's lines on its side (`offset`), and the
+     * block's first line and line count on the other side (`otherStart`,
+     * `otherCount`; `otherStart` is where the other side's lines of the
+     * block would begin when it has none).
      * @param {Object} metadata
      * @param {number} line
      * @param {string} side - the viewer's side `line` is on
-     * @returns {number|null}
+     * @returns {{twin: number|null, change: {offset: number, otherStart: number, otherCount: number}|null}}
      * @private
      */
-    static _unchangedTwin(metadata, line, side) {
+    static _lineRow(metadata, line, side) {
       const hunks = Array.isArray(metadata?.hunks) ? metadata.hunks : [];
       const from = side === 'deletions' ? 'deletion' : 'addition';
       const to = side === 'deletions' ? 'addition' : 'deletion';
@@ -2812,26 +2915,237 @@
         // A hunk with no line on this side (a new or deleted file: no hidden
         // lines) only moves the numbers after it.
         if (count > 0) {
-          if (line < start) return line + offset;
+          if (line < start) return { twin: line + offset, change: null };
           if (line < start + count) {
             for (const block of hunk.hunkContent || []) {
               const at = start + block[`${from}LineIndex`] - hunk[`${from}LineIndex`];
+              const otherAt = hunk[`${to}Start`] + block[`${to}LineIndex`] - hunk[`${to}LineIndex`];
               if (block.type === 'context') {
-                if (line >= at && line < at + block.lines) {
-                  return hunk[`${to}Start`] + block[`${to}LineIndex`] - hunk[`${to}LineIndex`] + (line - at);
-                }
+                if (line >= at && line < at + block.lines) return { twin: otherAt + (line - at), change: null };
               } else if (line >= at && line < at + block[`${from}s`]) {
-                return null;
+                return { twin: null, change: { offset: line - at, otherStart: otherAt, otherCount: block[`${to}s`] } };
               }
             }
-            return null;
+            return { twin: null, change: null };
           }
         }
         offset += side === 'deletions'
           ? hunk.additionLines - hunk.deletionLines
           : hunk.deletionLines - hunk.additionLines;
       }
-      return line + offset;
+      return { twin: line + offset, change: null };
+    }
+
+    /**
+     * The cell a layout draws for a line: in unified layout an unchanged
+     * line has one row, of the new side; every other cell is its own.
+     * @returns {{line: number, side: string}}
+     * @private
+     */
+    static _drawnCell(metadata, line, side, split) {
+      if (split || side !== 'deletions') return { line, side };
+      const twin = PierreBridge._lineRow(metadata, line, side).twin;
+      return twin == null ? { line, side } : { line: twin, side: 'additions' };
+    }
+
+    /**
+     * The line of `side` on the row of a drawn cell, or null when that side
+     * has none there. Split layout draws the n-th deleted and the n-th added
+     * line of a change on one row, and an unchanged line on both sides of
+     * its row; unified layout draws every row with one cell, and an
+     * unchanged line's row has its number on both sides.
+     * @private
+     */
+    static _lineOnRow(metadata, cell, side, split) {
+      if (cell.side === side) return cell.line;
+      const row = PierreBridge._lineRow(metadata, cell.line, cell.side);
+      if (row.twin != null) return row.twin;
+      const change = row.change;
+      return split && change && change.offset < change.otherCount ? change.otherStart + change.offset : null;
+    }
+
+    /**
+     * The order of two drawn cells' rows: negative when the first is above
+     * the second, 0 on the same row, positive when below. A row is placed by
+     * the new side's number it is drawn at: an unchanged line at its new
+     * number; a change's rows before the unchanged line that follows it, in
+     * split layout its n-th deleted and n-th added line on one row, in
+     * unified layout its deleted lines and then its added lines.
+     * @private
+     */
+    static _compareRows(metadata, cell, otherCell, split) {
+      const key = ({ line, side }) => {
+        const row = PierreBridge._lineRow(metadata, line, side);
+        if (row.twin != null) return [side === 'additions' ? line : row.twin, 1, 0];
+        if (!row.change) return [line, 1, 0];
+        const blockStart = side === 'additions' ? line - row.change.offset : row.change.otherStart;
+        if (split || side === 'deletions') return [blockStart, 0, row.change.offset];
+        return [line, 1, 0];
+      };
+      const a = key(cell);
+      const b = key(otherCell);
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+      return 0;
+    }
+
+    /** Whether two viewer ranges select the same lines (null for none). @private */
+    static _sameRange(a, b) {
+      if (!a || !b) return !a && !b;
+      const side = (r) => PierreBridge.toPierreSide(r.side || 'additions');
+      const endSide = (r) => PierreBridge.toPierreSide(r.endSide || r.side || 'additions');
+      return a.start === b.start && a.end === b.end && side(a) === side(b) && endSide(a) === endSide(b);
+    }
+
+    /**
+     * The selection the reader made is the one source of every selection
+     * the viewer holds (`_selectionSource`: `{id, range, applied}`). `range`
+     * is in the cells of the gesture that made it (the line it started on as
+     * `start`/`side`, the other end as `end`/`endSide`), cut at the lines
+     * that were hidden when it was made; it is never renamed. What the
+     * viewer holds (`applied`) and what getLineSelection answers are derived
+     * from it for the layout and the diff of the moment (_deriveSelection),
+     * so that any number of layout switches gives back exactly the
+     * highlight and the name of the layout it was made in.
+     *
+     * Replaced by a gesture of the reader's (the viewer's selection
+     * callbacks), by selectLines (the gutter's own drag), and by the
+     * viewer's dropping it (a click that ends a one-line selection);
+     * cleared by clearLineSelection. Kept through a list write (a whitespace
+     * toggle or a refresh starts each file from its patch again, which may
+     * show less of it for a while), a content upgrade, a publish and a
+     * layout or theme switch: each derives it again, so lines the file
+     * shows again are selected again. Trimmed to what the file shows now
+     * (_commitSelection) at any later action of the reader's in the pane
+     * that is not passive (a press, a key the pane gets, a comment form
+     * opened or closed, a navigation) and once the file shows all it will:
+     * from then on a line the diff does not show is not selected again.
+     * @private
+     */
+    _setSelectionSource(id, range) {
+      this._selectionSource = range ? { id, range, applied: null } : null;
+    }
+
+    /**
+     * Put the selection derived from the source into the viewer, when that
+     * is not what it holds. A source whose first line is not shown is kept
+     * and the viewer holds nothing.
+     * @param {string} id
+     * @param {{notify?: boolean, force?: boolean}} [options] - `notify`:
+     *   whether the viewer tells the page (a list write's restore does, as
+     *   it always did); `force`: send it even when the viewer seems to hold
+     *   it (a list write: the viewer dropped its selection with the old list)
+     * @returns {Object|null} the derived selection
+     * @private
+     */
+    _applySelection(id, { notify = false, force = false } = {}) {
+      const source = this._selectionSource;
+      if (!source || source.id !== id || !this.codeView) return null;
+      const derived = this._deriveSelection(id, source.range);
+      const now = this.codeView.getSelectedLines?.();
+      if (!derived) {
+        source.applied = null;
+        if (now?.id === id) this.codeView.clearSelectedLines({ notify: false });
+        return null;
+      }
+      // Before the viewer is told: it reports the range back (onLineSelected),
+      // which is then known as the bridge's and not taken for a gesture.
+      source.applied = derived.viewer;
+      if (force || !(now?.id === id && PierreBridge._sameRange(now.range, derived.viewer))) {
+        this.codeView.setSelectedLines({ id, range: derived.viewer }, { notify });
+      }
+      const record = this._listedRecord(id);
+      if (record && this._showsAllItWill(record)) this._commitSelection();
+      return derived;
+    }
+
+    /**
+     * A selection callback of the viewer's: the press, every row the pointer
+     * reaches, the release, and onLineSelected (which also follows a
+     * selection the bridge sent). A range other than the one the bridge put
+     * in the viewer is a gesture: it is cut at what the file shows and
+     * becomes the source. Called after the viewer's own wrapper has made the
+     * range its selection; the derived range replaces it at once, without a
+     * callback (the viewer draws a selection that changed with the pointer
+     * in the next frame and one it is given at once, so the raw range is
+     * never drawn). The pointer's next row is reported from the viewer's
+     * untouched anchor and derived again.
+     * @param {string} id
+     * @param {Object|null} range - the viewer's
+     * @returns {Object|null} the range every consumer is to see
+     * @private
+     */
+    _onViewerSelection(id, range) {
+      if (id == null || !this.codeView) return range;
+      const source = this._selectionSource;
+      if (!range) {
+        if (source?.id === id) this._selectionSource = null;
+        return null;
+      }
+      if (!(source?.id === id && source.applied && PierreBridge._sameRange(source.applied, range))) {
+        const cut = this._cutForList(id, range);
+        if (!cut) {
+          this._selectionSource = null;
+          if (this.codeView.getSelectedLines?.()?.id === id) this.codeView.clearSelectedLines({ notify: false });
+          return null;
+        }
+        this._setSelectionSource(id, cut);
+      }
+      return this._applySelection(id)?.viewer || null;
+    }
+
+    /**
+     * Derive the selection again for the file it is in (a publish, a layout
+     * switch, a draw). A viewer selection the bridge has no source for (it
+     * should not have one) becomes the source as it is.
+     * @private
+     */
+    _reapplySelection(id) {
+      if (!this.codeView) return;
+      if (this._selectionSource?.id !== id) {
+        const now = this.codeView.getSelectedLines?.();
+        if (now?.id !== id || !now.range) return;
+        this._setSelectionSource(id, now.range);
+      }
+      this._applySelection(id);
+    }
+
+    /**
+     * The reader did something else, or the file shows all it will: from
+     * now on the source is what the file shows, and a line it does not show
+     * is not selected again when the file shows it later.
+     * @private
+     */
+    _commitSelection() {
+      const source = this._selectionSource;
+      if (!source) return;
+      const cut = this._cutForList(source.id, source.range);
+      if (!cut) this._selectionSource = null;
+      else if (cut !== source.range) {
+        source.range = cut;
+      }
+    }
+
+    /**
+     * The actions of the reader's that end a source the file does not show
+     * all of (_commitSelection): a press in the pane, a key the pane gets.
+     * (A comment form opened or closed and a navigation commit where they
+     * happen: _commitOnFormChange, scrollToItem, scrollToLine.)
+     * @private
+     */
+    _handleReaderAction(event) {
+      if (event.type === 'keydown') {
+        let inPane = false;
+        try {
+          inPane = !!this.root && !!event.target && this.root.contains(event.target);
+        } catch (_err) { /* a target that is not a node */ }
+        if (!inPane) return;
+      }
+      this._commitSelection();
+    }
+
+    /** A comment form is opened or closed in a file: the reader did something. @private */
+    _commitOnFormChange(annotations) {
+      if (annotations.some((a) => a?.type === 'comment-form')) this._commitSelection();
     }
 
     /**
@@ -2856,7 +3170,7 @@
       const item = record ? this.codeView?.getItem?.(id) : null;
       if (!item) return range;
       const cut = this._cutToShownRun(record, item.fileDiff, range);
-      const drawn = record._element?.isConnected ? record._instance?.getRenderedDiff?.() : null;
+      const drawn = this._drawnDiff(record);
       if (!cut || !drawn || drawn === item.fileDiff) return cut;
       return this._cutToShownRun(record, drawn, cut, this._drawnExpansionMap(record, drawn));
     }
@@ -2875,33 +3189,27 @@
     }
 
     /**
-     * Keep the viewer's selection within what its item shows. Called by each
-     * of the viewer's selection callbacks (the press, every row the pointer
-     * reaches, the release), after the viewer's own wrapper has made the
-     * uncut range its selection, and after a publish (the viewer puts its
-     * selection back on the new diff without a callback). A cut range
-     * replaces the viewer's selection at once, without a callback: the
-     * viewer draws a selection that changed with the pointer in the next
-     * frame, and draws a range it is given at once, so the uncut range is
-     * never drawn. Not deferred to the list write (_onList): it corrects
-     * the item the viewer has now, and a waiting write keeps the corrected
-     * selection (_captureView). The pointer's next row is reported from the
-     * anchor again and cut again.
-     * @param {string} id
-     * @param {Object|null} range - the viewer's
-     * @returns {Object|null} the range every consumer is to see
+     * The diff a mounted file draws now (getRenderedDiff), or null when the
+     * file is not mounted. It is the record's until the viewer has drawn a
+     * new one (F28). Read by _cutForList, _deriveSelection, _showsAllItWill
+     * and _retireExpansions; _awaitsContents, isDiffDisplayed and
+     * _dropRetiredExpansions read it with guards of their own.
      * @private
      */
-    _cutViewerSelection(id, range) {
-      if (!range || id == null || !this.codeView) return range;
-      const cut = this._cutForList(id, range);
-      if (cut === range) return range;
-      if (cut) {
-        this.codeView.setSelectedLines({ id, range: cut }, { notify: false });
-      } else if (this.codeView.getSelectedLines?.()?.id === id) {
-        this.codeView.clearSelectedLines({ notify: false });
-      }
-      return cut;
+    _drawnDiff(record) {
+      return (record._element?.isConnected && record._instance?.getRenderedDiff?.()) || null;
+    }
+
+    /**
+     * Whether a file shows all the lines it will without a request of the
+     * reader's: its contents are applied (a context file has them from the
+     * start), and a mounted file draws the diff it was given.
+     * @private
+     */
+    _showsAllItWill(record) {
+      if (record.kind === 'diff' && !record.upgraded) return false;
+      const drawn = this._drawnDiff(record);
+      return !drawn || drawn === this.codeView?.getItem?.(record.id)?.fileDiff;
     }
 
     /**
@@ -2912,28 +3220,38 @@
       const id = this._record(fileName)?.id;
       if (id == null || !this.codeView) return;
       this._onList(() => {
+        if (this._selectionSource?.id === id) this._selectionSource = null;
         if (this.codeView.getSelectedLines?.()?.id === id) this.codeView.clearSelectedLines();
       });
     }
 
     /**
-     * Select lines of a file, cut back at hidden lines from `start`
-     * (_cutToShownRun): `start` is the line a gesture started on, and may be
+     * Select lines of a file, from the line a gesture started on (`start`,
+     * on `side`) to the one it is at (`end`, on `endSide`, default `side`),
+     * as a drag on the line numbers would: cut back at hidden lines from
+     * `start` and named for the layout (_deriveSelection). `start` may be
      * the higher one. Nothing is selected when `start` is not shown.
      * @param {string} fileName
      * @param {number} start
      * @param {number} end
      * @param {string} side - 'LEFT'/'RIGHT'
+     * @param {string} [endSide] - 'LEFT'/'RIGHT', the side of `end`
      */
-    selectLines(fileName, start, end, side) {
+    selectLines(fileName, start, end, side, endSide) {
       const record = this._record(fileName);
       if (!record || !this.codeView) return;
       const id = record.id;
       const range = { start, end, side: this._annotationSide(record, side) };
+      if (endSide) {
+        const other = this._annotationSide(record, endSide);
+        if (other !== range.side) range.endSide = other;
+      }
       this._onList(() => {
         if (!this._listed.has(id)) return;
         const cut = this._cutForList(id, range);
-        if (cut) this.codeView.setSelectedLines({ id, range: cut });
+        if (!cut) return;
+        this._setSelectionSource(id, cut);
+        this._applySelection(id, { notify: true });
       });
     }
 
@@ -3348,7 +3666,7 @@
       const map = record._instance?.hunksRenderer?.expandedHunks;
       if (!map || !map.size) return;
       if (record._expansionsOf) return; // already retired, for a diff still on screen
-      const drawn = record._element?.isConnected ? record._instance.getRenderedDiff?.() : null;
+      const drawn = this._drawnDiff(record);
       if (drawn && drawn !== record.metadata && !this._drawsNextDiffAtOnce(record)) {
         record._expansionsOf = drawn;
         this._watchForNextDiff(record);
@@ -3719,6 +4037,8 @@
      * @returns {boolean} false when there is no such file
      */
     scrollToItem(fileName, { align = 'start', behavior = 'instant', offset } = {}) {
+      // A navigation of the reader's (the file navigator, Viewed, a chat link).
+      this._commitSelection();
       const record = this._record(fileName);
       if (!record || !this.codeView) return false;
       const target = { type: 'item', id: record.id, align, behavior };
@@ -3749,6 +4069,8 @@
     scrollToLine(fileName, lineNumber, side = 'RIGHT', options = {}) {
       const { scroll = true, ifNeeded = false, align = 'center', behavior = 'smooth', flash = true, endLine } =
         typeof options === 'boolean' ? { scroll: options } : (options || {});
+      // A navigation of the reader's (a finding, a comment, a tour stop, a chat link).
+      this._commitSelection();
       const record = this._record(fileName);
       if (!record || !this.codeView) return false;
       if (!this.isLineVisible(record.id, lineNumber, side)) return false;
@@ -4015,6 +4337,7 @@
     addAnnotation(fileName, annotation) {
       const record = this._record(fileName);
       if (!record) return;
+      this._commitOnFormChange([annotation]);
       this._pushAnnotation(record, annotation);
       this._publish(record.id);
     }
@@ -4027,6 +4350,7 @@
     addAnnotations(fileName, annotations) {
       const record = this._record(fileName);
       if (!record || !Array.isArray(annotations) || annotations.length === 0) return;
+      this._commitOnFormChange(annotations);
       for (const annotation of annotations) this._pushAnnotation(record, annotation);
       this._publish(record.id);
     }
@@ -4054,6 +4378,7 @@
       const record = this._record(fileName);
       if (!record || annotationId === ZONE_ID) return;
       const before = record.annotations.length;
+      this._commitOnFormChange(record.annotations.filter((a) => a.metadata.id === annotationId).map((a) => a.metadata));
       record.annotations = record.annotations.filter((a) => a.metadata.id !== annotationId);
       record.formElements.delete(annotationId);
       if (record.annotations.length !== before) this._publish(record.id);
@@ -4315,6 +4640,7 @@
      */
     destroy() {
       document.removeEventListener('keydown', this._onReaderScrollInput, { capture: true });
+      document.removeEventListener('keydown', this._onReaderAction, { capture: true });
       this._endFollow = null;
       this._readerScroll = null;
       document.removeEventListener('pointermove', this._onPointerMove);
@@ -4322,6 +4648,7 @@
       document.removeEventListener('pointercancel', this._onPointerUp);
       if (this.root) {
         this.root.removeEventListener('pointerdown', this._onRootPointerDown);
+        this.root.removeEventListener('pointerdown', this._onReaderAction, { capture: true });
         this.root.removeEventListener('click', this._onRootClick, { capture: true });
         this.root.removeEventListener('contextmenu', this._onRootContextMenu, { capture: true });
         this.root.removeEventListener('mousedown', this._onRootPressKind, { capture: true });
@@ -4340,6 +4667,7 @@
       this._destroyed = true;
       this._listWriteQueued = false;
       this._afterListWrite = [];
+      this._selectionSource = null;
       this._mountsTold.clear();
       try {
         this.codeView?.cleanUp();

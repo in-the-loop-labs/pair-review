@@ -144,6 +144,10 @@ test('selectLines, getLineSelection and clearLineSelection: one selection for th
     b.clearLineSelection(other);
     out.stillSelected = b.getLineSelection(id);
     // Selecting in another file replaces it: the pane has one selection.
+    // In split layout, where the old side has a column of its own (unified
+    // layout draws an unchanged line as a row of the new side, and names a
+    // selection of such lines there: ledger H189).
+    b.setDiffStyle('split');
     b.selectLines(other, otherLine, otherLine + 1, 'LEFT');
     out.afterOther = [b.getLineSelection(id), b.getLineSelection(other)];
     b.clearLineSelection(other);

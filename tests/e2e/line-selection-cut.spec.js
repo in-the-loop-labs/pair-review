@@ -39,11 +39,13 @@ import {
   fileWrapper, contextFile, waitForContentUpgrade, waitForDiffSettled, waitForDiffType, scrollFileIntoView, expandHunkBy,
   isLineVisible, lineSelection, dragLineNumbers, shiftClickLineNumber, dragFromCommentButton, watchSelectedRows,
   selectedRowsWatched, gutterButtonsLine, holdWorkerResults, revealOffHunkLine, upgradeAwaitingDisplay, contentsApplied,
-  waitForHighlightedDisplay
+  waitForHighlightedDisplay, hasCommentForm, markFileRecord, waitForFileRebuilt, openLineCommentForm, scrollFileOutOfView,
+  hasRenderedBody
 } from './diff-dom.js';
 
 const CORPUS = reviewFixesCorpus();
 const ALPHA = 'src/alpha.js';
+const BETA = 'src/beta.js';
 const CONTEXT = 'corpus-evict/context-long.js'; // 240 lines, registered with the test server
 
 const SHIFT = 'src/shift.js';
@@ -107,13 +109,20 @@ async function save(page, form, text) {
   return { line_start: body.line_start, line_end: body.line_end, side: body.side };
 }
 
-async function useSplitLayout(page, fileName = ALPHA) {
+async function useLayout(page, layout, fileName = ALPHA) {
   await openDiffOptions(page);
-  await page.locator('.diff-view-option[data-diff-view="split"]').click();
+  await page.locator(`.diff-view-option[data-diff-view="${layout}"]`).click();
   await page.keyboard.press('Escape');
-  await waitForDiffType(page, 'split', 5000, { fileName });
+  // The viewer marks a unified layout `single`.
+  await waitForDiffType(page, layout === 'unified' ? 'single' : layout, 5000, { fileName });
   await waitForDiffSettled(page);
 }
+
+const useSplitLayout = (page, fileName = ALPHA) => useLayout(page, 'split', fileName);
+
+/** The lines of `side` ('LEFT'/'RIGHT') a highlighted state (selectedRowsWatched) marks. */
+const markedLines = (state, side) => state.filter((row) => row.side === side).map((row) => row.line).sort((a, b) => a - b);
+const lines = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => start + i);
 
 async function toggleWhitespace(page) {
   await openDiffOptions(page);
@@ -235,14 +244,16 @@ for (const mode of MODES) {
             await watchSelectedRows(page, ALPHA);
             const drag = await dragLineNumbers(page, { file: ALPHA, from: 12, side: 'deletions', to, toSide });
             const states = await selectedRowsWatched(page);
-            expect(drag.released, `to ${to}`).toEqual(LEFT(12, 17));
+            // The old side has a line on the first row (the deleted 12) and
+            // on the last (17): named in the old numbers (H188; main, and
+            // this branch before fix round 1: the + row's one-line form).
+            expect(drag.released, `to ${to}`).toEqual({ ...LEFT(12, 17), buttonRow: { lineNumber: 17, side: 'RIGHT' } });
             expect(crossing(states)).toEqual([]);
-            // The + on the last row, as for a release on 17 itself: a range
-            // from a deleted row to an unchanged one opens the + row's
-            // one-line form (as on main, measured on 8e3c7a0e).
+            // The + on the last row, which unified layout draws as new 17.
             expect(await gutterButtonsLine(page, ALPHA), `to ${to}`).toEqual({ line: 17, side: 'RIGHT' });
             const form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
-            expect(await formRange(form), `to ${to}`).toEqual(RIGHT(17));
+            await expect(form.locator('.line-range-indicator')).toHaveText('Lines 12-17');
+            expect(await formRange(form), `to ${to}`).toEqual(LEFT(12, 17));
             await form.locator('.cancel-comment-btn').click();
             await expect(form).toHaveCount(0);
           }
@@ -327,6 +338,141 @@ for (const mode of MODES) {
           await expect.poll(() => isLineVisible(page, ALPHA, 72)).toBe(false);
           expect(await lineSelection(page, ALPHA)).toBeNull();
         });
+
+        test('the whitespace toggle puts a selection back whole once the file shows its lines again (H190)', async ({ page }) => {
+          // 77 is the outermost line of context of the contents' diff; the
+          // patch the toggle reloads the file from does not show it, until
+          // the contents are in again. Started below it and started on it.
+          for (const [from, to] of [[79, 77], [77, 79]]) {
+            const drag = await dragLineNumbers(page, { file: ALPHA, from, to });
+            expect(drag.released, `${from} to ${to}`).toEqual(RIGHT(77, 79));
+            await watchSelectedRows(page, ALPHA);
+            await markFileRecord(page, ALPHA);
+            await toggleWhitespace(page);
+            // Off the pane: the popover closes with the pointer over the
+            // file, whose contents then wait for the pointer to leave (10 s).
+            await page.mouse.move(5, 5);
+            // The file is rebuilt from the reloaded patch (a new record), then gets its contents.
+            await waitForFileRebuilt(page, ALPHA);
+            await waitForContentUpgrade(page, ALPHA);
+            await waitForHighlightedDisplay(page, ALPHA);
+            await expect.poll(() => lineSelection(page, ALPHA), { message: `${from} to ${to}` }).toEqual(RIGHT(77, 79));
+            const states = await selectedRowsWatched(page);
+            expect(crossing(states)).toEqual([]);
+            expect(markedLines(states.at(-1), 'RIGHT'), `${from} to ${to}`).toEqual([77, 78, 79]);
+            expect(await gutterButtonsLine(page, ALPHA)).toEqual({ line: 79, side: 'RIGHT' });
+            const form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+            await expect(form.locator('.line-range-indicator')).toHaveText('Lines 77-79');
+            expect(await save(page, form, `Kept through the whitespace toggle (${from} to ${to})`))
+              .toEqual({ line_start: 77, line_end: 79, side: 'RIGHT' });
+          }
+        });
+      });
+
+      test.describe('the selection the reader made, kept through what is not their action (fix round 1)', () => {
+        test('a selection the whitespace toggle cannot put back yet stays away after the reader opens and cancels a form in another file', async ({ page }) => {
+          // Started on 77, which the reloaded patch does not show.
+          expect((await dragLineNumbers(page, { file: ALPHA, from: 77, to: 79 })).released).toEqual(RIGHT(77, 79));
+          const contents = await holdFileContents(page);
+          await markFileRecord(page, ALPHA);
+          await toggleWhitespace(page);
+          await waitForFileRebuilt(page, ALPHA);
+          expect(await lineSelection(page, ALPHA)).toBeNull();
+          // While the contents are held: a one-line form in beta, cancelled.
+          await openLineCommentForm(page, { file: BETA, line: 30 });
+          const form = fileWrapper(page, BETA).locator('.user-comment-form').last();
+          await form.locator('.cancel-comment-btn').click();
+          await expect(form).toHaveCount(0);
+          await page.mouse.move(5, 5);
+          contents.release();
+          await waitForContentUpgrade(page, ALPHA);
+          await waitForHighlightedDisplay(page, ALPHA);
+          await expect.poll(() => isLineVisible(page, ALPHA, 77)).toBe(true);
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+          // Before fix round 1 it came back here, after the reader had done something else.
+          expect(await lineSelection(page, ALPHA)).toBeNull();
+        });
+
+        test('a selection scrolled out of the mounted window and back has its + again once the pane rests', async ({ page }) => {
+          expect((await dragLineNumbers(page, { file: ALPHA, from: 14, to: 16 })).released).toEqual(RIGHT(14, 16));
+          await page.mouse.move(5, 5);
+          await scrollFileOutOfView(page, ALPHA);
+          await expect.poll(() => hasRenderedBody(page, ALPHA)).toBe(false);
+          await scrollFileIntoView(page, ALPHA);
+          await waitForDiffSettled(page);
+          // Hidden while the pane moves (H169), on the selection's last row when it rests.
+          await expect.poll(() => gutterButtonsLine(page, ALPHA), { timeout: 5000 }).toEqual({ line: 16, side: 'RIGHT' });
+          expect(await lineSelection(page, ALPHA)).toEqual(RIGHT(14, 16));
+        });
+      });
+
+      test.describe('a switch of layout with lines selected (H189)', () => {
+        test('split to unified: the + is on the selection\'s last row, and opens what that row allows', async ({ page }) => {
+          await useSplitLayout(page);
+          // In the left column from the deleted old 12 down to old 14, an unchanged line.
+          const inHunk = await dragLineNumbers(page, { file: ALPHA, from: 12, side: 'deletions', to: 14 });
+          expect(inHunk.released).toEqual(LEFT(12, 14));
+          expect(await gutterButtonsLine(page, ALPHA)).toEqual({ line: 14, side: 'LEFT' });
+          await useLayout(page, 'unified');
+          // Still old 12-14, as a drag from the deleted row down to 14 is in
+          // unified layout: the + on new 14 (old 14), the range's form.
+          await expect.poll(() => gutterButtonsLine(page, ALPHA)).toEqual({ line: 14, side: 'RIGHT' });
+          expect(await lineSelection(page, ALPHA)).toEqual({ ...LEFT(12, 14), buttonRow: { lineNumber: 14, side: 'RIGHT' } });
+          let form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+          await expect(form.locator('.line-range-indicator')).toHaveText('Lines 12-14');
+          expect(await formRange(form)).toEqual(LEFT(12, 14));
+          await form.locator('.cancel-comment-btn').click();
+          await expect(form).toHaveCount(0);
+
+          // In the left column, cut at the separator: old 15-17, unchanged
+          // lines, drawn as the rows of new 15-17 in unified layout and
+          // still named in the old numbers it was made in (fix round 1:
+          // the name does not change with the layout).
+          await useSplitLayout(page);
+          const cut = await dragLineNumbers(page, { file: ALPHA, from: 15, side: 'deletions', to: 79 });
+          expect(cut.released).toEqual(LEFT(15, 17));
+          await useLayout(page, 'unified');
+          await expect.poll(() => gutterButtonsLine(page, ALPHA)).toEqual({ line: 17, side: 'RIGHT' });
+          expect(await lineSelection(page, ALPHA)).toEqual({ ...LEFT(15, 17), buttonRow: { lineNumber: 17, side: 'RIGHT' } });
+          form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+          await expect(form.locator('.line-range-indicator')).toHaveText('Lines 15-17');
+          expect(await hasCommentForm(page, ALPHA, `form-${ALPHA}-15-17-LEFT`)).toBe(true);
+          expect(await save(page, form, 'Selected in split layout, commented in unified')).toEqual({ line_start: 15, line_end: 17, side: 'LEFT' });
+        });
+
+        test('unified to split: a range from a deleted row down to an unchanged one is named in the left column', async ({ page }) => {
+          const drag = await dragLineNumbers(page, { file: ALPHA, from: 12, side: 'deletions', to: 14, toSide: 'additions' });
+          expect(drag.released).toEqual({ ...LEFT(12, 14), buttonRow: { lineNumber: 14, side: 'RIGHT' } });
+          expect(await gutterButtonsLine(page, ALPHA)).toEqual({ line: 14, side: 'RIGHT' });
+          await useSplitLayout(page);
+          await expect.poll(() => gutterButtonsLine(page, ALPHA)).toEqual({ line: 14, side: 'LEFT' });
+          expect(await lineSelection(page, ALPHA)).toEqual(LEFT(12, 14));
+          const form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+          await expect(form.locator('.line-range-indicator')).toHaveText('Lines 12-14');
+          expect(await save(page, form, 'Selected in unified layout, commented in split')).toEqual({ line_start: 12, line_end: 14, side: 'LEFT' });
+        });
+
+        test('split, unified, split: a range drawn up the left column is the same range again, highlight, + and form (fix round 1)', async ({ page }) => {
+          // shiftedCorpus is used by the next describe; here: alpha, whose
+          // old 11-13 are replaced by new 11-13. Up the left column from old
+          // 14 to the deleted 12.
+          await useSplitLayout(page);
+          await watchSelectedRows(page, ALPHA);
+          const drag = await dragLineNumbers(page, { file: ALPHA, from: 14, side: 'deletions', to: 12 });
+          const before = await selectedRowsWatched(page);
+          expect(drag.released).toEqual(LEFT(12, 14));
+          for (const layout of ['unified', 'split', 'unified', 'split']) {
+            await useLayout(page, layout);
+            await expect.poll(() => gutterButtonsLine(page, ALPHA), layout).toEqual({ line: 14, side: layout === 'split' ? 'LEFT' : 'RIGHT' });
+          }
+          expect(await lineSelection(page, ALPHA)).toEqual(LEFT(12, 14));
+          await watchSelectedRows(page, ALPHA);
+          const after = await selectedRowsWatched(page);
+          expect(after.at(-1)).toEqual(before.at(-1));
+          const form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+          await expect(form.locator('.line-range-indicator')).toHaveText('Lines 12-14');
+          expect(await save(page, form, 'Switched there and back')).toEqual({ line_start: 12, line_end: 14, side: 'LEFT' });
+        });
       });
     });
 
@@ -345,18 +491,27 @@ for (const mode of MODES) {
         await waitForDiffSettled(page);
       });
 
-      /** Drag, then check the selection, the + and the form against `expected` (S(start, end)) and `plus`. */
-      async function dragAndOpen(page, gesture, expected, plus) {
+      /**
+       * Drag, then check the selection, the + and the form against `expected`
+       * (S(start, end)) and `plus`; with `rows`, also that the rows
+       * highlighted at the end are those lines of `expected`'s side (or, as
+       * `{LEFT: [...], RIGHT: [...]}`, the lines marked on each side), and
+       * that the form is the one of that range (its id).
+       */
+      async function dragAndOpen(page, gesture, expected, plus, { rows = false } = {}) {
         await watchSelectedRows(page, SHIFT);
         const drag = await dragLineNumbers(page, { file: SHIFT, ...gesture });
         const states = await selectedRowsWatched(page);
         const name = JSON.stringify(gesture);
         expect(drag.released, name).toEqual(expected);
         expect(crossing(states, { last: 18, first: 56 }), name).toEqual([]);
+        if (rows === true) expect(markedLines(states.at(-1), expected.side), name).toEqual(lines(expected.start, expected.end));
+        else if (rows) for (const [side, marked] of Object.entries(rows)) expect(markedLines(states.at(-1), side), name).toEqual(marked);
         expect(await gutterButtonsLine(page, SHIFT), name).toEqual(plus);
         const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
         await expect(form.locator('.line-range-indicator')).toHaveText(`Lines ${expected.start}-${expected.end}`);
-        expect(await formRange(form), name).toEqual(expected);
+        expect(await formRange(form), name).toEqual({ start: expected.start, end: expected.end, side: expected.side });
+        if (rows) expect(await hasCommentForm(page, SHIFT, `form-${SHIFT}-${expected.start}-${expected.end}-${expected.side}`), name).toBe(true);
         await form.locator('.cancel-comment-btn').click();
         await expect(form).toHaveCount(0);
       }
@@ -374,6 +529,114 @@ for (const mode of MODES) {
         await dragAndOpen(page, { from: 64, to: 10, toSide: 'deletions' }, RIGHT(59, 64), { line: 64, side: 'RIGHT' });
         await dragAndOpen(page, { from: 10, side: 'deletions', to: 64, toSide: 'additions' }, LEFT(10, 15), { line: 15, side: 'LEFT' });
         await dragAndOpen(page, { from: 61, side: 'deletions', to: 12, toSide: 'additions' }, LEFT(56, 61), { line: 61, side: 'LEFT' });
+      });
+
+      test('split layout, inside one hunk: a drag from one column into the other is in the numbers of the column it started in, every direction (H188)', async ({ page }) => {
+        await useSplitLayout(page, SHIFT);
+        // Right column up into the left: old 58 is the row of new 61. Before,
+        // R61-R65 were highlighted and the form said "Lines 58-65".
+        await dragAndOpen(page, { from: 65, to: 58, toSide: 'deletions' }, RIGHT(61, 65), { line: 65, side: 'RIGHT' }, { rows: true });
+        // Right column down into the left: old 62 is the row of new 65.
+        await dragAndOpen(page, { from: 61, to: 62, toSide: 'deletions' }, RIGHT(61, 65), { line: 65, side: 'RIGHT' }, { rows: true });
+        // Left column up into the right: new 60 is the row of old 57.
+        await dragAndOpen(page, { from: 62, side: 'deletions', to: 60, toSide: 'additions' }, LEFT(57, 62), { line: 62, side: 'LEFT' }, { rows: true });
+        // Left column down into the right: new 65 is the row of old 62.
+        await dragAndOpen(page, { from: 57, side: 'deletions', to: 65, toSide: 'additions' }, LEFT(57, 62), { line: 62, side: 'LEFT' }, { rows: true });
+        // Up to the deleted old 60, drawn beside the added new 63.
+        await dragAndOpen(page, { from: 65, to: 60, toSide: 'deletions' }, RIGHT(63, 65), { line: 65, side: 'RIGHT' }, { rows: true });
+      });
+
+      test('split layout: what a drag up from the right column into the left posts is the lines it highlighted (H188)', async ({ page }) => {
+        await useSplitLayout(page, SHIFT);
+        await watchSelectedRows(page, SHIFT);
+        const drag = await dragLineNumbers(page, { file: SHIFT, from: 65, to: 58, toSide: 'deletions' });
+        const states = await selectedRowsWatched(page);
+        expect(drag.held).toEqual(RIGHT(61, 65));
+        expect(drag.released).toEqual(RIGHT(61, 65));
+        expect(markedLines(states.at(-1), 'RIGHT')).toEqual(lines(61, 65));
+        const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
+        await expect(form.locator('.line-range-indicator')).toHaveText('Lines 61-65');
+        expect(await hasCommentForm(page, SHIFT, `form-${SHIFT}-61-65-RIGHT`)).toBe(true);
+        expect(await save(page, form, 'Up from the right column into the left')).toEqual({ line_start: 61, line_end: 65, side: 'RIGHT' });
+      });
+
+      test('unified layout, inside one hunk: named on the side that has a line on the first and the last row, whichever end the drag started from (H188)', async ({ page }) => {
+        // The deleted old 60 up to new 60 (old 57), and down from new 60 to
+        // it: "Lines 57-60" on the left both ways (before: a one-line form on
+        // old 60 both ways). Unified layout draws old 57-59 as new 60-62.
+        const left = { rows: { LEFT: [60], RIGHT: [60, 61, 62] } };
+        await dragAndOpen(page, { from: 60, side: 'deletions', to: 60, toSide: 'additions' }, LEFT(57, 60), { line: 60, side: 'LEFT' }, left);
+        await dragAndOpen(page, { from: 60, to: 60, toSide: 'deletions' }, LEFT(57, 60), { line: 60, side: 'LEFT' }, left);
+        // New 62 (old 59) down to the deleted 60, and the other way: "Lines 59-60".
+        await dragAndOpen(page, { from: 62, to: 60, toSide: 'deletions' }, LEFT(59, 60), { line: 60, side: 'LEFT' }, { rows: { LEFT: [60], RIGHT: [62] } });
+        await dragAndOpen(page, { from: 60, side: 'deletions', to: 62, toSide: 'additions' }, LEFT(59, 60), { line: 60, side: 'LEFT' }, { rows: { LEFT: [60], RIGHT: [62] } });
+        // New 66 (old 63) up to the deleted old 60: the new side has no line
+        // on the deleted row; old 60-63, the + on new 66 (before: "Lines
+        // 60-66" on the right, new 60-62 not highlighted; then a one-line form).
+        await dragAndOpen(page, { from: 66, to: 60, toSide: 'deletions' }, { ...LEFT(60, 63), buttonRow: { lineNumber: 66, side: 'RIGHT' } },
+          { line: 66, side: 'RIGHT' }, { rows: { LEFT: [60], RIGHT: [63, 64, 65, 66] } });
+        // The deleted old 60 down to the added new 63, its own change: no
+        // side has a line on both rows. The + row's one-line form, as main.
+        const drag = await dragLineNumbers(page, { file: SHIFT, from: 60, side: 'deletions', to: 63, toSide: 'additions' });
+        expect(drag.released).toEqual({ start: 60, end: 63, side: 'LEFT', endSide: 'RIGHT' });
+        expect(await gutterButtonsLine(page, SHIFT)).toEqual({ line: 63, side: 'RIGHT' });
+        const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
+        await expect(form.locator('.line-range-indicator')).toHaveCount(0);
+        expect(await formRange(form)).toEqual(RIGHT(63));
+        expect(await lineSelection(page, SHIFT)).toBeNull();
+      });
+
+      test('unified, split, unified: a range from a new row up to the deleted one keeps every row it holds (fix round 1)', async ({ page }) => {
+        await watchSelectedRows(page, SHIFT);
+        const drag = await dragLineNumbers(page, { file: SHIFT, from: 65, to: 60, toSide: 'deletions' });
+        const before = (await selectedRowsWatched(page)).at(-1);
+        expect(drag.released).toEqual({ ...LEFT(60, 62), buttonRow: { lineNumber: 65, side: 'RIGHT' } });
+        expect(markedLines(before, 'LEFT')).toEqual([60]);
+        expect(markedLines(before, 'RIGHT')).toEqual([63, 64, 65]);
+        await useLayout(page, 'split', SHIFT);
+        // Split layout draws the deleted 60 beside the added 63: the same rows, the new side names them.
+        await expect.poll(() => lineSelection(page, SHIFT)).toEqual(RIGHT(63, 65));
+        await useLayout(page, 'unified', SHIFT);
+        await expect.poll(() => lineSelection(page, SHIFT)).toEqual(drag.released);
+        await watchSelectedRows(page, SHIFT);
+        expect((await selectedRowsWatched(page)).at(-1)).toEqual(before);
+        expect(await gutterButtonsLine(page, SHIFT)).toEqual({ line: 65, side: 'RIGHT' });
+      });
+
+      test('one line selected on the old side, then shown in unified layout: the + on its row opens the form already open on it (fix round 2)', async ({ page }) => {
+        await useSplitLayout(page, SHIFT);
+        // Old 58 is new 61. One line, its form opened with the +.
+        expect((await dragLineNumbers(page, { file: SHIFT, from: 58, side: 'deletions', to: 58 })).released).toEqual(LEFT(58));
+        const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
+        expect(await formRange(form)).toEqual(LEFT(58));
+        // Selected again (the + kept or dropped it), then unified layout.
+        if (!(await lineSelection(page, SHIFT))) {
+          expect((await dragLineNumbers(page, { file: SHIFT, from: 58, side: 'deletions', to: 58 })).released).toEqual(LEFT(58));
+        }
+        await useLayout(page, 'unified', SHIFT);
+        await expect.poll(() => lineSelection(page, SHIFT)).toEqual({ ...LEFT(58), buttonRow: { lineNumber: 61, side: 'RIGHT' } });
+        await expect.poll(() => gutterButtonsLine(page, SHIFT)).toEqual({ line: 61, side: 'RIGHT' });
+        const forms = fileWrapper(page, SHIFT).locator('.user-comment-form');
+        await expect(forms).toHaveCount(1);
+        await fileWrapper(page, SHIFT).locator('.pierre-comment-btn').first().click();
+        // Before fix round 2: a second form, RIGHT 61, beside the open one.
+        await expect(forms.locator('textarea')).toBeFocused();
+        await expect(forms).toHaveCount(1);
+        expect(await formRange(forms.first())).toEqual(LEFT(58));
+        expect(await hasCommentForm(page, SHIFT, `form-${SHIFT}-58-58-LEFT`)).toBe(true);
+        expect(await hasCommentForm(page, SHIFT, `form-${SHIFT}-61-61-RIGHT`)).toBe(false);
+      });
+
+      test('the + button\'s own drag is named as a drag on the line numbers (fix round 1)', async ({ page }) => {
+        // Unified: from the + of the deleted old 60 up to new 62 (old 59).
+        // Before: new 60 down to 67 was selected, the side of the start
+        // given to the number of the row under the pointer.
+        const drag = await dragFromCommentButton(page, { file: SHIFT, from: 60, side: 'deletions', to: 62 });
+        expect(drag.released).toEqual(LEFT(59, 60));
+        expect(await gutterButtonsLine(page, SHIFT)).toEqual({ line: 60, side: 'LEFT' });
+        const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
+        await expect(form.locator('.line-range-indicator')).toHaveText('Lines 59-60');
+        expect(await formRange(form)).toEqual(LEFT(59, 60));
       });
     });
 

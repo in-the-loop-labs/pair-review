@@ -1239,21 +1239,31 @@ async function shiftClickLineNumber(page, { file, line, side = 'additions' }) {
  * vendor limits it to two lines (ledger H45, H130). Made again when the
  * button was another row's (the selection then holds neither `from` as an
  * end nor nothing).
+ * @param {Object} options - `{file, from, to}`; `side` of `from` and `toSide`
+ *   of `to` as for dragLineNumbers (default 'additions')
  * @returns {Promise<{held: Object|null, released: Object|null}>}
  */
-async function dragFromCommentButton(page, { file, from, to }) {
+async function dragFromCommentButton(page, { file, from, to, side = 'additions', toSide = 'additions' }) {
   const scope = fileWrapper(page, file);
   let result = null;
   await expect(async () => {
     await clearSelection(page, file);
     await page.mouse.move(0, 0);
-    const fromCell = lineNumberCell(scope, from, { side: 'additions' }).first();
+    const fromCell = lineNumberCell(scope, from, { side }).first();
     await fromCell.scrollIntoViewIfNeeded({ timeout: 2000 });
     await fromCell.hover({ timeout: 2000 });
     const button = scope.locator('.pierre-comment-btn').first();
     await expect(button).toBeVisible({ timeout: 2000 });
+    // On `from`'s row: the hover can land on the row next to it (the drag
+    // then starts there, and the check after the release cannot tell a
+    // range that holds `from` from one that started on it).
+    const at = await gutterButtonsLine(page, file);
+    const wanted = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
+    if (!at || at.line !== from || at.side !== wanted) {
+      throw new Error(`dragFromCommentButton: the button is on ${JSON.stringify(at)}, not on line ${from} (${wanted})`);
+    }
     const a = await steadyBox(page, button);
-    const b = await steadyBox(page, lineNumberCell(scope, to, { side: 'additions' }).first());
+    const b = await steadyBox(page, lineNumberCell(scope, to, { side: toSide }).first());
     if (!a || !b) throw new Error(`dragFromCommentButton: the button and line ${to} must be on screen`);
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
     await page.mouse.down();
@@ -1427,9 +1437,41 @@ async function scrollDiffUnderPointer(page) {
   });
 }
 
-/** The application's current line selection for `file`: `{start, end, side: 'LEFT'|'RIGHT'}` or null. */
+/**
+ * The application's current line selection for `file`: `{start, end, side:
+ * 'LEFT'|'RIGHT'}`, with `endSide` too when its two ends are on different
+ * sides and no one side's numbers name it (ledger H188), or null.
+ */
 async function lineSelection(page, file) {
   return page.evaluate((f) => window.prManager.pierreBridge.getLineSelection(f) || null, file);
+}
+
+/**
+ * Whether `file` has the comment form of that id open. The gutter's + opens
+ * the form `form-<file>-<start>-<end>-<side>` (PRManager.showCommentForm).
+ */
+async function hasCommentForm(page, file, id) {
+  return page.evaluate(({ f, i }) => !!window.prManager.pierreBridge.hasAnnotation(f, i), { f: file, i: id });
+}
+
+/** Remember which record the bridge holds for `file` now (waitForFileRebuilt). */
+async function markFileRecord(page, file) {
+  await inPage(page, (D, f) => {
+    if (!window.__fileRecordMarks) window.__fileRecordMarks = new Map();
+    window.__fileRecordMarks.set(f, D.record(f));
+  }, file);
+}
+
+/**
+ * Wait until the bridge holds another record for `file` than the one
+ * markFileRecord saw: the pane was rebuilt from a new answer for the diff (a
+ * whitespace toggle, a refresh), which starts every file from its patch.
+ */
+async function waitForFileRebuilt(page, file, { timeout = 10000 } = {}) {
+  await waitInPage(page, (D, f) => {
+    const record = D.record(f);
+    return !!record && record !== (window.__fileRecordMarks && window.__fileRecordMarks.get(f));
+  }, file, { timeout });
 }
 
 // ---------------------------------------------------------------------------
@@ -2203,6 +2245,9 @@ module.exports = {
   selectedRowsWatched,
   gutterButtonsLine,
   lineSelection,
+  hasCommentForm,
+  markFileRecord,
+  waitForFileRebuilt,
   gutterButtonsState,
   additionsContentPoint,
   scrollDiffUnderPointer,
