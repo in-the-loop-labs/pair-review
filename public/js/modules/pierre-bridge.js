@@ -3380,13 +3380,20 @@
     /** @private */
     _clearExpansionMap(record, map) {
       map.clear();
-      // The viewer has the item's height cached with the expanded lines.
-      // A draw of another diff lays the item out again, a draw of the same
-      // diff does not (the fallback of _dropRetiredExpansions publishes the
-      // same diff), so the item is told to: the instance's public setMetrics,
-      // forced, with the metrics the viewer was given, drops its measured and
-      // estimated heights (tests/contract/vendor/internals.spec.js; on 1.6.4
-      // this was resetLayoutCache, which 1.7 removed).
+      // The instance keeps what it measured (wrapped lines, card heights) by
+      // the row indexes of the diff the map was made on. Every time the map
+      // is emptied on a mounted item those measurements belong to rows that
+      // move, also when another diff is drawn next: left in place, the new
+      // diff is laid out with them, and everything above the change moves
+      // (800 px for a line above an expanded gap; the validator and the
+      // audit are silent, because layout and DOM agree with each other). The
+      // instance's public setMetrics, forced, with the metrics the viewer was
+      // given, drops its measured and estimated heights. Pinned through the
+      // bridge by tests/contract/bridge/retire-expansions-layout.spec.js (both
+      // ways the map is emptied before a new diff) and on the viewer alone by
+      // tests/contract/vendor/internals.spec.js (a publish of the same diff,
+      // the fallback of _dropRetiredExpansions). On 1.6.4 this was
+      // resetLayoutCache, which 1.7 removed.
       record._instance?.setMetrics?.(this._viewerOptions?.itemMetrics, true);
     }
 
