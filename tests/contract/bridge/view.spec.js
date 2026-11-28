@@ -1033,3 +1033,35 @@ test('a navigation that starts right after the reader scrolled to the end is not
   expect(after.top).toBeLessThan(100);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+
+test('Cmd/Ctrl+F inside the pane is left to the browser: the viewer\'s own find panel (from @pierre/diffs 1.7) is not opened and the key is not taken', async ({ harness }) => {
+  // On main the browser's find-in-page answers the shortcut everywhere on
+  // the page (decision Q2). 1.7 binds it inside the viewer's root unless
+  // searchOptions.disableShortcuts is set (PierreBridge._buildViewerOptions).
+  const page = await openBridge(harness);
+  const result = await page.evaluate(async () => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    await BH.up({ entries: [BH.diffEntry(roles.small), BH.diffEntry(roles.large)] });
+    const b = BH.bridge;
+    const line = b.files.get(roles.small).metadata.hunks[0].additionStart;
+    b.addAnnotation(roles.small, { lineNumber: line, side: 'RIGHT', type: 'card', data: { text: 'a card', height: 40 }, id: 'card' });
+    await H.settle(200);
+    const textarea = document.createElement('textarea');
+    H.host(roles.small).querySelector('.card').appendChild(textarea);
+    textarea.focus();
+    const row = H.host(roles.small).shadowRoot.querySelector('[data-content] > [data-line]');
+    const out = [];
+    for (const [where, target] of [['the pane', H.root], ['a row', row], ['a text field in a card', textarea]]) {
+      for (const keys of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }]) {
+        const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', bubbles: true, composed: true, cancelable: true, ...keys });
+        target.dispatchEvent(event);
+        await H.raf(2);
+        out.push({ where, keys: Object.keys(keys).join('+'), taken: event.defaultPrevented, panel: b.codeView.isSearchOpen() });
+      }
+    }
+    return out;
+  });
+  expect(result).toHaveLength(12);
+  for (const entry of result) expect(entry, `${entry.where}, ${entry.keys}`).toMatchObject({ taken: false, panel: false });
+});

@@ -213,7 +213,9 @@ test('F26 (fixed in 1.7): with the default row window, the card of a line stays 
     const w = await window.rowWindow({ itemMetrics: { diffHeaderHeight: 40 }, layout, hydrate: false, annotate: true });
     H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
     await H.settle();
-    const cardLines = [...H.annEls.keys()].filter((key) => key.startsWith('card:')).map((key) => Number(key.slice(5)));
+    // The cards of the lines drawn with the file's top at the top of the pane.
+    const cardLines = [...H.annEls.keys()].filter((key) => key.startsWith('card:')).map((key) => Number(key.slice(5)))
+      .filter((line) => !!H.findRow(w.T, line, 'additions'));
     const whole = { ...w.drawn(), cards: cardLines.map((line) => w.cardHeight(line)) };
     const walk = await window.walkAndLook(w, { up: 60, down: 20, cardLines });
     H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
