@@ -182,13 +182,18 @@ describe('the options object', () => {
   });
 
   it('every item is given a row window of 5000 rows, next to the measured metrics', () => {
-    // The viewer's default (1) moves a window of rows with the scroll
-    // position, and a window that shrinks loses a separator or a card for
-    // good (vendor fact F26, tests/contract/vendor/row-window.spec.js). A
-    // file that shows fewer rows than the window is drawn whole.
+    // The viewer draws two blocks of that many rows: a file that shows up to
+    // 10,000 rows is drawn whole, and no drawn row is further than 2^18 px
+    // from the pane (vendor fact F31, tests/contract/vendor/row-window.spec.js).
     create();
     bridge.renderAll([diffEntry(A)]);
     expect(viewer().options.itemMetrics).toEqual({ diffHeaderHeight: 45, lineHeight: 17, hunkLineCount: 5000, paddingBottom: 9 });
+  });
+
+  it('the viewer\'s own find shortcut is switched off: Cmd/Ctrl+F stays the browser\'s', () => {
+    create();
+    bridge.renderAll([diffEntry(A)]);
+    expect(viewer().options.searchOptions).toEqual({ disableShortcuts: true });
   });
 
   it('the viewer is told what is below a file\'s last row: the frame\'s bottom border with the vendor\'s padding', () => {
