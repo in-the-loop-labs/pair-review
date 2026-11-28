@@ -108,7 +108,7 @@ describe('generateDiffForExecutable', () => {
 
       const cmd = mockExec.mock.calls[0][0];
       expect(cmd).toContain('git -c core.quotePath=false diff');
-      expect(cmd).toContain('--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index');
+      expect(cmd).toContain('--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic');
       expect(cmd).toContain('abc123...def456');
     });
 
@@ -225,7 +225,7 @@ describe('generateDiffForExecutable', () => {
       );
 
       const cmd = mockExec.mock.calls[0][0];
-      expect(cmd).toBe('git -c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index');
+      expect(cmd).toBe('git -c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic');
     });
 
     it('appends diffArgs to fallback git diff', async () => {

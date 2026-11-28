@@ -1,6 +1,6 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 const { query, queryOne, run, withTransaction, CommentRepository, CommentPostingRepository } = require('../database');
-const { buildReviewComments } = require('../utils/diff-annotator');
+const { postedCommentBody } = require('../utils/diff-annotator');
 
 /** Exact wire identity, never a fuzzy body/line search. Replies cannot match roots. */
 function matchesPosting(candidate, posting, login) {
@@ -35,6 +35,15 @@ async function updatePostedComment(db, { commentId, githubClient, owner, repo, p
     gr.github_url AS review_url, gr.state AS review_state FROM comment_postings p
     LEFT JOIN github_reviews gr ON gr.id = p.github_review_row_id
     WHERE p.comment_id = ? ORDER BY p.id DESC LIMIT 1`, [commentId]);
+  // An edit cannot move the host anchor. Preserve the posted shape rather
+  // than recalculating inline vs file fallback against today's diff: a
+  // file-level posting keeps its "(Ref …)" note, and an inline posting whose
+  // recorded lines differ from the comment's own range (a range clamped to
+  // one hunk at submit) keeps its "(Ref Lines …)" note. User bodies already
+  // include any configured adoption formatting. Decided before any request:
+  // a suggestion block that would apply to other lines than its own refuses
+  // the edit (409 suggestion_anchor_mismatch) with nothing sent.
+  const sent = { body: postedCommentBody(comment, posting) };
   const ref = { owner, repo, pull_number, github_comment_id: posting.github_comment_id,
     github_comment_node_id: posting.github_comment_node_id, github_review_id: posting.github_review_id,
     github_node_id: posting.github_node_id };
@@ -71,11 +80,6 @@ async function updatePostedComment(db, { commentId, githubClient, owner, repo, p
       github_comment_url = COALESCE(?, github_comment_url) WHERE comment_id = ?`,
     [recovered.id, recovered.node, recovered.url, commentId]);
   }
-  // An edit cannot move the host anchor. Preserve the posted shape rather
-  // than recalculating inline vs file fallback against today's diff. User
-  // bodies already include any configured adoption formatting.
-  const sent = posting.is_file_level
-    ? buildReviewComments([comment], '')[0] : { body: comment.body };
   const result = await githubClient.updateReviewComment(ref, sent.body);
   const ids = { id: result?.github_comment_id || ref.github_comment_id,
     node: result?.github_comment_node_id || ref.github_comment_node_id,

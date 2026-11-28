@@ -133,7 +133,7 @@ Editing a comment locally does not create another GitHub comment. If \`publicati
 curl -s -X POST http://localhost:{{PORT}}/api/reviews/{{REVIEW_ID}}/comments/COMMENT_ID/update-on-github
 \`\`\`
 
-**Response:** \`{ "success": true, "comment": {...} }\`. Failed updates return \`{ error, code, review_url? }\` (\`not_found_on_github\`, \`forbidden\`, or \`unresolved_identity\`) and never create a replacement. Missing identities are recovered only from exactly one strict match of the original sent text, author, and anchor. Dismissal remains local-only.
+**Response:** \`{ "success": true, "comment": {...} }\`. Failed updates return \`{ error, code, review_url? }\` (\`not_found_on_github\`, \`forbidden\`, \`unresolved_identity\`, or \`suggestion_anchor_mismatch\`) and never create a replacement. \`suggestion_anchor_mismatch\` (409): the comment is posted inline on fewer lines than its own range, and the edited text holds a suggestion block, which the host would commit on the posted lines; remove the block to update it. Missing identities are recovered only from exactly one strict match of the original sent text, author, and anchor. Dismissal remains local-only.
 
 ### Review history (PR mode only)
 

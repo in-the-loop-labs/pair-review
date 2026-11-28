@@ -617,19 +617,26 @@ describe('buildDiffLineSet', () => {
       expect(hunkOf('schema.sql', 12, 'LEFT')).toBe(1);
       expect(hunkOf('b.js', 1, 'RIGHT')).toBe(2);
 
+      // The hunk extents agree: the lookalike lines are inside hunk 0.
+      const { hunkExtent } = buildDiffLineSet(diff);
+      expect(hunkExtent('schema.sql', 0, 'RIGHT')).toEqual({ min: 1, max: 4 });
+      expect(hunkExtent('schema.sql', 0, 'LEFT')).toEqual({ min: 1, max: 4 });
+
       const comments = buildReviewComments([
         // Spans the added `++x` line on the new side
         { file: 'schema.sql', line_start: 1, line_end: 4, side: 'RIGHT', body: 'new side' },
         // Spans the removed `-- old comment` line on the old side, written backwards
         { file: 'schema.sql', line_start: 4, line_end: 1, side: 'LEFT', body: 'old side' },
-        // Crosses into the second hunk, so it anchors on line_start alone
+        // Crosses into the second hunk, so it is clamped to line_start's hunk
+        // (3-4, which ends at the right line only if the lookalikes counted)
+        // and names its full range (#647)
         { file: 'schema.sql', line_start: 3, line_end: 10, side: 'RIGHT', body: 'cross hunk' }
       ], diff);
 
       expect(comments).toEqual([
         { path: 'schema.sql', line: 4, start_line: 1, side: 'RIGHT', start_side: 'RIGHT', body: 'new side', isFileLevel: false },
         { path: 'schema.sql', line: 4, start_line: 1, side: 'LEFT', start_side: 'LEFT', body: 'old side', isFileLevel: false },
-        { path: 'schema.sql', line: 3, side: 'RIGHT', body: 'cross hunk', isFileLevel: false }
+        { path: 'schema.sql', line: 4, start_line: 3, side: 'RIGHT', start_side: 'RIGHT', body: '(Ref Lines 3-10)\n\ncross hunk', isFileLevel: false }
       ]);
     });
   });

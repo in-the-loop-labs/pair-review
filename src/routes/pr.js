@@ -1508,7 +1508,7 @@ router.post('/api/reviews/:id/comments/:commentId/update-on-github', async (req,
     res.json({ success: true, comment: updated });
   } catch (error) {
     logger.error('Error updating posted comment:', error);
-    const code = error.code === 'unresolved_identity' ? 'unresolved_identity'
+    const code = ['unresolved_identity', 'suggestion_anchor_mismatch'].includes(error.code) ? error.code
       : error.status === 404 || error.code === 'not_found' ? 'not_found_on_github'
         : [403, 422].includes(error.status) || error.code === 'forbidden' ? 'forbidden' : 'update_failed';
     const status = error.status || (code === 'unresolved_identity' ? 409 : code === 'not_found_on_github' ? 404 : code === 'forbidden' ? 403 : 500);

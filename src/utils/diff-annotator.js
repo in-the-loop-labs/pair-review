@@ -4,6 +4,8 @@
  * Provides two-column format showing both OLD (base) and NEW (head) line numbers
  */
 const { parseDiffGitPaths, decodeDiffLinePath } = require('./git-paths');
+// The server's conservative rule, not the toolbar's: see the module docblock.
+const { mayHoldSuggestionBlock } = require('../../public/js/utils/suggestion-block');
 
 const logger = require('./logger');
 
@@ -445,20 +447,49 @@ function parseAnnotatedDiff(annotatedDiff) {
  * whether two lines share a hunk: GitHub only accepts a multi-line comment
  * whose two ends are in the same hunk.
  *
+ * The same pass records each hunk's extent per side: its lowest and highest
+ * line on LEFT and on RIGHT. A hunk's lines on one side are contiguous (every
+ * context line advances both counters, every `-` / `+` line advances its
+ * own), so every line from `min` to `max` is in the hunk on that side. A
+ * hunk with no line on a side (e.g. `@@ -0,0 +1,3 @@` on LEFT) has no extent
+ * there.
+ *
  * @param {string} rawDiff - Raw unified diff from git
  * @returns {{
  *   isLineInDiff: (file: string, line: number, side?: string) => boolean,
- *   hunkOf: (file: string, line: number, side?: string) => number|null
+ *   hunkOf: (file: string, line: number, side?: string) => number|null,
+ *   hunkExtent: (file: string, hunk: number, side?: string) => {min: number, max: number}|null,
+ *   hunksOn: (file: string, side?: string) => Array<{hunk: number, min: number, max: number}>
  * }} `hunkOf` returns an index that is unique per hunk across the whole
- *   diff, or null for a line outside every hunk.
+ *   diff, or null for a line outside every hunk. `hunkExtent` returns null
+ *   for a hunk with no line on that side of that file. `hunksOn` lists a
+ *   file's hunk extents on one side in ascending line order.
  */
 function buildDiffLineSet(rawDiff) {
   if (!rawDiff || rawDiff.trim() === '') {
-    return { isLineInDiff: () => false, hunkOf: () => null };
+    return { isLineInDiff: () => false, hunkOf: () => null, hunkExtent: () => null, hunksOn: () => [] };
   }
 
   // `${file}:${side}:${line}` -> index of the hunk that contains the line
   const entries = new Map();
+  // `${file}:${side}` -> Map(hunk index -> { hunk, min, max })
+  const extents = new Map();
+  const record = (filePath, side, lineNum) => {
+    entries.set(`${filePath}:${side}:${lineNum}`, hunkIndex);
+    const key = `${filePath}:${side}`;
+    let hunks = extents.get(key);
+    if (!hunks) {
+      hunks = new Map();
+      extents.set(key, hunks);
+    }
+    const extent = hunks.get(hunkIndex);
+    if (!extent) {
+      hunks.set(hunkIndex, { hunk: hunkIndex, min: lineNum, max: lineNum });
+    } else {
+      extent.min = Math.min(extent.min, lineNum);
+      extent.max = Math.max(extent.max, lineNum);
+    }
+  };
   let hunkIndex = -1;
   const diffLines = rawDiff.split('\n');
   // Trim trailing empty element produced by split('\n') on newline-terminated input.
@@ -501,14 +532,14 @@ function buildDiffLineSet(rawDiff) {
     if (!filePath) continue;
 
     if (line.startsWith('+')) {
-      entries.set(`${filePath}:RIGHT:${newLineNum}`, hunkIndex);
+      record(filePath, 'RIGHT', newLineNum);
       newLineNum++;
     } else if (line.startsWith('-')) {
-      entries.set(`${filePath}:LEFT:${oldLineNum}`, hunkIndex);
+      record(filePath, 'LEFT', oldLineNum);
       oldLineNum++;
     } else if (line.startsWith(' ') || line === '') {
-      entries.set(`${filePath}:LEFT:${oldLineNum}`, hunkIndex);
-      entries.set(`${filePath}:RIGHT:${newLineNum}`, hunkIndex);
+      record(filePath, 'LEFT', oldLineNum);
+      record(filePath, 'RIGHT', newLineNum);
       oldLineNum++;
       newLineNum++;
     }
@@ -521,8 +552,133 @@ function buildDiffLineSet(rawDiff) {
     hunkOf(file, lineNum, side = 'RIGHT') {
       const hunk = entries.get(`${file}:${side}:${lineNum}`);
       return hunk === undefined ? null : hunk;
+    },
+    hunkExtent(file, hunk, side = 'RIGHT') {
+      const extent = extents.get(`${file}:${side}`)?.get(hunk);
+      return extent ? { min: extent.min, max: extent.max } : null;
+    },
+    hunksOn(file, side = 'RIGHT') {
+      const hunks = extents.get(`${file}:${side}`);
+      if (!hunks) return [];
+      return [...hunks.values()]
+        .map(({ hunk, min, max }) => ({ hunk, min, max }))
+        .sort((a, b) => a.min - b.min);
     }
   };
+}
+
+/**
+ * The span of lines a comment row covers, ends in ascending order. A range
+ * written backwards (`line_end < line_start`) is the same span. A missing
+ * `line_end`, or one equal to `line_start`, is a single line.
+ *
+ * @param {{line_start: number|null, line_end?: number|null}} comment
+ * @returns {{isRange: boolean, start: number|null, end: number|null}}
+ */
+function commentLineSpan(comment) {
+  const isRange = comment.line_start != null && Boolean(comment.line_end) && comment.line_end !== comment.line_start;
+  return {
+    isRange,
+    start: isRange ? Math.min(comment.line_start, comment.line_end) : comment.line_start,
+    end: isRange ? Math.max(comment.line_start, comment.line_end) : comment.line_start
+  };
+}
+
+/**
+ * The note that names a comment's own lines when GitHub cannot anchor the
+ * comment on exactly those lines: `(Ref Line N)` or `(Ref Lines N-M)`. The
+ * one spelling of that note, for the file-level fallback, a range clamped
+ * to one hunk, and the edit of a posted comment.
+ *
+ * @param {{line_start: number|null, line_end?: number|null}} comment
+ * @returns {string}
+ */
+function lineRefPrefix(comment) {
+  const { isRange, start, end } = commentLineSpan(comment);
+  return isRange ? `(Ref Lines ${start}-${end})` : `(Ref Line ${start})`;
+}
+
+/**
+ * A body with the comment's line note in front: the note on a line of its
+ * own, a blank line, then the body. The one way the note is joined to a body
+ * (clamped inline comment, file-level fallback, edit of a posted comment).
+ *
+ * The blank line is what keeps the body's first line a line of its own in
+ * Markdown. Joined on the same line, a leading ```suggestion fence, list,
+ * heading, quote or table becomes part of the note's paragraph (a fence opens
+ * a block only at the start of a line); joined by a single newline, a body
+ * starting with `---` or `===` turns the note into a heading, and an indented
+ * code line continues the note's paragraph.
+ *
+ * @param {{line_start: number|null, line_end?: number|null}} comment
+ * @param {string} body - The text sent after the note (after any formatBody)
+ * @returns {string}
+ */
+function withLineRef(comment, body) {
+  return `${lineRefPrefix(comment)}\n\n${body}`;
+}
+
+/**
+ * Error for an edit that would make a posted suggestion apply to other lines
+ * than it was written for. Thrown before any request to the host.
+ * @param {{start: number, end: number}} anchor - The recorded posting's lines
+ * @param {{line_start: number, line_end?: number|null}} comment
+ * @returns {Error} status 409, code `suggestion_anchor_mismatch`
+ */
+function suggestionAnchorError(anchor, comment) {
+  const { start, end } = commentLineSpan(comment);
+  const posted = anchor.start === anchor.end ? `line ${anchor.start}` : `lines ${anchor.start}-${anchor.end}`;
+  const own = start === end ? `line ${start}` : `lines ${start}-${end}`;
+  return Object.assign(new Error(
+    `This comment is posted on ${posted} on the host, but its suggestion is written for ${own}. ` +
+    'Committing it there would change the wrong lines. Remove the suggestion block to update the comment. Nothing was posted.'
+  ), { status: 409, code: 'suggestion_anchor_mismatch' });
+}
+
+/**
+ * Whether an inline anchor covers other lines than the comment's own span,
+ * so its body must carry {@link lineRefPrefix}. Used when the comment is
+ * built and again when a posted comment is edited (anchor = the recorded
+ * posting), so the two cannot disagree.
+ *
+ * @param {{start: number|null, end?: number|null}} anchor - The lines sent
+ * @param {{line_start: number|null, line_end?: number|null}} comment
+ * @returns {boolean} false when either side has no line to compare
+ */
+function anchorDiffersFromComment(anchor, comment) {
+  if (anchor?.start == null || comment?.line_start == null) return false;
+  const { start, end } = commentLineSpan(comment);
+  const anchorEnd = anchor.end ?? anchor.start;
+  return Math.min(anchor.start, anchorEnd) !== start || Math.max(anchor.start, anchorEnd) !== end;
+}
+
+/**
+ * The body to resend when a posted comment is edited. An edit cannot move
+ * the host anchor, so the posted shape decides, not today's diff. The result
+ * is what a fresh submit of the edited comment would send for that shape:
+ * - a file-level posting is rebuilt as a file-level comment (its
+ *   `(Ref …)` note, if the comment has lines);
+ * - an inline posting whose recorded lines differ from the comment's own
+ *   span (a range clamped to one hunk) keeps its `(Ref Lines …)` note. If the
+ *   edited body holds a ```suggestion block, nothing is sent: committing it
+ *   on GitHub would replace the recorded lines with a block written for the
+ *   comment's own lines, and an edit cannot make the comment file-level;
+ * - any other inline posting is sent as the body alone.
+ *
+ * @param {Object} comment - The comment row (file, line_start, line_end, body, is_file_level)
+ * @param {{is_file_level: number|boolean, line_start: number|null, line_end: number|null}} posting
+ *   The latest posting row (records what was SENT)
+ * @returns {string}
+ * @throws {Error} status 409, code `suggestion_anchor_mismatch` (see above)
+ */
+function postedCommentBody(comment, posting) {
+  if (posting.is_file_level) return buildReviewComments([comment], '')[0].body;
+  const anchor = { start: posting.line_start, end: posting.line_end ?? posting.line_start };
+  if (!anchorDiffersFromComment(anchor, comment)) return comment.body;
+  if (mayHoldSuggestionBlock(comment.body)) {
+    throw suggestionAnchorError({ start: Math.min(anchor.start, anchor.end), end: Math.max(anchor.start, anchor.end) }, comment);
+  }
+  return withLineRef(comment, comment.body);
 }
 
 /**
@@ -530,21 +686,39 @@ function buildDiffLineSet(rawDiff) {
  * submission sends. The one mapping for both submit paths: the web submit
  * route (src/routes/pr.js) and headless --ai-draft / --ai-review
  * (src/main.js). Both GitHub transports (GraphQL and the host REST
- * extension) accept the result.
+ * extension) accept the result. A future Local-mode submit must call this
+ * too.
+ *
+ * GitHub accepts an inline comment only on a line of one of ITS hunks, and a
+ * multi-line one only when both ends are in the same hunk; one rejected
+ * comment discards the whole pending review. Every inline anchor below is
+ * inside one hunk by construction.
  *
  * - `is_file_level = 1` rows become file-level comments.
  * - A range written backwards (`line_end < line_start`) is the same span,
  *   so its ends are put in ascending order first.
- * - A range becomes a multi-line comment (`start_line`, `start_side`, `line`)
- *   only when both ends are inside the diff, on the comment side, in the
- *   SAME hunk. GitHub rejects a range that crosses hunks, and one rejected
- *   comment discards the whole pending review.
- * - Otherwise, a single line or a range whose `line_start` is inside a hunk
- *   becomes a single-line comment on `line_start` (the line the finding is
- *   anchored on).
- * - Anything else (e.g. expanded context) cannot be inline, so it becomes a
- *   file-level comment whose body starts with `(Ref Line N)` or
- *   `(Ref Lines N-M)`.
+ * - A range whose two ends are in the same hunk, on the comment side, is sent
+ *   as is: a multi-line comment (`start_line`, `start_side`, `line`).
+ * - Any other range is clamped to one hunk on the comment side: the hunk
+ *   holding `line_start` (the line the finding is anchored on) when there is
+ *   one, otherwise the first hunk the range intersects. The part of the range
+ *   inside that hunk is sent inline (multi-line for two or more lines,
+ *   single-line for one), and the body starts with `(Ref Lines N-M)` naming
+ *   the comment's full range. The clamp is never the full range (the range
+ *   does not fit one hunk, and a hunk's lines on one side are contiguous).
+ * - Except: a clamped range whose body holds a ```suggestion block is sent
+ *   file-level with the note. GitHub's "Commit suggestion" replaces exactly
+ *   the anchored lines, and the block was written for the whole range, so on
+ *   fewer lines it would duplicate or drop lines in the author's branch.
+ *   File-level, GitHub shows the block as text and offers no commit.
+ * - A single line inside a hunk becomes a single-line comment.
+ * - Anything else (a line or range that touches no hunk, e.g. expanded
+ *   context) becomes a file-level comment whose body starts with
+ *   `(Ref Line N)` or `(Ref Lines N-M)` on a line of its own.
+ *
+ * The line reference always goes before the `formatBody` text (emoji and
+ * category first, then the text), on a line of its own followed by a blank
+ * line ({@link withLineRef}), for inline and file-level alike.
  *
  * @param {Array<Object>|null} rows - Comment rows: file, line_start,
  *   line_end, side, body, is_file_level
@@ -573,9 +747,7 @@ function buildReviewComments(rows, diffContent, { formatBody = row => row.body }
     }
 
     // A backwards range is the same span; order it so start < end.
-    const isRange = comment.line_start != null && Boolean(comment.line_end) && comment.line_end !== comment.line_start;
-    const rangeStart = isRange ? Math.min(comment.line_start, comment.line_end) : comment.line_start;
-    const rangeEnd = isRange ? Math.max(comment.line_start, comment.line_end) : comment.line_start;
+    const { isRange, start: rangeStart, end: rangeEnd } = commentLineSpan(comment);
 
     // Check whether the target lines actually appear in a diff hunk rather
     // than relying on diff_position, which may be absent (e.g. comments
@@ -595,16 +767,37 @@ function buildReviewComments(rows, diffContent, { formatBody = row => row.body }
           start_side: side
         };
       }
-    }
 
-    // A single line, or a range GitHub cannot render as one thread: anchor
-    // on line_start when it is inside a hunk.
-    if (diffLineSet.isLineInDiff(comment.file, comment.line_start, side)) {
-      if (isRange) {
-        logger.debug(`Range ${comment.file}:${rangeStart}-${rangeEnd} side=${side} does not fit one hunk; anchoring on line ${comment.line_start}`);
-      } else {
-        logger.debug(`Formatting line comment: ${comment.file}:${comment.line_start} side=${side}`);
+      // The range does not fit one hunk: clamp it to the hunk of line_start,
+      // or else to the first hunk it intersects. A suggestion block is never
+      // sent on fewer lines than it was written for: file-level instead.
+      const anchorHunk = diffLineSet.hunkOf(comment.file, comment.line_start, side) ??
+        diffLineSet.hunksOn(comment.file, side)
+          .find(h => h.min <= rangeEnd && h.max >= rangeStart)?.hunk ?? null;
+      const extent = anchorHunk === null ? null : diffLineSet.hunkExtent(comment.file, anchorHunk, side);
+      if (extent && mayHoldSuggestionBlock(body)) {
+        logger.debug(`Range ${comment.file}:${rangeStart}-${rangeEnd} side=${side} does not fit one hunk and holds a suggestion; sending it file-level`);
+      } else if (extent) {
+        const start = Math.max(rangeStart, extent.min);
+        const end = Math.min(rangeEnd, extent.max);
+        // Never the full range here (see the docblock), so always the note.
+        const sentBody = withLineRef(comment, body);
+        logger.debug(`Range ${comment.file}:${rangeStart}-${rangeEnd} side=${side} does not fit one hunk; clamped to ${start}-${end}`);
+        if (start === end) {
+          return { path: comment.file, line: start, body: sentBody, side, isFileLevel: false };
+        }
+        return {
+          path: comment.file,
+          line: end,
+          body: sentBody,
+          side,
+          isFileLevel: false,
+          start_line: start,
+          start_side: side
+        };
       }
+    } else if (diffLineSet.isLineInDiff(comment.file, comment.line_start, side)) {
+      logger.debug(`Formatting line comment: ${comment.file}:${comment.line_start} side=${side}`);
       return {
         path: comment.file,
         line: comment.line_start,
@@ -614,13 +807,10 @@ function buildReviewComments(rows, diffContent, { formatBody = row => row.body }
       };
     }
 
-    const lineRef = isRange
-      ? `(Ref Lines ${rangeStart}-${rangeEnd})`
-      : `(Ref Line ${comment.line_start})`;
-    logger.debug(`Formatting file-level comment (expanded context): ${comment.file} ${lineRef}`);
+    logger.debug(`Formatting file-level comment (outside every hunk, or a suggestion that cannot be inline): ${comment.file} ${lineRefPrefix(comment)}`);
     return {
       path: comment.file,
-      body: `${lineRef} ${body}`,
+      body: withLineRef(comment, body),
       isFileLevel: true
     };
   });
@@ -634,5 +824,10 @@ module.exports = {
   getLineMarker,
   getLineContent,
   buildDiffLineSet,
-  buildReviewComments
+  buildReviewComments,
+  commentLineSpan,
+  lineRefPrefix,
+  withLineRef,
+  anchorDiffersFromComment,
+  postedCommentBody
 };

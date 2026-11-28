@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase, closeTestDatabase, seedTestReview } from '../utils/schema.js';
 
-const { loadHeadlessSuggestions } = require('../../src/main');
+const { loadHeadlessSuggestions, formatAISuggestion } = require('../../src/main');
 const { buildReviewComments } = require('../../src/utils/diff-annotator');
 const { recordReviewSubmission, recordRetainedSubmission } = require('../../src/github/record-submission');
 const logger = require('../../src/utils/logger');
@@ -125,8 +125,29 @@ describe('loadHeadlessSuggestions', () => {
     insertComment({ line_start: 40, line_end: 40 });
 
     expect(await headlessComments()).toEqual([{
-      path: 'a.js', body: '(Ref Line 40) [bug] Check this.', isFileLevel: true
+      path: 'a.js', body: '(Ref Line 40)\n\n[bug] Check this.', isFileLevel: true
     }]);
+  });
+
+  it('clamps a range leaving the hunk and puts the line reference before the emoji and category', async () => {
+    // a.js's hunk is lines 1-3; the finding covers 2-5 (and 5-2 backwards).
+    insertComment({ line_start: 2, line_end: 5 });
+    insertComment({ line_start: 5, line_end: 2, side: 'LEFT', type: 'code-style' });
+
+    const suggestions = await loadHeadlessSuggestions(db, reviewId);
+    // The real headless formatter (src/main.js), as the --ai-draft path uses it
+    const comments = buildReviewComments(suggestions, DIFF, {
+      formatBody: suggestion => formatAISuggestion(suggestion.body, suggestion.type)
+    });
+
+    expect(comments).toEqual([
+      { path: 'a.js', line: 3, start_line: 2, start_side: 'RIGHT', side: 'RIGHT', isFileLevel: false,
+        body: `(Ref Lines 2-5)\n\n${formatAISuggestion('Check this.', 'bug')}` },
+      { path: 'a.js', line: 3, start_line: 2, start_side: 'LEFT', side: 'LEFT', isFileLevel: false,
+        body: `(Ref Lines 2-5)\n\n${formatAISuggestion('Check this.', 'code-style')}` }
+    ]);
+    expect(comments[0].body).toMatch(/^\(Ref Lines 2-5\)\n\n\S+ \*\*Bug\*\*: Check this\.$/);
+    expect(comments[1].body).toMatch(/^\(Ref Lines 2-5\)\n\n\S+ \*\*Code Style\*\*: Check this\.$/);
   });
 
   it('skips and reports findings without a path or a positive line', async () => {
