@@ -21,7 +21,8 @@
 //     public/ is written, so this never changes what the app serves.
 //
 // Every bundle starts with a stamp line naming the vendor version it was built
-// from. tests/unit/vendor-bundle-fresh.test.js compares the stamp with the
+// from and the hash of its build inputs (the entry, this script, the injected
+// files). tests/unit/vendor-bundle-fresh.test.js compares the stamp with the
 // installed package, so a dependency bump that was not followed by a rebuild
 // fails a unit test instead of silently testing the old vendor.
 
@@ -29,9 +30,11 @@ import { build } from 'esbuild';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { copyFile, mkdir, readFile } from 'fs/promises';
+import { createRequire } from 'module';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..');
+const { currentBuildInputsHash } = createRequire(import.meta.url)('./pierre-diffs-build-inputs.cjs');
 
 const dev = process.argv.includes('--dev');
 const mode = dev ? 'development' : 'production';
@@ -56,8 +59,11 @@ try {
     sourcemap: false,
     // The stamp is parsed by parseBundleStamp in tests/contract/harness/paths.js
     // (used by the contract suite and by tests/unit/vendor-bundle-fresh.test.js).
+    // `inputs` is the hash of the entry, this script and the files it injects
+    // (scripts/pierre-diffs-build-inputs.cjs): a bundle built before one of
+    // them changed is stale at the same vendor version.
     banner: {
-      js: `/*! @pierre/diffs@${version} ${mode} */`,
+      js: `/*! @pierre/diffs@${version} ${mode} inputs:${currentBuildInputsHash(root)} */`,
     },
     define: {
       'process.env.NODE_ENV': JSON.stringify(mode),

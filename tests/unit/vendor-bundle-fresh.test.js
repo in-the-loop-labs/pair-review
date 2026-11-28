@@ -12,16 +12,22 @@
  * about a version nobody ships. A new bundle next to an old worker is the
  * other realistic failure: the two speak a versioned message protocol.
  *
- * The build script stamps the vendor version into the first line of the
+ * The build script stamps the vendor version and a hash of the build inputs
+ * (the entry, which names the exports; the build script; the files it
+ * injects: scripts/pierre-diffs-build-inputs.cjs) into the first line of the
  * bundle. These tests compare that stamp, and the worker's bytes, with what
- * is installed.
+ * is installed and what is on disk. A bundle built before the entry changed
+ * at the same vendor version is stale too (the 1.7 upgrade added an export,
+ * DiffHunksRenderer, at the same version; an old bundle would cut long
+ * lines with nothing but a warning).
  */
 
 import { describe, it, expect } from 'vitest';
 
 const fs = require('fs');
 const path = require('path');
-const { parseBundleStamp, readBundleStamp } = require('../contract/harness/paths');
+const { parseBundleStamp, readBundleStamp, bundleStaleness, currentBuildInputs } = require('../contract/harness/paths');
+const { BUILD_INPUTS, hashBuildInputs, readBuildInputs } = require('../../scripts/pierre-diffs-build-inputs.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const VENDOR_PACKAGE_DIR = path.join(REPO_ROOT, 'node_modules', '@pierre', 'diffs');
@@ -37,13 +43,21 @@ function installedVersion() {
 
 describe('vendor bundle freshness', () => {
   it('parseBundleStamp reads a stamp line and rejects anything else', () => {
+    expect(parseBundleStamp('/*! @pierre/diffs@1.7.2 production inputs:0123456789abcdef */\nvar PierreDiffs=')).toEqual({
+      version: '1.7.2',
+      mode: 'production',
+      inputs: '0123456789abcdef',
+    });
+    // A stamp from before the hash: read, and stale (its inputs are null).
     expect(parseBundleStamp('/*! @pierre/diffs@1.6.4 production */\nvar PierreDiffs=')).toEqual({
       version: '1.6.4',
       mode: 'production',
+      inputs: null,
     });
     expect(parseBundleStamp('/*! @pierre/diffs@2.0.0-beta.1 development */\n')).toEqual({
       version: '2.0.0-beta.1',
       mode: 'development',
+      inputs: null,
     });
     // An unstamped bundle (built before the stamp existed) is not "fresh".
     expect(parseBundleStamp('var PierreDiffs=(()=>{')).toBeNull();
@@ -58,7 +72,7 @@ describe('vendor bundle freshness', () => {
 
   it('the build script writes the stamp format this test parses', () => {
     const source = fs.readFileSync(BUILD_SCRIPT, 'utf8');
-    expect(source).toContain('js: `/*! @pierre/diffs@${version} ${mode} */`');
+    expect(source).toContain('js: `/*! @pierre/diffs@${version} ${mode} inputs:${currentBuildInputsHash(root)} */`');
   });
 
   it('the served bundle exists', () => {
@@ -77,6 +91,39 @@ describe('vendor bundle freshness', () => {
     // The development flavour belongs in tests/.cache only: it is unminified
     // and compiles in vendor self-checks that log on every layout pass.
     expect(stamp.mode).toBe('production');
+  });
+
+  it('the served bundle was built from the entry and the build script on disk', () => {
+    const stamp = readBundleStamp(BUNDLE);
+    const problems = bundleStaleness(stamp, { version: installedVersion(), mode: 'production', inputs: currentBuildInputs() });
+    expect(problems, `public/js/vendor/pierre-diffs.js is stale: ${problems.join('; ')}. ${REBUILD_HINT}`).toEqual([]);
+  });
+
+  it('a bundle built from the previous entry, at the same vendor version, is stale', () => {
+    // The entry before the long-line correction of the 1.7 upgrade: the same
+    // file without the DiffHunksRenderer export.
+    const inputs = readBuildInputs(REPO_ROOT);
+    const entry = inputs['scripts/pierre-diffs-entry.mjs'];
+    expect(entry).toContain('DiffHunksRenderer,');
+    const previousEntry = entry.replace(/\n\n  \/\/ The row renderer of the viewer's diff items\.[\s\S]*?DiffHunksRenderer,\n/, '\n');
+    expect(previousEntry).not.toContain('DiffHunksRenderer');
+    const previous = hashBuildInputs({ ...inputs, 'scripts/pierre-diffs-entry.mjs': previousEntry });
+    const stamp = parseBundleStamp(`/*! @pierre/diffs@${installedVersion()} production inputs:${previous} */\n`);
+    const problems = bundleStaleness(stamp, { version: installedVersion(), mode: 'production', inputs: currentBuildInputs() });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('built from other build inputs');
+    // And a bundle stamped before the hash existed.
+    expect(bundleStaleness(parseBundleStamp(`/*! @pierre/diffs@${installedVersion()} production */`), { version: installedVersion(), mode: 'production', inputs: currentBuildInputs() })).toHaveLength(1);
+  });
+
+  it('the hash covers every build input, in order, and changes with any of them', () => {
+    const inputs = readBuildInputs(REPO_ROOT);
+    expect(Object.keys(inputs)).toEqual(BUILD_INPUTS);
+    const base = hashBuildInputs(inputs);
+    expect(base).toMatch(/^[0-9a-f]{16}$/);
+    for (const name of BUILD_INPUTS) {
+      expect(hashBuildInputs({ ...inputs, [name]: `${inputs[name]} ` }), name).not.toBe(base);
+    }
   });
 
   it('the served worker is byte-identical to the installed portable worker', () => {
