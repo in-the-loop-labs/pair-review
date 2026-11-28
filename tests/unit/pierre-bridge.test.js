@@ -1441,6 +1441,90 @@ describe('scroll targets, selection, code text', () => {
     expect(viewer().calls.some((c) => c.name === 'scrollTo' && c.args[0].type === 'position')).toBe(false);
   });
 
+  describe('a scroll target asked for while the pane has no box (ledger F38)', () => {
+    const noBox = () => { bridge.root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }); };
+    const box = () => { bridge.root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800 }); };
+    beforeEach(() => {
+      bridge.renderAll([diffEntry(A), diffEntry(B)]);
+    });
+
+    it('is held, the latest one only, and sent when the pane has a box again', () => {
+      noBox();
+      viewer().calls.length = 0;
+      expect(bridge.scrollToItem('src/a.js')).toBe(true);
+      expect(bridge.scrollToLine('src/a.js', 120, 'RIGHT', { flash: false })).toBe(true);
+      // Nothing reaches the viewer, which would drop it and log an error.
+      expect(viewer().count('scrollTo')).toBe(0);
+      // Still no box: nothing.
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+      expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: 'src/a.js', lineNumber: 120, side: 'additions', align: 'center', behavior: 'smooth' });
+      // Once.
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+    });
+
+    it('is cancelled by the reader\'s own scroll on the pane and by destroy, and replaced by a target sent with a box', () => {
+      noBox();
+      viewer().calls.length = 0;
+      bridge.scrollToItem('src/a.js');
+      bridge.root.dispatchEvent(new env.window.WheelEvent('wheel', { deltaY: 100, bubbles: true }));
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      // A key pressed elsewhere on the page does not cancel it.
+      env.window.document.body.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+      box();
+      bridge.scrollToItem('src/b.js');
+      expect(viewer().count('scrollTo')).toBe(1);
+      expect(viewer().last('scrollTo').args[0].id).toBe('src/b.js');
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      const v = viewer();
+      bridge.destroy();
+      box();
+      bridge._sendHeldScroll();
+      expect(v.count('scrollTo')).toBe(1);
+    });
+
+    it('a target whose file the list no longer has by the time the pane is back is dropped', () => {
+      noBox();
+      viewer().calls.length = 0;
+      bridge.scrollToItem('src/b.js');
+      bridge.renderAll([diffEntry(A)]);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().calls.filter((c) => c.name === 'scrollTo' && c.args[0].id === 'src/b.js')).toHaveLength(0);
+    });
+
+    it('the collapse landing is not held: it only keeps a header where it is on screen', () => {
+      noBox();
+      bridge._stuckHeaderOffset = () => 12;
+      viewer().calls.length = 0;
+      expect(bridge.setCollapsed('src/a.js', true)).toBe(true);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+    });
+
+    it('a list written while the pane has no box sends no view-restoring target: the viewer keeps the place itself', () => {
+      noBox();
+      bridge._captureView = () => ({ atTop: false, anchor: { id: 'src/a.js', itemTop: 5, line: null }, scrollTop: 300, selection: null, focus: null });
+      viewer().calls.length = 0;
+      bridge.renderAll([diffEntry(A), diffEntry(B)]);
+      expect(viewer().count('scrollTo')).toBe(0);
+    });
+  });
+
   it('scrollToLine answers false, and scrolls nowhere, for a line the data does not show', () => {
     expect(bridge.scrollToLine('src/a.js', 10, 'RIGHT')).toBe(false);
     expect(bridge.scrollToLine('nope.js', 120, 'RIGHT')).toBe(false);
