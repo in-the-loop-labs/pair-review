@@ -1073,3 +1073,58 @@ test('Cmd/Ctrl+F inside the pane is left to the browser: the viewer\'s own find 
   expect(result).toHaveLength(12);
   for (const entry of result) expect(entry, `${entry.where}, ${entry.keys}`).toMatchObject({ taken: false, panel: false });
 });
+
+test('a line longer than the highlighter\'s limit is drawn whole and uncoloured, in a changed file and in a context file, and a minified line keeps no worker busy (vendor fact F34)', async ({ harness }) => {
+  // PierreBridge.drawLongLinesWhole. On main every line is drawn whole; a
+  // line over 1,000 characters is drawn uncoloured. From @pierre/diffs 1.7
+  // the viewer would cut it at 1,000 characters behind a "Show full line"
+  // button. This fails if the viewer cuts a line of the pane again.
+  test.setTimeout(120000);
+  const page = await openBridge(harness);
+  const result = await page.evaluate(async () => {
+    const { H, BH } = window;
+    // The line of E2E diff-render.spec.js "a very long line wraps".
+    const long = (tag) => `const ${tag} = '${'lorem ipsum dolor sit amet '.repeat(88)}';`;
+    const lines = Array.from({ length: 40 }, (_, i) => `const v${i + 1} = compute(${i + 1});`);
+    const context = (from, to) => lines.slice(from, to).map((line) => ` ${line}`).join('\n');
+    const patch = `diff --git a/long-line.js b/long-line.js\nindex 1111111..2222222 100644\n--- a/long-line.js\n+++ b/long-line.js\n@@ -17,7 +17,7 @@\n${context(16, 19)}\n-${long('before')}\n+${long('after')}\n${context(20, 23)}\n`;
+    // Minified: one line of 20,000 characters between two short ones.
+    const unit = 'var a=1,b=function(c){return c*2+"x"},d=[1,2,3];if(a<b(2)){d.push(a)}';
+    const minified = unit.repeat(Math.ceil(20000 / unit.length)).slice(0, 20000);
+    await BH.up({ entries: [
+      { id: 'long-line.js', kind: 'diff', patch, status: 'modified' },
+      BH.contextEntry('ctx/min.js', { contents: `const first = 1;\n${minified}\nconst last = 2;\n`, ranges: [{ startLine: 1, endLine: 3 }] }),
+    ], quietMs: 400 });
+    const b = BH.bridge;
+    await H.until(() => (H.shape('long-line.js')?.tokens ?? 0) > 0 && (H.shape('ctx/min.js')?.tokens ?? 0) > 0, 30000);
+    await H.settle(400);
+    const describe = (id, line, side) => {
+      const row = H.findRow(id, line, side);
+      return {
+        text: row.textContent.length,
+        button: !!row.querySelector('[data-expand-line]'),
+        coloured: row.querySelectorAll('span[style*="--diffs-token"]').length > 0,
+        rowsOf: Math.round(row.getBoundingClientRect().height / 17.390625),
+      };
+    };
+    const out = {
+      changed: { added: describe('long-line.js', 20, 'additions'), deleted: describe('long-line.js', 20, 'deletions'), expected: long('after').length },
+      context: { line: describe('ctx/min.js', 2, 'additions'), first: describe('ctx/min.js', 1, 'additions') },
+      buttons: [...document.querySelectorAll('diffs-container')].reduce((n, host) => n + host.shadowRoot.querySelectorAll('[data-expand-line]').length, 0),
+      stats: b.workerManager ? b.workerManager.getStats() : null,
+      sound: BH.sound(),
+    };
+    return out;
+  });
+  expect(result.changed.added).toMatchObject({ text: result.changed.expected, button: false, coloured: false });
+  expect(result.changed.deleted).toMatchObject({ text: result.changed.expected + 1, button: false, coloured: false });
+  // Wrapped: many rows of text in the pane's width.
+  expect(result.changed.added.rowsOf).toBeGreaterThan(5);
+  expect(result.context.line).toMatchObject({ text: 20000, button: false, coloured: false });
+  expect(result.context.first.coloured).toBe(true);
+  expect(result.buttons).toBe(0);
+  // Nothing left for the highlighter: the minified line was not tokenized.
+  expect(result.stats).toMatchObject({ busyWorkers: 0, activeTasks: 0, queuedTasks: 0 });
+  expect(result.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});

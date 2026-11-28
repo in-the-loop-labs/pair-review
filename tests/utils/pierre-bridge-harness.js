@@ -92,6 +92,13 @@ function loadCodeViewBridge(vendor, { into = null } = {}) {
   const parseCalls = [];
   win.PierreDiffs = {
     CodeView: RecordingViewer,
+    // The row renderer class whose cut the bridge switches off
+    // (PierreBridge.drawLongLinesWhole). A stand-in of its own per load: the
+    // installed package's class must not be changed for the other test files
+    // of the process.
+    DiffHunksRenderer: class DiffHunksRenderer {
+      getLineCutLength() { return 1000; }
+    },
     parsePatchFiles: (...args) => { parseCalls.push(args); return vendor.parsePatchFiles(...args); },
     parseDiffFromFile: vendor.parseDiffFromFile,
   };
