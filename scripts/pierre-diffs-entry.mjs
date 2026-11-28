@@ -16,10 +16,6 @@ export {
   // (a file's full contents once loaded; a context file's base).
   parsePatchFiles,
   parseDiffFromFile,
-
-  // The class of the viewer's diff items. The bridge corrects which rows of
-  // a very long item it draws (PierreBridge.coverPaneWithRowWindow).
-  VirtualizedFileDiff,
 } from '@pierre/diffs';
 
 export {

@@ -30,17 +30,18 @@
  *
  * WHAT A PUBLISH GUARANTEES. Every change goes to the viewer as one
  * `updateItem` followed by a synchronous flush. After an annotation-only
- * publish on an item that is mounted, expanded, with no new diff awaiting
- * display, and with the worker pool ready, the card is connected to the
- * document in the same task. In every other state it is not: an unmounted or
- * collapsed item draws nothing; while a new diff of the item awaits display
- * (the highlighter answers asynchronously) the viewer goes on drawing the old
- * diff with the annotations it had; and nothing is mounted until the pool is
- * ready. So "the card is not in the DOM" never means "there is no such
+ * publish on an item that is mounted, expanded and with no new diff awaiting
+ * display, the card is connected to the document in the same task. In every
+ * other state it is not: an unmounted or collapsed item draws nothing; and
+ * while a new diff of the item awaits display (the highlighter answers
+ * asynchronously) the viewer goes on drawing the old diff with the
+ * annotations it had. (Since @pierre/diffs 1.7 items are mounted, as plain
+ * text, while the worker pool is still starting; 1.6.4 mounted nothing
+ * until it was ready.) So "the card is not in the DOM" never means "there is no such
  * annotation" or "the line is not shown". Ask getAnnotationElement for the
  * card (it can build one that is not attached) and isLineVisible for the line
  * (it answers from data). And "the card is in the DOM" never means "the card
- * is on screen somewhere": a file of ROWS_PER_ITEM_WINDOW rows or more has
+ * is on screen somewhere": a file of more than ROWS_DRAWN_WHOLE rows has
  * rows for a window of its lines, and the card of a line outside it is
  * connected without a place. Ask isElementDrawn.
  *
@@ -116,22 +117,20 @@
   const DEFAULT_LAYOUT = { paddingTop: 17, paddingBottom: 41, gap: 24 };
   /**
    * How many rows of an item the viewer draws at a time: the size of one
-   * block of its rows. The viewer draws two blocks at most, so an item that
-   * shows no more rows than this is drawn whole whenever it is mounted, as a
-   * file is by the per-file renderer, and a longer one is drawn a window of
-   * its rows at a time.
+   * block of its rows (`itemMetrics.hunkLineCount`). The viewer draws the
+   * block of the first row in view and the next one, so an item that shows
+   * no more than two blocks of rows (ROWS_DRAWN_WHOLE) is drawn whole
+   * whenever it is mounted, as a file is by the per-file renderer, and a
+   * longer one two blocks at a time.
    *
-   * Why not smaller. The viewer's default for a list (1) keeps a window of
-   * rows around the viewport and moves it a row at a time as the pane
-   * scrolls, and a window that shrinks to end at a row loses what follows
-   * that row, the separator after a file's last hunk or a line's card, which
-   * is not drawn again when the window grows (vendor fact F26,
-   * tests/contract/vendor/row-window.spec.js). A window that does not move is
-   * never trimmed. What is left of the defect: in a file that shows more
-   * than this many rows the window still moves, in steps of this many rows,
-   * and the cards of the row a moved window ended at (row 5000, 10000, ...)
-   * are gone when the window covers that row again. _restoreTrimmedCards
-   * draws such a file again.
+   * Why not smaller. The viewer's default (1) keeps a window of rows around
+   * the viewport and moves it a row at a time as the pane scrolls. Since
+   * @pierre/diffs 1.7 that window loses nothing when it moves (vendor fact
+   * F26, fixed; tests/contract/vendor/row-window.spec.js), but much of the
+   * page reads a file's rows while it is mounted: find-in-page, a text
+   * selection across the file, the flash of a revealed range, the row of a
+   * line a card or a selection mark is put on. Drawn whole, a file of
+   * ordinary size answers all of these as on main.
    *
    * Why not larger ("draw every file whole"). The viewer measures every row
    * it has drawn with getBoundingClientRect, whose numbers are 32-bit
@@ -140,15 +139,10 @@
    * (the application's is 17.4 px), and the item's computed height drifts
    * from its DOM, 39 px for a file of 20,100 rows (vendor fact F31). Two
    * blocks of this many rows stay within 174,000 px of the pane.
-   *
-   * The viewer chooses the blocks by the middle of the pane, which leaves
-   * the rows after a block boundary undrawn while they are inside the pane;
-   * coverPaneWithRowWindow corrects that (vendor fact F30). Which items are
-   * mounted is still the viewer's.
    */
   const ROWS_PER_ITEM_WINDOW = 5000;
-  /** What the function coverPaneWithRowWindow installs is marked with. */
-  const COVERS_PANE = 'pairReviewRowWindowCoversPane';
+  /** An item that shows fewer rows than this is drawn whole (ROWS_PER_ITEM_WINDOW). */
+  const ROWS_DRAWN_WHOLE = 2 * ROWS_PER_ITEM_WINDOW;
   const FALLBACK_HEADER_HEIGHT = 53;
 
   // The end of the pane after a reader's scroll (_followEndAfterReaderScroll).
@@ -277,11 +271,6 @@
         console.warn('[PierreBridge] window.PierreDiffs.CodeView not loaded: the @pierre/diffs bundle is missing.');
       } else if (!modulesLoaded) {
         console.warn('[PierreBridge] pierre-context.js, pierre-styles.js, pierre-annotations.js and pierre-gutter.js must be loaded first.');
-      }
-      if (vendorLoaded && !PierreBridge.coverPaneWithRowWindow(window.PierreDiffs.VirtualizedFileDiff)) {
-        // The viewer works; a file that shows more than ROWS_PER_ITEM_WINDOW
-        // rows has the vendor's own row window (vendor fact F30).
-        console.warn('[PierreBridge] window.PierreDiffs.VirtualizedFileDiff has no computeRenderRangeFromWindow: the row window of a very long file is the vendor\'s own.');
       }
       this.theme = options.theme || PierreBridge.detectTheme();
       this.diffStyle = PierreBridge.isValidDiffStyle(options.diffStyle) ? options.diffStyle : 'unified';
@@ -476,7 +465,7 @@
      * diff carries the file's contents, every gap between hunks (and after
      * the last) that is small enough to be drawn instead of folded
      * (COLLAPSED_CONTEXT_THRESHOLD). What decides whether a file is drawn
-     * whole or in windows of its rows (ROWS_PER_ITEM_WINDOW).
+     * whole or in blocks of its rows (ROWS_DRAWN_WHOLE).
      * @param {Object} metadata - the vendor's metadata of a diff
      * @param {string} diffStyle - 'unified' or 'split'
      * @returns {number}
@@ -498,81 +487,6 @@
         if (trailing > 0 && trailing <= COLLAPSED_CONTEXT_THRESHOLD) rows += trailing;
       }
       return rows;
-    }
-
-    /**
-     * The window to ask the viewer about again when the rows it chose to
-     * draw of an item end inside the pane (vendor fact F30).
-     *
-     * The viewer draws an item's rows in blocks of ROWS_PER_ITEM_WINDOW: the
-     * block the middle of the pane's window is in, and the one before it.
-     * While the middle is still in one block and the lower part of the pane
-     * is already in the next, the rows of the next block are not drawn: the
-     * item's drawn rows are held against the pane's bottom edge instead of
-     * moving with the scroll, the files after it are laid out against rows
-     * that are not there, and the last rows of an item that ends less than
-     * half a pane after a boundary are never drawn at all when that item
-     * ends the pane. Asked with a window of the same height whose middle is
-     * on the first row it left out, the viewer answers with that row's
-     * block and the one before, which holds everything the pane shows (a
-     * block is far taller than the pane).
-     *
-     * @param {Object} range - the viewer's answer for the pane's window:
-     *   { totalLines, bufferAfter } (the height of what it leaves out after
-     *   the rows it draws)
-     * @param {number} itemTop - the item's top in the pane's coordinates
-     * @param {number} itemHeight - the item's height in the viewer's layout
-     * @param {{top: number, bottom: number}} windowSpecs - the pane's window
-     * @returns {{top: number, bottom: number}|null} null when the answer
-     *   needs no correction: nothing is drawn (the item is outside the
-     *   window), nothing is left out after the drawn rows, or what is left
-     *   out begins below the window
-     */
-    static windowPastDrawnRows(range, itemTop, itemHeight, windowSpecs) {
-      if (!range || !windowSpecs || !(range.totalLines > 0) || !(range.bufferAfter >= 1)) return null;
-      // Where the rows the viewer left out begin, to within the item's
-      // bottom padding (which puts the point inside the first of them).
-      const firstLeftOut = itemTop + itemHeight - range.bufferAfter;
-      if (!Number.isFinite(firstLeftOut) || !(firstLeftOut < windowSpecs.bottom)) return null;
-      const half = (windowSpecs.bottom - windowSpecs.top) / 2;
-      if (!(half > 0)) return null;
-      return { top: firstLeftOut - half, bottom: firstLeftOut + half };
-    }
-
-    /**
-     * Make the rows the viewer draws of an item always hold the rows the
-     * pane shows (windowPastDrawnRows). The viewer's own computation is
-     * kept and asked a second time where its first answer falls short; with
-     * a viewer whose first answer never does, this changes nothing.
-     *
-     * This replaces a method of a vendor class that is not part of its
-     * documented options: `VirtualizedFileDiff.prototype
-     * .computeRenderRangeFromWindow(fileDiff, fileTop, windowSpecs)`, which
-     * the viewer calls for the rows to draw and for the item's part of the
-     * pane's layout alike. Pinned by tests/contract/vendor/row-window.spec.js
-     * (the defect, on the viewer alone) and tests/contract/bridge/view.spec.js
-     * (the pane with this in place).
-     *
-     * @param {Function} VirtualizedFileDiff - the vendor's class
-     * @returns {boolean} false when the class or the method is not there
-     *   (another version of the vendor): nothing was changed
-     */
-    static coverPaneWithRowWindow(VirtualizedFileDiff) {
-      const prototype = VirtualizedFileDiff?.prototype;
-      const compute = prototype?.computeRenderRangeFromWindow;
-      if (typeof compute !== 'function') return false;
-      if (compute[COVERS_PANE]) return true;
-      const covering = function computeRenderRangeFromWindow(fileDiff, fileTop, windowSpecs) {
-        const range = compute.call(this, fileDiff, fileTop, windowSpecs);
-        const further = PierreBridge.windowPastDrawnRows(range, fileTop, this.height, windowSpecs);
-        if (!further) return range;
-        const covered = compute.call(this, fileDiff, fileTop, further);
-        // Never from rows to none: the first answer stands.
-        return covered?.totalLines > 0 ? covered : range;
-      };
-      covering[COVERS_PANE] = true;
-      prototype.computeRenderRangeFromWindow = covering;
-      return true;
     }
 
     /**
@@ -1094,8 +1008,6 @@
         _gutter: null,
         _getHoveredLine: null,
         _splitLayoutQueued: false,
-        _trimCheckQueued: false,
-        _trimAttempt: null,
         _selectionDrawQueued: false,
       };
       if (kind === 'context') {
@@ -1834,6 +1746,10 @@
           // comment is posted to GitHub as a file-level comment, and the
           // button says so, as it always has on a context file.
           commentTitle: record.kind === 'context' ? 'Add comment (expanded context - may not submit to GitHub)' : undefined,
+          hoverAtPointer: (event) => {
+            const host = this.files.get(id)?._element;
+            if (host?.isConnected) this._tellPointer(host, event);
+          },
         });
         if (this._gutterHiddenByScroll) record._gutter.style.visibility = 'hidden';
       }
@@ -1878,7 +1794,6 @@
       if (record._flash) this._applyFlash(record);
       this._queueSplitLayout(record);
       this._queueHoverRestore(id);
-      this._queueTrimmedCardCheck(record);
       this._queueEndHoldLook();
       if (this._selectionSource?.id === id) this._queueSelectionAfterDraw(record);
       this._notifyLifecycle(record, phase);
@@ -1898,81 +1813,6 @@
         record._selectionDrawQueued = false;
         if (this._selectionSource?.id === record.id) this._applySelection(record.id);
       });
-    }
-
-    /**
-     * After every draw of a file: look for cards the viewer dropped, once
-     * the pass is over (the next frame; never inside a viewer callback).
-     * @private
-     */
-    _queueTrimmedCardCheck(record) {
-      if (record._trimCheckQueued) return;
-      record._trimCheckQueued = true;
-      schedule(() => {
-        record._trimCheckQueued = false;
-        this._restoreTrimmedCards(record);
-      });
-    }
-
-    /**
-     * Draw a file again when the viewer has dropped the cards of one of its
-     * rows (vendor fact F26, hazard H119).
-     *
-     * A file that shows ROWS_PER_ITEM_WINDOW rows or more is drawn in
-     * windows. When the window moves, the viewer updates the rows in place:
-     * it removes the rows the new window does not cover and adds the ones it
-     * newly covers. Where it removes rows after the last one it keeps, it
-     * also removes that row's annotation row; where it later adds rows after
-     * that row again, it adds them from the next line on. The annotation row
-     * is then missing in the middle of the drawn rows, with the line it
-     * belongs to on screen, and stays missing until the file is drawn from
-     * scratch. A publish draws it from scratch (the viewer never updates in
-     * place when an item's version changed), so that is what this does.
-     *
-     * "Missing" is read from the rows: the line's row is drawn, another row
-     * follows it, and that row is not an annotation row. A line at the very
-     * end of the drawn rows is left alone: the window ends there, and the
-     * viewer draws that row's cards when the window covers what follows.
-     *
-     * One attempt per state: when the cards are still missing after the
-     * draw this asked for (same rows, same lines), it does not ask again
-     * until the rows or the lines change.
-     * @private
-     */
-    _restoreTrimmedCards(record) {
-      if (!this._isListed(record) || record.collapsed) return;
-      const shadowRoot = record._element?.isConnected ? record._element.shadowRoot : null;
-      if (!shadowRoot) return;
-      // Fewer rows than a window: drawn whole, never trimmed.
-      const column = shadowRoot.querySelector('[data-content]');
-      if (!column || column.children.length < ROWS_PER_ITEM_WINDOW) {
-        record._trimAttempt = null;
-        return;
-      }
-      // The old diff is still on screen: its rows are not this record's lines.
-      if (!this.isDiffDisplayed(record.id)) return;
-      const missing = [];
-      const seen = new Set();
-      for (const annotation of record.annotations) {
-        if (!(annotation.lineNumber > 0)) continue;
-        const key = `${annotation.side}:${annotation.lineNumber}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const row = this._findRow(record, annotation.lineNumber, annotation.side);
-        let next = row?.nextElementSibling;
-        // "No newline at end of file" is a row of its own next to the line's.
-        if (next?.hasAttribute('data-no-newline')) next = next.nextElementSibling;
-        if (next && !next.hasAttribute('data-line-annotation')) missing.push(key);
-      }
-      if (missing.length === 0) {
-        record._trimAttempt = null;
-        return;
-      }
-      const rows = shadowRoot.querySelectorAll('[data-content] > [data-line-index]');
-      const state = `${rows[0]?.getAttribute('data-line-index')}|${rows[rows.length - 1]?.getAttribute('data-line-index')}|${missing.join(',')}`;
-      if (record._trimAttempt === state) return;
-      record._trimAttempt = state;
-      this._publish(record.id);
     }
 
     /**
@@ -3833,10 +3673,13 @@
     _clearExpansionMap(record, map) {
       map.clear();
       // The viewer has the item's height cached with the expanded lines.
-      // Nothing but a row window that moves makes it compute that height
-      // again, and an item's window does not move here
-      // (ROWS_PER_ITEM_WINDOW), so it is told to.
-      record._instance?.resetLayoutCache?.({ includeEstimatedHeights: true });
+      // A draw of another diff lays the item out again, a draw of the same
+      // diff does not (the fallback of _dropRetiredExpansions publishes the
+      // same diff), so the item is told to: the instance's public setMetrics,
+      // forced, with the metrics the viewer was given, drops its measured and
+      // estimated heights (tests/contract/vendor/internals.spec.js; on 1.6.4
+      // this was resetLayoutCache, which 1.7 removed).
+      record._instance?.setMetrics?.(this._viewerOptions?.itemMetrics, true);
     }
 
     /**
@@ -4168,11 +4011,10 @@
      * "In the document" does not say so. The viewer keeps the card of every
      * annotation of a mounted file among the file element's children, and
      * each is shown through a slot in the row under its line. A file of
-     * ROWS_PER_ITEM_WINDOW rows or more has rows for a window of its lines
+     * more than ROWS_DRAWN_WHOLE rows has rows for a window of its lines
      * only: the card of a line outside that window is in the document, has
      * no slot and no box, and scrolling to it does nothing. The same holds
-     * for a card whose row the viewer dropped (_restoreTrimmedCards) and for
-     * one of a line the diff on screen does not have yet. So the question
+     * for the card of a line the diff on screen does not have yet. So the question
      * is asked of the slot, which is also right for a card that minimize
      * mode hides (it has a slot and no box).
      *
@@ -4208,11 +4050,11 @@
     _displayWillDraw(record, element) {
       if (!element?.isConnected || !this._awaitsDisplay(record.id)) return false;
       const column = record._element.shadowRoot?.querySelector('[data-content]');
-      if (!column || column.children.length >= ROWS_PER_ITEM_WINDOW) return false;
+      if (!column || column.children.length >= ROWS_DRAWN_WHOLE) return false;
       // The diff on screen is drawn whole. The one that awaits display may
       // not be (a reveal that takes the file to a window's worth of rows):
       // that is asked of its own rows.
-      return PierreBridge.drawnRowCount(record.metadata, this.diffStyle) < ROWS_PER_ITEM_WINDOW;
+      return PierreBridge.drawnRowCount(record.metadata, this.diffStyle) < ROWS_DRAWN_WHOLE;
     }
 
     /**
