@@ -210,6 +210,11 @@ test('addContextRanges, isLineVisible and convertOldToNew on a mounted file', as
       displayedYet: b.isDiffDisplayed(id),
     };
     await BH.displayed(id);
+    // The upgraded diff highlighted: only then does a new diff of the file
+    // await display (on a diff that is not highlighted yet the viewer draws
+    // the next one at once, fact F28). Seen failing under machine load
+    // without this wait (the 1.7 upgrade session).
+    await H.until(() => (H.shape(id)?.tokens ?? 0) > 0, 30000);
     await H.settle(150);
     return out;
   });
@@ -411,6 +416,11 @@ test('while a new diff awaits display a card is not attached, can still be looke
     const { oldFile, newFile } = H.contentsOf(id);
     b.upgradeFileContents(id, oldFile, newFile);
     await BH.displayed(id);
+    // The upgraded diff highlighted: only then does a new diff of the file
+    // await display (on a diff that is not highlighted yet the viewer draws
+    // the next one at once, fact F28). Seen failing under machine load
+    // without this wait (the 1.7 upgrade session).
+    await H.until(() => (H.shape(id)?.tokens ?? 0) > 0, 30000);
     await H.settle(150);
 
     // A reveal: new metadata for a 300,000-character file, highlighted off the main thread.
@@ -460,6 +470,11 @@ test('whenLineDisplayed answers false at once for a line the file does not show,
     const hidden = await timed(b.whenLineDisplayed(id, 999999, 'RIGHT'));
     const unknown = await timed(b.whenLineDisplayed('nope.js', 1, 'RIGHT'));
     const shown = await timed(b.whenLineDisplayed(id, b.files.get(id).metadata.hunks[0].additionStart, 'RIGHT'));
+    // The patch's diff highlighted: only then does the contents' diff await
+    // display (on a diff that is not highlighted yet the viewer draws the
+    // next one at once, fact F28). Seen failing under machine load without
+    // this wait (the 1.7 upgrade session).
+    await H.until(() => (H.shape(id)?.tokens ?? 0) > 0, 30000);
     const { oldFile, newFile } = H.contentsOf(id);
     b.upgradeFileContents(id, oldFile, newFile);
     let asked = 0;
@@ -486,6 +501,11 @@ test('a file that leaves the mounted window while a reveal awaits display, after
     const { oldFile, newFile } = H.contentsOf(id);
     b.upgradeFileContents(id, oldFile, newFile);
     await BH.displayed(id);
+    // The upgraded diff highlighted: only then does a new diff of the file
+    // await display (on a diff that is not highlighted yet the viewer draws
+    // the next one at once, fact F28). Seen failing under machine load
+    // without this wait (the 1.7 upgrade session).
+    await H.until(() => (H.shape(id)?.tokens ?? 0) > 0, 30000);
     await H.settle(200);
     const hunks = b.files.get(id).metadata.hunks;
     let gap = null;

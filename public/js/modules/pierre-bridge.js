@@ -41,7 +41,7 @@
  * annotation" or "the line is not shown". Ask getAnnotationElement for the
  * card (it can build one that is not attached) and isLineVisible for the line
  * (it answers from data). And "the card is in the DOM" never means "the card
- * is on screen somewhere": a file of more than ROWS_DRAWN_WHOLE rows has
+ * is on screen somewhere": a file of ROWS_PER_ITEM_WINDOW rows or more has
  * rows for a window of its lines, and the card of a line outside it is
  * connected without a place. Ask isElementDrawn.
  *
@@ -117,20 +117,27 @@
   const DEFAULT_LAYOUT = { paddingTop: 17, paddingBottom: 41, gap: 24 };
   /**
    * How many rows of an item the viewer draws at a time: the size of one
-   * block of its rows (`itemMetrics.hunkLineCount`). The viewer draws the
-   * block of the first row in view and the next one, so an item that shows
-   * no more than two blocks of rows (ROWS_DRAWN_WHOLE) is drawn whole
-   * whenever it is mounted, as a file is by the per-file renderer, and a
-   * longer one two blocks at a time.
+   * block of its rows (`itemMetrics.hunkLineCount`). An item that shows
+   * fewer rows than this is drawn whole whenever it is mounted, as a file is
+   * by the per-file renderer; a longer one is drawn two blocks at a time.
+   * Since @pierre/diffs 1.7 the two are the block of the first row in view
+   * and the next one (1.6.4: the block the middle of the pane was in and the
+   * one before it); the window is clamped to the item's end, so an item
+   * whose rows and lines are all within two blocks is drawn whole too, but
+   * only "fewer rows than one block" is certain (the clamp counts the
+   * file's lines, not the rows it shows).
    *
    * Why not smaller. The viewer's default (1) keeps a window of rows around
-   * the viewport and moves it a row at a time as the pane scrolls. Since
-   * @pierre/diffs 1.7 that window loses nothing when it moves (vendor fact
-   * F26, fixed; tests/contract/vendor/row-window.spec.js), but much of the
-   * page reads a file's rows while it is mounted: find-in-page, a text
-   * selection across the file, the flash of a revealed range, the row of a
-   * line a card or a selection mark is put on. Drawn whole, a file of
-   * ordinary size answers all of these as on main.
+   * the viewport and moves it a row at a time as the pane scrolls. Since 1.7
+   * that window loses nothing when it moves (vendor fact F26, fixed;
+   * tests/contract/vendor/row-window.spec.js) and costs no long task, but
+   * much of the page reads a file's rows while it is mounted: find-in-page,
+   * a text selection across the file, the flash of a revealed range, the
+   * row of a line a card or a selection mark is put on. Drawn whole, a file
+   * of ordinary size answers all of these as on main (ledger H169). A block
+   * of 2,500 would halve the cost of drawing a block of a very long file,
+   * but would also window files of 2,500 to 5,000 rows that 1.6.4 drew
+   * whole.
    *
    * Why not larger ("draw every file whole"). The viewer measures every row
    * it has drawn with getBoundingClientRect, whose numbers are 32-bit
@@ -141,8 +148,6 @@
    * blocks of this many rows stay within 174,000 px of the pane.
    */
   const ROWS_PER_ITEM_WINDOW = 5000;
-  /** An item that shows fewer rows than this is drawn whole (ROWS_PER_ITEM_WINDOW). */
-  const ROWS_DRAWN_WHOLE = 2 * ROWS_PER_ITEM_WINDOW;
   const FALLBACK_HEADER_HEIGHT = 53;
 
   // The end of the pane after a reader's scroll (_followEndAfterReaderScroll).
@@ -435,7 +440,7 @@
      * diff carries the file's contents, every gap between hunks (and after
      * the last) that is small enough to be drawn instead of folded
      * (COLLAPSED_CONTEXT_THRESHOLD). What decides whether a file is drawn
-     * whole or in blocks of its rows (ROWS_DRAWN_WHOLE).
+     * whole or in windows of its rows (ROWS_PER_ITEM_WINDOW).
      * @param {Object} metadata - the vendor's metadata of a diff
      * @param {string} diffStyle - 'unified' or 'split'
      * @returns {number}
@@ -3979,7 +3984,7 @@
      * "In the document" does not say so. The viewer keeps the card of every
      * annotation of a mounted file among the file element's children, and
      * each is shown through a slot in the row under its line. A file of
-     * more than ROWS_DRAWN_WHOLE rows has rows for a window of its lines
+     * ROWS_PER_ITEM_WINDOW rows or more has rows for a window of its lines
      * only: the card of a line outside that window is in the document, has
      * no slot and no box, and scrolling to it does nothing. The same holds
      * for the card of a line the diff on screen does not have yet. So the question
@@ -4018,11 +4023,11 @@
     _displayWillDraw(record, element) {
       if (!element?.isConnected || !this._awaitsDisplay(record.id)) return false;
       const column = record._element.shadowRoot?.querySelector('[data-content]');
-      if (!column || column.children.length >= ROWS_DRAWN_WHOLE) return false;
+      if (!column || column.children.length >= ROWS_PER_ITEM_WINDOW) return false;
       // The diff on screen is drawn whole. The one that awaits display may
       // not be (a reveal that takes the file to a window's worth of rows):
       // that is asked of its own rows.
-      return PierreBridge.drawnRowCount(record.metadata, this.diffStyle) < ROWS_DRAWN_WHOLE;
+      return PierreBridge.drawnRowCount(record.metadata, this.diffStyle) < ROWS_PER_ITEM_WINDOW;
     }
 
     /**
