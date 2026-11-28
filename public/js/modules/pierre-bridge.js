@@ -639,6 +639,11 @@
         // With the default, item content takes no pointer input for about
         // 120 ms after any scroll, buttons inside cards included.
         pointerEventsOnScroll: true,
+        // From @pierre/diffs 1.7 the viewer binds Cmd/Ctrl+F (and
+        // Cmd/Ctrl+Alt+F) inside its root to a find panel of its own; the
+        // browser's find-in-page is what the page has always had there
+        // (decision Q2), so the shortcut is left to the browser.
+        searchOptions: { disableShortcuts: true },
         itemMetrics: {
           ...this._metrics,
           hunkLineCount: ROWS_PER_ITEM_WINDOW,
