@@ -27,9 +27,9 @@
  *        and the item's computed height then differs from its DOM.
  *
  * Depends on it: PierreBridge passes `hunkLineCount: 5000`
- * (ROWS_PER_ITEM_WINDOW): a file that shows up to 10,000 rows is drawn whole,
- * a longer one in blocks, and no drawn row is further than 2^18 px from the
- * pane (F31). If the F31 test fails after a vendor bump, the block size can
+ * (ROWS_PER_ITEM_WINDOW): a file that shows fewer rows than that is drawn
+ * whole, a longer one two blocks at a time, and no drawn row is further than
+ * 2^18 px from the pane (F31). If the F31 test fails after a vendor bump, the block size can
  * be reconsidered.
  *
  * `instance.renderRange` (which rows the vendor drew) is read here to see
@@ -234,8 +234,9 @@ test('F26 (fixed in 1.7): with the default row window, the card of a line stays 
 });
 
 test('F26: with an itemMetrics.hunkLineCount above its row count an item draws every row it shows, and the same scrolling drops nothing', async ({ harness }) => {
-  // Depends on it: PierreBridge's item metrics (5000). The window is
-  // then the same at every scroll position, so there is no trim.
+  // Depends on it: PierreBridge's item metrics (hunkLineCount 5000; any
+  // number above the item's rows does here). The window is then the same at
+  // every scroll position: the item is drawn whole.
   const page = await openRowWindow(harness);
   const result = await page.evaluate(async (layout) => {
     const { H } = window;
@@ -379,10 +380,12 @@ test('F30 (fixed in 1.7): the last rows of an item that ends a few rows after a 
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('the row window of 1.7 with hunkLineCount 5000: the block of the first row in view and the next, so an item of up to 10,000 rows is drawn whole', async ({ harness }) => {
+test('the row window of 1.7 with the bridge\'s hunkLineCount of 5000: the block of the first row in view and the next, clamped to the item\'s end', async ({ harness }) => {
   // Depends on it: the bridge's ROWS_PER_ITEM_WINDOW. Every row drawn is at
-  // most two blocks (10,000 rows, 174,000 px at the application's row height)
-  // below the top of the pane and one block above it: within 2^18 px (F31).
+  // most two blocks (10,000 rows, 174,000 px at the application's row
+  // height) below the top of the pane and one block above it: within 2^18 px
+  // (F31). On 1.6.4 the window was the block the middle of the pane was in
+  // and the one before it.
   test.setTimeout(120000);
   const page = await openLongItem(harness);
   const result = await page.evaluate(async () => {
@@ -404,7 +407,7 @@ test('the row window of 1.7 with hunkLineCount 5000: the block of the first row 
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole is not the height the viewer computes; drawn in blocks of 5,000 rows it is', async ({ harness }) => {
+test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole is not the height the viewer computes; drawn in the bridge\'s blocks of 5,000 rows it is', async ({ harness }) => {
   // Depends on it: the bridge's row window is 5,000 rows and not "every row"
   // (PierreBridge, ROWS_PER_ITEM_WINDOW). The application's lines are 12 px
   // at a line height of 1.45 (--diffs-font-size and --diffs-line-height in
