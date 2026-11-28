@@ -513,3 +513,20 @@ test('getCodeFromLines answers the text of every line a context file shows: stor
   expect(result.hidden).toBeNull();
   expect(result.pastTheEnd).toBeNull();
 });
+
+test('a hidden gap of more than 999 lines is labelled with a thousands separator ("1,234 unmodified lines"; vendor fact F41)', async ({ harness }) => {
+  // From @pierre/diffs 1.7 the count is formatted for the locale; 1.6.4 wrote
+  // "1234 unmodified lines". Nothing in the application reads the label; the
+  // E2E helpers that do (contextGapLabel in tests/e2e/diff-dom.js, the gap
+  // reader in tests/e2e/diff-dom-codeview.js) parse both forms.
+  const page = await openBridge(harness);
+  const label = await page.evaluate(async () => {
+    const { H, BH } = window;
+    const CTX = 'ctx/thousand.js';
+    await BH.up({ entries: [BH.contextEntry(CTX, { contents: BH.numberedLines(1300), ranges: [{ startLine: 1, endLine: 10 }, { startLine: 1245, endLine: 1250 }] })] });
+    BH.bridge.scrollToItem(CTX);
+    await H.settle(200);
+    return [0, 1, 2].map((i) => BH.separatorLabel(CTX, i)).filter(Boolean);
+  });
+  expect(label).toContain('1,234 unmodified lines');
+});

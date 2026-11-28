@@ -1892,7 +1892,10 @@
       record._instance = context?.instance || instance || record._instance;
       this._dropRetiredExpansions(record);
       this._stampHost(record, host);
-      // The rows are new: a flash in progress goes on the new row.
+      // The rows are new after a draw of another diff, and kept after an
+      // update of the annotations alone (from @pierre/diffs 1.7, fact F16):
+      // a flash in progress is put on the row either way, and continues from
+      // where it was (_applyFlash sets the animation's delay).
       if (record._flash) this._applyFlash(record);
       this._queueSplitLayout(record);
       this._queueHoverRestore(id);
@@ -2026,8 +2029,10 @@
       record._splitLayoutQueued = true;
       schedule(() => {
         record._splitLayoutQueued = false;
-        // Every update of an item replaces its rows, and with them the
-        // classes and variables this pass puts on them.
+        // An update to another diff replaces the item's rows, and with them
+        // the classes and variables this pass puts on them; an update of the
+        // annotations alone keeps them (from 1.7, fact F16), and the pass
+        // puts the same classes on them again (it is idempotent).
         window.PierreAnnotations.applySplitAnnotationLayout(record._element?.shadowRoot || null, this.diffStyle);
       });
     }
@@ -2075,9 +2080,10 @@
       const target = typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
       // Not the viewer's own rows, which are in its shadow tree. Lines and
       // line numbers work on pointer events. Its expand controls work on
-      // `click` and lose one to a draw exactly as they do with one viewer
-      // per file, where every draw re-creates the rows too: nothing is
-      // added for them here.
+      // `click` and lose one to a draw of another diff exactly as they do
+      // with one viewer per file, where every draw re-creates the rows:
+      // nothing is added for them here. (From 1.7 a draw of the file's
+      // annotations alone keeps its rows, and such a click arrives: H143.)
       if (!target || target.nodeType !== 1 || target.getRootNode() !== target.ownerDocument) return;
       const host = target.closest('diffs-container');
       if (!host) return;
@@ -2649,9 +2655,11 @@
 
     /**
      * Whether the reader is typing in a file: the keyboard focus is in a
-     * text field of one of its cards or forms. Every update of a file's diff
-     * re-creates its rows and takes the focus away from what is slotted into
-     * it (the text is kept), so a background update asks this first.
+     * text field of one of its cards or forms. Every update of a file to
+     * another diff (its contents arriving, a reveal) re-creates its rows and
+     * takes the focus away from what is slotted into it (the text is kept),
+     * so a background update asks this first. (From @pierre/diffs 1.7 an
+     * update of the file's annotations alone keeps the rows, fact F16.)
      * @param {string} fileName
      * @returns {boolean}
      */
@@ -2663,9 +2671,12 @@
     }
 
     /**
-     * After an item is drawn again its rows are new: the hovered-row mark and
-     * the gutter buttons are gone until the pointer moves. When the pointer
-     * rests on the item, tell the viewer where it is.
+     * After an item is drawn with another diff its rows are new: the
+     * hovered-row mark and the gutter buttons are gone until the pointer
+     * moves. When the pointer rests on the item, tell the viewer where it
+     * is. (From @pierre/diffs 1.7 an update of the annotations alone keeps
+     * the rows and the hover; the restore then changes nothing, one row
+     * stays hovered: fact F12.)
      * @private
      */
     _queueHoverRestore(id) {
@@ -4267,10 +4278,12 @@
     /**
      * Flash lines of a file. The flash starts when the first of their rows
      * is in the DOM (the row of a line being scrolled to or revealed exists
-     * some frames later), and it survives the rows: every update of an item
-     * replaces all its rows, a revealed line is drawn plain first and again
-     * when it has been highlighted, so the flash is put back on the new
-     * rows, continuing from where it was (_onPostRender).
+     * some frames later), and it survives the rows: an update of an item to
+     * another diff replaces all its rows, a revealed line is drawn plain
+     * first and again when it has been highlighted, so the flash is put back
+     * on the new rows, continuing from where it was (_onPostRender). An
+     * update of the annotations alone keeps the rows (from 1.7, fact F16);
+     * the flash is put on them again and continues the same way.
      * @private
      */
     _flashLines(record, lines, side, { maxFrames = 120 } = {}) {
