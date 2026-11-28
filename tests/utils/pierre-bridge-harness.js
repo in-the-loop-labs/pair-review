@@ -54,7 +54,7 @@ class RecordingViewer {
   scrollTo(target) { this._record('scrollTo', target); }
   getRenderedItems() { return []; }
   getSelectedLines() { return this.selection; }
-  setSelectedLines(selection) { this._record('setSelectedLines', selection); this.selection = selection; }
+  setSelectedLines(selection, options) { this._record('setSelectedLines', selection, options); this.selection = selection; }
   clearSelectedLines() { this._record('clearSelectedLines'); this.selection = null; }
   cleanUp() { this._record('cleanUp'); }
 }

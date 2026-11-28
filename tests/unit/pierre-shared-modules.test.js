@@ -342,6 +342,31 @@ describe('PierreGutter.resolveClickTarget', () => {
     expect(resolveClickTarget(hovered(6, 'LEFT'), { start: 5, end: 9, side: 'RIGHT' })).toEqual({ target: { start: 6, end: 6, side: 'LEFT', isRange: false }, clearSelection: true });
   });
 
+  // Added by the independent verification of issue #647 (sel-verify round 2).
+  it('the buttons on `buttonRow` act on the selection, a one-line selection too', () => {
+    // A range named on the old side whose last row unified layout draws as new 66.
+    expect(resolveClickTarget(hovered(66), { start: 60, end: 63, side: 'LEFT', buttonRow: { lineNumber: 66, side: 'RIGHT' } }))
+      .toEqual({ target: { start: 60, end: 63, side: 'LEFT', isRange: true }, clearSelection: true });
+    // Old 58 (new 61), one line selected in split layout, then shown in
+    // unified layout: the + on new 61 opens the selection's own form (LEFT
+    // 58), not a second form on the same line under another id. Measured
+    // before this test was written: RIGHT 61, next to the open LEFT 58 form.
+    expect(resolveClickTarget(hovered(61), { start: 58, end: 58, side: 'LEFT', buttonRow: { lineNumber: 61, side: 'RIGHT' } }).target)
+      .toEqual({ start: 58, end: 58, side: 'LEFT', isRange: false });
+  });
+
+  it('a selection with its ends on two sides is no range: cancelled, and the click is on the hovered line', () => {
+    // New 66 up to the deleted old 60 in unified layout: the buttons sit on
+    // new 66, inside the numbers 60-66 of no single side.
+    expect(resolveClickTarget(hovered(66), { start: 66, end: 60, side: 'RIGHT', endSide: 'LEFT' }))
+      .toEqual({ target: { start: 66, end: 66, side: 'RIGHT', isRange: false }, clearSelection: true });
+    // The same numbers on its two ends: still cancelled.
+    expect(resolveClickTarget(hovered(60, 'LEFT'), { start: 60, end: 60, side: 'LEFT', endSide: 'RIGHT' }))
+      .toEqual({ target: { start: 60, end: 60, side: 'LEFT', isRange: false }, clearSelection: true });
+    // An `endSide` equal to `side` is a one-sided range.
+    expect(resolveClickTarget(hovered(6), { start: 5, end: 9, side: 'RIGHT', endSide: 'RIGHT' }).target.isRange).toBe(true);
+  });
+
   it('nothing hovered: no target; a range is still cancelled', () => {
     expect(resolveClickTarget(null, null)).toEqual({ target: null, clearSelection: false });
     expect(resolveClickTarget(null, { start: 5, end: 9, side: 'RIGHT' })).toEqual({ target: null, clearSelection: true });
@@ -409,19 +434,24 @@ describe('PierreGutter.createGutterButtons', () => {
     document.dispatchEvent(pointer('pointermove'));
     // The line the drag started on first, as the viewer's own ranges have
     // their anchor first: the bridge cuts a range at hidden lines from it.
-    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 4, 'LEFT');
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 4, 'LEFT', 'LEFT');
     row = { lineNumber: 10, side: 'LEFT' };
     document.dispatchEvent(pointer('pointermove'));
-    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 10, 'LEFT');
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 10, 'LEFT', 'LEFT');
+    // A row of the other side is passed with its own side (the + drag is
+    // named as a drag on the line numbers is), even one with the same number.
+    row = { lineNumber: 7, side: 'RIGHT' };
+    document.dispatchEvent(pointer('pointermove'));
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 7, 'LEFT', 'RIGHT');
     // Another pointer's moves are not this drag's.
     document.dispatchEvent(pointer('pointermove', { pointerId: 2 }));
-    expect(deps.selectLines).toHaveBeenCalledTimes(2);
+    expect(deps.selectLines).toHaveBeenCalledTimes(3);
     document.dispatchEvent(pointer('pointerup'));
     comment.click();
     expect(deps.onCommentClick).not.toHaveBeenCalled();
     // After the release, moves select nothing.
     document.dispatchEvent(pointer('pointermove'));
-    expect(deps.selectLines).toHaveBeenCalledTimes(2);
+    expect(deps.selectLines).toHaveBeenCalledTimes(3);
   });
 
   it('a click inside the selected range acts on the range and clears the selection', () => {

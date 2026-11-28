@@ -33,21 +33,35 @@
    *    OUTSIDE it, the range is cancelled and the action applies to the single
    *    hovered line.
    *  - Otherwise the action applies to the single hovered line.
+   *  - `buttonRow` (from PierreBridge.getLineSelection) is the row the
+   *    buttons sit on when it is named on the other side than the range (in
+   *    unified layout an unchanged line is a row of the new side only): the
+   *    button is then on the range, and for a one-line selection the action
+   *    applies to that line as the selection names it.
+   *  - A selection whose ends are on two sides (`endSide`, from
+   *    PierreBridge.getLineSelection: it cannot be named in one side's
+   *    numbers) is no range a comment can have: it is cancelled and the
+   *    action applies to the single hovered line (the row the buttons sit
+   *    on), as for a range the button is outside of.
    *
    * Sides are the app's ('LEFT' | 'RIGHT').
    *
    * @param {{lineNumber: number, side: string}|null} hovered - the hovered row
-   * @param {{start: number, end: number, side: string}|null} selection - the
+   * @param {{start: number, end: number, side: string, endSide?: string, buttonRow?: Object}|null} selection - the
    *   file's line selection
    * @returns {{target: {start: number, end: number, side: string, isRange: boolean}|null, clearSelection: boolean}}
    */
   function resolveClickTarget(hovered, selection) {
     let clearSelection = false;
-    if (selection && selection.start !== selection.end) {
+    const twoSided = !!selection?.endSide && selection.endSide !== selection.side;
+    const button = selection?.buttonRow;
+    const onButtonRow = !!hovered && !!button && hovered.lineNumber === button.lineNumber && hovered.side === button.side;
+    if (selection && (selection.start !== selection.end || twoSided)) {
       const inRange = !!hovered
-        && hovered.side === selection.side
-        && hovered.lineNumber >= selection.start
-        && hovered.lineNumber <= selection.end;
+        && !twoSided
+        && (onButtonRow || (hovered.side === selection.side
+          && hovered.lineNumber >= selection.start
+          && hovered.lineNumber <= selection.end));
       // Either the range is consumed or it is cancelled: cleared in both cases.
       clearSelection = true;
       if (inRange) {
@@ -57,6 +71,15 @@
         };
       }
       // Fall through to the single hovered line.
+    } else if (selection && onButtonRow) {
+      // One line, named on the other side than the row the buttons sit on
+      // (unified layout draws an unchanged line as a row of the new side
+      // only): the line as the selection names it, so that its form is the
+      // one already open on it, not a second one under the other side's id.
+      return {
+        target: { start: selection.start, end: selection.start, side: selection.side, isRange: false },
+        clearSelection,
+      };
     }
     if (!hovered) return { target: null, clearSelection };
     return {
@@ -71,10 +94,11 @@
    * @param {Object} deps
    * @param {Function} deps.getHoveredRow - () => { lineNumber, side: 'LEFT'|'RIGHT' } | null,
    *   the row the viewer reports as hovered, in the app's sides
-   * @param {Function} deps.getLineSelection - () => { start, end, side } | null
+   * @param {Function} deps.getLineSelection - () => { start, end, side, endSide? } | null
    * @param {Function} deps.clearLineSelection - () => void
-   * @param {Function} deps.selectLines - (start, end, side) => void; side is 'LEFT'|'RIGHT';
-   *   `start` is the line the drag started on (it may be the higher one)
+   * @param {Function} deps.selectLines - (start, end, side, endSide) => void; sides are
+   *   'LEFT'|'RIGHT'; `start` (on `side`) is the line the drag started on (it may be
+   *   the higher one), `end` (on `endSide`) the row it is at
    * @param {Function} [deps.onChatClick] - (start, side, target) => void; no
    *   chat button without it
    * @param {Function} [deps.onCommentClick] - (start, side, target) => void
@@ -122,11 +146,12 @@
         const onMove = (me) => {
           if (!dragInfo || me.pointerId !== dragInfo.pointerId) return;
           const cur = getHoveredRow();
-          if (!cur || cur.lineNumber === dragInfo.startLine) return;
+          if (!cur || (cur.lineNumber === dragInfo.startLine && cur.side === dragInfo.side)) return;
           dragInfo.dragged = true;
           // The line the drag started on first, as in the viewer's own
-          // ranges: the bridge cuts a range at hidden lines from it.
-          selectLines(dragInfo.startLine, cur.lineNumber, dragInfo.side);
+          // ranges, and each end on its own side: the bridge cuts and names
+          // the range as it does a drag on the line numbers.
+          selectLines(dragInfo.startLine, cur.lineNumber, dragInfo.side, cur.side);
         };
 
         const onUp = (ue) => {

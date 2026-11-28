@@ -1452,6 +1452,8 @@ describe('scroll targets, selection, code text', () => {
   });
 
   it('the selection belongs to one file and is answered in the app\'s sides, low line first', () => {
+    // Split layout draws the old side's unchanged lines in a column of their own.
+    bridge.setDiffStyle('split');
     bridge.selectLines('src/a.js', 122, 118, 'LEFT');
     expect(viewer().last('setSelectedLines').args[0]).toEqual({ id: 'src/a.js', range: { start: 122, end: 118, side: 'deletions' } });
     expect(bridge.getLineSelection('src/a.js')).toEqual({ start: 118, end: 122, side: 'LEFT' });
