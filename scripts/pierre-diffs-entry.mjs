@@ -16,6 +16,10 @@ export {
   // (a file's full contents once loaded; a context file's base).
   parsePatchFiles,
   parseDiffFromFile,
+
+  // The row renderer of the viewer's diff items. The bridge stops it from
+  // cutting long lines (PierreBridge.drawLongLinesWhole; vendor fact F34).
+  DiffHunksRenderer,
 } from '@pierre/diffs';
 
 export {

@@ -2289,6 +2289,46 @@ describe('side helpers', () => {
   });
 });
 
+describe('every line is drawn whole, however long (vendor fact F34)', () => {
+  it('drawLongLinesWhole makes the row renderer\'s cut length Infinity, once, however often it is called and from however many loads of the bridge', () => {
+    class DiffHunksRenderer {
+      getLineCutLength() { return 1000; }
+    }
+    expect(PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    const installed = DiffHunksRenderer.prototype.getLineCutLength;
+    expect(new DiffHunksRenderer().getLineCutLength({ tokenizeMaxLineLength: 1000 })).toBe(Infinity);
+    expect(installed.pairReviewDrawsLongLinesWhole).toBe(true);
+    expect(PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    const again = loadCodeViewBridge(vendor, { into: env.window });
+    expect(again.PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    expect(DiffHunksRenderer.prototype.getLineCutLength).toBe(installed);
+  });
+
+  it('constructing a bridge installs it on the vendor\'s class; without the class or its method the bridge says so and works', () => {
+    create();
+    const installed = env.window.PierreDiffs.DiffHunksRenderer.prototype.getLineCutLength;
+    expect(installed.pairReviewDrawsLongLinesWhole).toBe(true);
+    create();
+    expect(env.window.PierreDiffs.DiffHunksRenderer.prototype.getLineCutLength).toBe(installed);
+
+    expect(PierreBridge.drawLongLinesWhole(undefined)).toBe(false);
+    expect(PierreBridge.drawLongLinesWhole(class {})).toBe(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    env.window.PierreDiffs.DiffHunksRenderer = class {};
+    create();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('getLineCutLength'));
+    warn.mockRestore();
+    expect(bridge.available).toBe(true);
+    expect(bridge.renderAll([diffEntry(A)])).toBe(true);
+  });
+
+  it('the highlighter\'s limit stays 1000: a longer line is drawn uncoloured, as on main', () => {
+    create();
+    expect(bridge._getWorkerRenderOptions().tokenizeMaxLineLength).toBe(1000);
+  });
+});
+
 describe('without the vendor bundle', () => {
   it('says so once, renders nothing and throws nothing', () => {
     env.window.PierreDiffs = undefined;
