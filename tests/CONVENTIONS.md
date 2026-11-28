@@ -357,9 +357,10 @@ because violating it produced a real, observed flake or measurable waste.
   rest must be silent. `fixture-isolation.spec.js` asserts in every run that
   the bundle and the validator are what the run asked for. Every test also
   ends with the orphan-host check. Since @pierre/diffs 1.7 the validator
-  skips every pass in which an item is still unmeasured (ledger F36, H190):
-  a test of a layout in motion audits the items, it does not rely on the
-  validator's silence alone.
+  does not check a pass in which a drawn row measures 0 px: while the pane
+  is hidden (a PR refresh in flight) or rows are hidden by CSS (ledger F36,
+  H193). A test of a layout that changes in such a state audits the items;
+  it does not rely on the validator's silence alone.
 - **A change is checked with the whole suite, not with the specs it seems to
   touch.** A later change can take away what an earlier one had, and a run
   of the later change's own specs does not see it (during the migration,
