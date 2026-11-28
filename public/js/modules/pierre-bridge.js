@@ -3170,7 +3170,7 @@
      * @private
      */
     _drawnExpansionMap(record, drawn) {
-      const map = record._instance?.hunksRenderer?.expandedHunks || null;
+      const map = this._viewerExpansionMap(record._instance);
       if (record._expansionsOf && record._expansionsOf !== drawn) return null;
       return map;
     }
@@ -3615,7 +3615,22 @@
      */
     _expansionMap(record) {
       if (record._expansionsOf) return null;
-      return record._instance?.hunksRenderer?.expandedHunks || null;
+      return this._viewerExpansionMap(record._instance);
+    }
+
+    /**
+     * The viewer's record of what the reader expanded by hand in an
+     * instance, as its next layout will draw it. From @pierre/diffs 1.7 a
+     * click on an expand control does not change the row renderer's map: it
+     * makes a copy of it with the click (`instance.pendingExpandedHunks`),
+     * which the instance's next layout puts in the map's place. Until then
+     * the copy is the record; read without it, a click made in the same task
+     * as a reveal would not be folded, and the copy would then be applied,
+     * by hunk index, to the new diff (vendor fact F39).
+     * @private
+     */
+    _viewerExpansionMap(instance) {
+      return instance?.pendingExpandedHunks || instance?.hunksRenderer?.expandedHunks || null;
     }
 
     /**
@@ -3640,7 +3655,7 @@
      * @private
      */
     _retireExpansions(record) {
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (!map || !map.size) return;
       if (record._expansionsOf) return; // already retired, for a diff still on screen
       const drawn = this._drawnDiff(record);
@@ -3691,11 +3706,15 @@
       const hook = (...args) => {
         const staged = renderer.pendingHighlightResult?.diff;
         // A result for the diff that is on screen (its theme changed, say)
-        // leaves the map with it.
-        if (record._instance === instance && record._expansionsOf && staged !== record._expansionsOf) {
+        // leaves the map with it. So does a call with nothing staged: from
+        // 1.7 the renderer also calls back when the pool falls back to the
+        // main thread, after a collapsed draw and when a local theme has
+        // loaded (vendor fact F40), and the diff on screen still needs the
+        // map then.
+        if (record._instance === instance && record._expansionsOf && staged != null && staged !== record._expansionsOf) {
           this._unwatchNextDiff(record);
           record._expansionsOf = null;
-          const map = renderer.expandedHunks;
+          const map = this._viewerExpansionMap(instance);
           if (map && map.size) this._clearExpansionMap(record, map);
         } else if (record._instance !== instance || !record._expansionsOf) {
           // Nothing left to watch for on this renderer.
@@ -3748,7 +3767,7 @@
       if (drawn === of) return;
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (!map || !map.size) return;
       this._clearExpansionMap(record, map);
       this._publish(record.id);
@@ -3771,13 +3790,19 @@
       if (!record._expansionsOf) return;
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (map && map.size) this._clearExpansionMap(record, map);
     }
 
     /** @private */
     _clearExpansionMap(record, map) {
       map.clear();
+      // Both records of the viewer: the row renderer's map and a click's
+      // copy that the next layout would put in its place (_viewerExpansionMap).
+      const renderer = record._instance?.hunksRenderer;
+      if (renderer?.expandedHunks && renderer.expandedHunks !== map) renderer.expandedHunks.clear();
+      const pending = record._instance?.pendingExpandedHunks;
+      if (pending && pending !== map) pending.clear();
       // The instance keeps what it measured (wrapped lines, card heights) by
       // the row indexes of the diff the map was made on. Every time the map
       // is emptied on a mounted item those measurements belong to rows that
