@@ -450,10 +450,11 @@ test('G9 (why lineHeight is passed): with the vendor\'s default 20 px row estima
   // The vendor then estimates unmounted rows at 20 px while pr.css renders
   // them at 17.39 px, and items end up away from where the vendor thinks
   // they are. This is the measurement that says the bridge must pass a
-  // measured lineHeight. On 1.6.4 the development validator reported it too;
-  // from 1.7 the validator skips every pass in which an item is still
-  // unmeasured, and is silent here: the audit sees it. (A height that is
-  // still wrong once everything is measured is reported, as before.)
+  // measured lineHeight. On 1.6.4 the development validator reported it too
+  // (5 sticky-height mismatches in this walk, 2 reports). On 1.7 it checks
+  // every pass of the walk (41 sticky-height and 63 item-height validations,
+  // none skipped: ledger F36) and finds none of the mismatches it checks;
+  // the drift is in what the audit compares.
   testInfo.setTimeout(120000);
   const page = await harness.open({ styles: APP_STYLES, scripts: APP_SCRIPTS });
   harness.allowErrors(page, VALIDATOR_PATTERN);
