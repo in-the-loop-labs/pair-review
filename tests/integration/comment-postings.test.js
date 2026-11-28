@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 const { createTestDatabase, seedTestReview } = require('../utils/schema');
 const { MIGRATIONS, GitHubReviewRepository, CommentPostingRepository, CommentRepository, _setupSchema: setupSchema } = require('../../src/database');
 const { recordReviewSubmission, recordRetainedSubmission } = require('../../src/github/record-submission');
+const { buildReviewComments } = require('../../src/utils/diff-annotator');
 const { isPendingComment } = require('../../public/js/utils/posted-comment');
 const v55 = require('../fixtures/schema-v55.cjs');
 
@@ -100,6 +101,27 @@ describe('comment posting storage and legacy upgrade', () => {
     expect(db.prepare(`SELECT id FROM comments c WHERE ${CommentRepository.pendingCommentSql()}`).all()).toEqual([]);
     expect((await repo.bulkDeleteComments(reviewId)).deletedCount).toBe(0);
     expect((await repo.getComment(id)).status).toBe('active');
+  });
+
+  // #647: a range clamped to one hunk records the SENT anchor (15-16) and the
+  // prefixed body, never the comment's own range (15-17): identity recovery
+  // (matchesPosting) compares against what GitHub holds.
+  it('records the clamped anchor and prefixed body that were sent, not the comment range', async () => {
+    const reviewId = seedTestReview(db);
+    const repo = new CommentRepository(db);
+    const id = await repo.createLineComment({ review_id: reviewId, file: 'alpha.js', line_start: 15, line_end: 17, body: 'own body' });
+    const sourceRows = [await repo.getComment(id)];
+    const diff = ['diff --git a/alpha.js b/alpha.js', '--- a/alpha.js', '+++ b/alpha.js', '@@ -10,7 +10,7 @@',
+      ' ten', ' eleven', ' twelve', '-thirteen', '+THIRTEEN', ' fourteen', ' fifteen', ' sixteen', ''].join('\n');
+    const sentComments = buildReviewComments(sourceRows, diff);
+    expect(sentComments).toEqual([{ path: 'alpha.js', start_line: 15, start_side: 'RIGHT', line: 16, side: 'RIGHT',
+      isFileLevel: false, body: '(Ref Lines 15-17)\n\nown body' }]);
+    await recordReviewSubmission(db, { reviewId, event: 'DRAFT', body: '', githubReview: { id: 'NODE', databaseId: 42 },
+      sourceRows, sentComments, postedComments: [{ index: 0, github_comment_id: '7' }] });
+    expect((await new CommentPostingRepository(db).listByComment(id))[0]).toMatchObject({
+      comment_body: 'own body', body: '(Ref Lines 15-17)\n\nown body', file: 'alpha.js', line_start: 15, line_end: 16, side: 'RIGHT', is_file_level: 0
+    });
+    expect((await repo.getComment(id))).toMatchObject({ line_start: 15, line_end: 17 });
   });
 
   it('records only retained successes, never unknown/deleted subsets, and skips headless reruns', async () => {

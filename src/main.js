@@ -1721,9 +1721,11 @@ async function performHeadlessReview(args, config, db, flags, options, externalP
     }
 
     // Same mapping as the web submit route: each comment keeps its side,
-    // ranges keep start_line, file-level findings stay file-level, and a line
-    // outside every diff hunk becomes a file-level comment with a
-    // "(Ref Line N)" prefix. Only the body formatting is headless-specific.
+    // ranges keep start_line, a range that does not fit one hunk is clamped
+    // to one with a "(Ref Lines N-M)" prefix, file-level findings stay
+    // file-level, and a line outside every diff hunk becomes a file-level
+    // comment with a "(Ref Line N)" prefix. Only the body formatting is
+    // headless-specific.
     // Diff positions are recalculated fresh by the GitHub client.
     const githubComments = buildReviewComments(aiSuggestions, diff, {
       // Same emoji + category prefix as adopted suggestions
@@ -3011,4 +3013,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main, parseArgs, detectPRFromGitHubEnvironment, printCouncilList, handleHeadlessAnalysis, handleHeadlessDelegated, runHeadlessAnalysis, buildHeadlessJson, buildHeadlessErrorJson, emitHeadlessResult, loadHeadlessSuggestions, resolveCliInstructions, resolveCliBindingRepository, startPoolBackgroundFetches, isPoolEntryDueForFetch, POOL_FETCH_TICK_MS, MAX_POOL_FETCH_BACKOFF_MS };
+module.exports = { main, parseArgs, detectPRFromGitHubEnvironment, printCouncilList, handleHeadlessAnalysis, handleHeadlessDelegated, runHeadlessAnalysis, buildHeadlessJson, buildHeadlessErrorJson, emitHeadlessResult, loadHeadlessSuggestions, formatAISuggestion, resolveCliInstructions, resolveCliBindingRepository, startPoolBackgroundFetches, isPoolEntryDueForFetch, POOL_FETCH_TICK_MS, MAX_POOL_FETCH_BACKOFF_MS };

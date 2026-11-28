@@ -61,6 +61,23 @@ describe('publication action routes', () => {
     expect((await new CommentRepository(db).getComment(commentId)).publication.changed).toBe(true);
   });
 
+  // #647: an inline posting clamped to fewer lines than the comment cannot
+  // take a suggestion block on edit (GitHub would commit it on the posted
+  // lines); refused before any host call, with its own code.
+  it('refuses an edit that would make a clamped posting carry a suggestion block, before any host call', async () => {
+    db.prepare('UPDATE comments SET line_start = 1, line_end = 3, body = ? WHERE id = ?')
+      .run('Better:\n```suggestion\nONE\nTWO\nTHREE\n```', commentId);
+    db.prepare('UPDATE comment_postings SET line_start = 1, line_end = 2').run();
+    const response = await request(server).post(endpoint()).send({});
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({ code: 'suggestion_anchor_mismatch' });
+    expect(response.body.error).toContain('lines 1-2');
+    expect(response.body.error).toContain('lines 1-3');
+    expect(response.body.error).toContain('Nothing was posted.');
+    expect(edit).not.toHaveBeenCalled();
+    expect(db.prepare('SELECT COUNT(*) n FROM comment_postings').get().n).toBe(1);
+  });
+
   it('validates review ownership before any host operation', async () => {
     expect((await request(server).post(endpoint(reviewId + 1)).send({})).status).toBe(404);
     expect(edit).not.toHaveBeenCalled();

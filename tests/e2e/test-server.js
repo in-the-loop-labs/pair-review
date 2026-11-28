@@ -292,7 +292,12 @@ async function startTestServer(port) {
   // Mock worktree manager
   GitWorktreeManager.prototype.getWorktreePath = async () => mockWorktreeResponses.getWorktreePath;
   GitWorktreeManager.prototype.worktreeExists = async () => true;
-  GitWorktreeManager.prototype.generateUnifiedDiff = async () => mockWorktreeResponses.generateUnifiedDiff;
+  // The diff the server compares comments with at submit time. A spec that
+  // routes its own corpus to the browser (routeDiff) and submits a review
+  // sets the same patch here with `setWorktreeDiff(diff)`; the fixtures put
+  // the default back after every test (`setWorktreeDiff(null)`).
+  let worktreeDiff = null;
+  GitWorktreeManager.prototype.generateUnifiedDiff = async () => worktreeDiff ?? mockWorktreeResponses.generateUnifiedDiff;
   GitWorktreeManager.prototype.getChangedFiles = async () => mockWorktreeResponses.getChangedFiles;
   GitWorktreeManager.prototype.updateWorktree = async () => mockWorktreeResponses.getWorktreePath;
   GitWorktreeManager.prototype.createWorktreeForPR = async () => ({ path: mockWorktreeResponses.getWorktreePath, id: 'test-wt-id' });
@@ -968,7 +973,9 @@ async function startTestServer(port) {
 
   console.log(`E2E test server (worker) running on http://localhost:${port}`);
 
-  return { server, db, app, port, whenBackgroundWorkDone, backgroundWorkStarted };
+  const setWorktreeDiff = (diff) => { worktreeDiff = diff ?? null; };
+
+  return { server, db, app, port, whenBackgroundWorkDone, backgroundWorkStarted, setWorktreeDiff };
 }
 
 module.exports = { startTestServer };

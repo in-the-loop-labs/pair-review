@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 const { createTestDatabase, seedTestReview } = require('../utils/schema');
 const { CommentRepository, CommentPostingRepository, GitHubReviewRepository, MIGRATIONS } = require('../../src/database');
 const { updatePostedComment, matchesPosting, listSubmissions } = require('../../src/github/update-posted-comment');
+const { buildReviewComments } = require('../../src/utils/diff-annotator');
 
 describe('posted comment updates never recreate', () => {
   let db, reviewId, commentId, review, client, postings;
@@ -56,12 +57,95 @@ describe('posted comment updates never recreate', () => {
     expect((await postings.listByComment(commentId))[1]).toMatchObject({ body: 'edited', is_file_level: 0, line_start: 8, line_end: 8 });
   });
 
-  it.each([[8, 8, '(Ref Line 8) edited'], [8, 10, '(Ref Lines 8-10) edited']])('keeps file-fallback line references %s-%s even if a new diff could anchor them inline', async (start, end, expected) => {
+  it.each([[8, 8, '(Ref Line 8)\n\nedited'], [8, 10, '(Ref Lines 8-10)\n\nedited']])('keeps file-fallback line references %s-%s even if a new diff could anchor them inline', async (start, end, expected) => {
     db.prepare('UPDATE comments SET line_start = ?, line_end = ? WHERE id = ?').run(start, end, commentId);
     db.prepare('UPDATE comment_postings SET is_file_level = 1, line_start = NULL, line_end = NULL').run();
     await update();
     expect(client.updateReviewComment.mock.calls[0][1]).toBe(expected);
     expect((await postings.listByComment(commentId))[1]).toMatchObject({ body: expected, is_file_level: 1, line_start: null, line_end: null });
+  });
+
+  // #647 fix round 1 (F2): the note moved to a line of its own. A posting
+  // recorded under the old one-line format ("(Ref Line 8) before") is still
+  // found by its recorded body, and its edit sends the new format: exactly
+  // what a fresh submit of the edited comment sends today.
+  it.each([
+    ['file-level', 1, null, null, 8, 8, '(Ref Line 8) before', { subject_type: 'file', line: null, original_line: null }],
+    ['clamped inline', 0, 15, 16, 15, 17, '(Ref Lines 15-17) before',
+      { line: 16, start_line: 15, original_line: 16, original_start_line: 15, start_side: 'RIGHT' }]
+  ])('recovers a %s posting recorded in the old note format and edits it into the new one', async (_, fileLevel, postStart, postEnd, start, end, oldBody, where) => {
+    db.prepare('UPDATE comments SET line_start = ?, line_end = ? WHERE id = ?').run(start, end, commentId);
+    db.prepare(`UPDATE comment_postings SET is_file_level = ?, line_start = ?, line_end = ?, body = ?,
+      github_comment_node_id = NULL, github_comment_id = NULL`).run(fileLevel, postStart, postEnd, oldBody);
+    client.listCommentsForReview.mockResolvedValue([candidate({ body: oldBody, ...where })]);
+    await update();
+    const edited = await new CommentRepository(db).getComment(commentId);
+    const diff = ['diff --git a/a.js b/a.js', '--- a/a.js', '+++ b/a.js', '@@ -10,7 +10,7 @@',
+      ' ten', ' eleven', ' twelve', '-thirteen', '+THIRTEEN', ' fourteen', ' fifteen', ' sixteen', ''].join('\n');
+    const [fresh] = buildReviewComments([edited], fileLevel ? '' : diff);
+    expect(fresh.isFileLevel).toBe(Boolean(fileLevel));
+    expect(client.updateReviewComment).toHaveBeenCalledWith(expect.objectContaining({ github_comment_node_id: 'C' }), fresh.body);
+    expect(fresh.body).toBe(`${fileLevel ? '(Ref Line 8)' : '(Ref Lines 15-17)'}\n\nedited`);
+    expect((await postings.listByComment(commentId)).at(-1)).toMatchObject({ kind: 'update', body: fresh.body });
+  });
+
+  // #647 fix round 1 (F1): an edit cannot move the anchor or make the comment
+  // file-level, so a suggestion block that would be committed on other lines
+  // than its own is refused before any host request.
+  it('refuses to add a suggestion block to an inline posting clamped to fewer lines, before any host call', async () => {
+    db.prepare('UPDATE comments SET line_start = 15, line_end = 17, body = ? WHERE id = ?')
+      .run('```suggestion\nA\nB\nC\n```', commentId);
+    db.prepare('UPDATE comment_postings SET line_start = 15, line_end = 16, github_comment_node_id = NULL, github_comment_id = NULL').run();
+    await expect(update()).rejects.toMatchObject({ status: 409, code: 'suggestion_anchor_mismatch' });
+    expect(client.getAuthenticatedUser).not.toHaveBeenCalled();
+    expect(client.listCommentsForReview).not.toHaveBeenCalled();
+    expect(client.updateReviewComment).not.toHaveBeenCalled();
+    expect(await postings.listByComment(commentId)).toHaveLength(1);
+  });
+
+  it('still edits a suggestion block on an inline posting of exactly its range, or a file-level posting', async () => {
+    const block = '```suggestion\nA\nB\nC\n```';
+    db.prepare('UPDATE comments SET line_start = 15, line_end = 17, body = ? WHERE id = ?').run(block, commentId);
+    db.prepare('UPDATE comment_postings SET line_start = 15, line_end = 17').run();
+    await update();
+    expect(client.updateReviewComment.mock.calls[0][1]).toBe(block);
+    db.prepare('UPDATE comment_postings SET is_file_level = 1, line_start = NULL, line_end = NULL').run();
+    await update();
+    expect(client.updateReviewComment.mock.calls[1][1]).toBe(`(Ref Lines 15-17)\n\n${block}`);
+  });
+
+  // #647: a range that did not fit one hunk was sent inline on its part inside
+  // the hunk, with the full range named in the body. The posting records what
+  // was SENT (15-16), so an edit must rebuild the note, not drop it.
+  it.each([[15, 16], [15, 15]])('keeps the line reference of an inline posting clamped to %s-%s on edit', async (sentStart, sentEnd) => {
+    db.prepare('UPDATE comments SET line_start = 15, line_end = 17 WHERE id = ?').run(commentId);
+    db.prepare('UPDATE comment_postings SET body = ?, line_start = ?, line_end = ?')
+      .run('(Ref Lines 15-17) before', sentStart, sentEnd);
+    await update();
+    expect(client.updateReviewComment.mock.calls[0][1]).toBe('(Ref Lines 15-17)\n\nedited');
+    expect((await postings.listByComment(commentId))[1]).toMatchObject({
+      body: '(Ref Lines 15-17)\n\nedited', comment_body: 'edited', is_file_level: 0, line_start: sentStart, line_end: sentEnd
+    });
+  });
+
+  it('keeps an inline range edit plain when the posting covered exactly its lines', async () => {
+    db.prepare('UPDATE comments SET line_start = 17, line_end = 15 WHERE id = ?').run(commentId);
+    db.prepare('UPDATE comment_postings SET line_start = 15, line_end = 17').run();
+    await update();
+    expect(client.updateReviewComment.mock.calls[0][1]).toBe('edited');
+  });
+
+  it('recovers a clamped posting by its sent anchor and prefixed body, then keeps the note', async () => {
+    db.prepare('UPDATE comments SET line_start = 15, line_end = 17 WHERE id = ?').run(commentId);
+    db.prepare(`UPDATE comment_postings SET body = '(Ref Lines 15-17) before', line_start = 15, line_end = 16,
+      github_comment_node_id = NULL, github_comment_id = NULL`).run();
+    client.listCommentsForReview.mockResolvedValue([
+      candidate({ body: '(Ref Lines 15-17) before', line: 16, start_line: 15, original_line: 16, original_start_line: 15, start_side: 'RIGHT' }),
+      // The comment's own range was never sent, so it must not match
+      candidate({ id: 124, node_id: 'D', body: '(Ref Lines 15-17) before', line: 17, start_line: 15, original_line: 17, original_start_line: 15, start_side: 'RIGHT' })
+    ]);
+    await update();
+    expect(client.updateReviewComment).toHaveBeenCalledWith(expect.objectContaining({ github_comment_node_id: 'C' }), '(Ref Lines 15-17)\n\nedited');
   });
 
   it('keeps explicit file comments unprefixed', async () => {

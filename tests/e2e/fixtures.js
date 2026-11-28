@@ -237,6 +237,8 @@ const test = base.extend({
   // review, a setting, viewed state it did not mock).
   fixtureReviewsLeftClean: [async ({ testServer }, use) => {
     await use();
+    // A spec's submit-time diff (testServer.setWorktreeDiff) ends with it
+    testServer.setWorktreeDiff(null);
     await resetFixtureReviews(testServer);
   }, { auto: true }],
 

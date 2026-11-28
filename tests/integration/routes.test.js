@@ -3252,6 +3252,35 @@ describe('Review Submission Endpoint', () => {
       expect(comments[0].side).toBe('RIGHT');
     });
 
+    // #647: the viewer's re-diff draws a fourth context line (17) that is not in
+    // GitHub's -U3 hunk (10-16); a cut selection ends there. Before the clamp
+    // the range was posted on line 15 alone with no note.
+    it('clamps a range that leaves its -U3 hunk to the hunk, names the full range, and records the sent anchor', async () => {
+      GitWorktreeManager.prototype.generateUnifiedDiff.mockResolvedValueOnce([
+        'diff --git a/alpha.js b/alpha.js', '--- a/alpha.js', '+++ b/alpha.js', '@@ -10,7 +10,7 @@',
+        ' ten', ' eleven', ' twelve', '-thirteen', '+THIRTEEN', ' fourteen', ' fifteen', ' sixteen', ''
+      ].join('\n'));
+      await run(db, `
+        INSERT INTO comments (review_id, source, file, line_start, line_end, side, body, status, is_file_level)
+        VALUES (?, 'user', 'alpha.js', 15, 17, 'RIGHT', 'Range past the hunk', 'active', 0)
+      `, [prId]);
+
+      const response = await request(server)
+        .post('/api/pr/owner/repo/1/submit-review')
+        .send({ event: 'COMMENT', body: 'Review with a clamped range' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      const comments = GitHubClient.prototype.createReviewGraphQL.mock.calls[0][3];
+      expect(comments).toEqual([{
+        path: 'alpha.js', start_line: 15, start_side: 'RIGHT', line: 16, side: 'RIGHT', isFileLevel: false,
+        body: '(Ref Lines 15-17)\n\nRange past the hunk'
+      }]);
+      const [posting] = await query(db, 'SELECT * FROM comment_postings');
+      expect(posting).toMatchObject({ file: 'alpha.js', line_start: 15, line_end: 16, is_file_level: 0,
+        body: '(Ref Lines 15-17)\n\nRange past the hunk', comment_body: 'Range past the hunk' });
+    });
+
     it('should not include start_line for single-line comments', async () => {
       // Insert a single-line comment (line_start only, no line_end)
       // Line 3 is within the mock diff hunk (RIGHT side)
