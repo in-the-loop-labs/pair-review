@@ -148,6 +148,14 @@
    * blocks of this many rows stay within 174,000 px of the pane.
    */
   const ROWS_PER_ITEM_WINDOW = 5000;
+  /**
+   * A line longer than this is drawn uncoloured (the highlighter's
+   * `tokenizeMaxLineLength`). Lines are always drawn whole: see
+   * drawLongLinesWhole.
+   */
+  const TOKENIZE_MAX_LINE_LENGTH = 1000;
+  /** What the function drawLongLinesWhole installs is marked with. */
+  const DRAWS_LONG_LINES_WHOLE = 'pairReviewDrawsLongLinesWhole';
   const FALLBACK_HEADER_HEIGHT = 53;
 
   // The end of the pane after a reader's scroll (_followEndAfterReaderScroll).
@@ -262,6 +270,11 @@
         console.warn('[PierreBridge] window.PierreDiffs.CodeView not loaded: the @pierre/diffs bundle is missing.');
       } else if (!modulesLoaded) {
         console.warn('[PierreBridge] pierre-context.js, pierre-styles.js, pierre-annotations.js and pierre-gutter.js must be loaded first.');
+      }
+      if (vendorLoaded && !PierreBridge.drawLongLinesWhole(window.PierreDiffs.DiffHunksRenderer)) {
+        // The viewer works; a line longer than TOKENIZE_MAX_LINE_LENGTH is
+        // drawn cut, with the vendor's "Show full line" button (vendor fact F34).
+        console.warn('[PierreBridge] window.PierreDiffs.DiffHunksRenderer has no getLineCutLength: lines longer than ' + TOKENIZE_MAX_LINE_LENGTH + ' characters are drawn cut.');
       }
       this.theme = options.theme || PierreBridge.detectTheme();
       this.diffStyle = PierreBridge.isValidDiffStyle(options.diffStyle) ? options.diffStyle : 'unified';
@@ -465,6 +478,43 @@
     }
 
     /**
+     * Make the viewer draw every line whole, however long, as the
+     * application always has (main and @pierre/diffs 1.6.4: a line longer
+     * than the highlighter's limit is drawn whole and uncoloured).
+     *
+     * From 1.7 the one option `tokenizeMaxLineLength` is both the
+     * highlighter's limit and a cut: a longer line is drawn as its first
+     * that many characters and a "Show full line" button (vendor fact F34).
+     * Switching the option off (0) draws lines whole but has the highlighter
+     * tokenize them all: a minified line of 20,000 characters keeps a worker
+     * busy for about 60 s, one of 200,000 for more than 90 s (contract
+     * harness, ledger H188), while the application highlights a patch of up
+     * to 300 KB. So the limit stays 1000 and the cut alone is switched off:
+     * the row renderer's `getLineCutLength`, which the cut asks for its
+     * length (at layout and at render), answers Infinity, as it does itself
+     * while an edit session is active.
+     *
+     * This replaces a method of a vendor class that is not part of its
+     * documented options: `DiffHunksRenderer.prototype.getLineCutLength`.
+     * Pinned by tests/contract/vendor/lines.spec.js (F34) and
+     * tests/contract/bridge/view.spec.js (a long line through the bridge).
+     *
+     * @param {Function} DiffHunksRenderer - the vendor's class
+     * @returns {boolean} false when the class or the method is not there
+     *   (another version of the vendor): nothing was changed
+     */
+    static drawLongLinesWhole(DiffHunksRenderer) {
+      const prototype = DiffHunksRenderer?.prototype;
+      const cutLength = prototype?.getLineCutLength;
+      if (typeof cutLength !== 'function') return false;
+      if (cutLength[DRAWS_LONG_LINES_WHOLE]) return true;
+      const whole = function getLineCutLength() { return Infinity; };
+      whole[DRAWS_LONG_LINES_WHOLE] = true;
+      prototype.getLineCutLength = whole;
+      return true;
+    }
+
+    /**
      * The language a context file is tokenized as: nothing (the vendor infers
      * it from the name) unless the file is too large to colour or is not
      * text, in which case 'text' (drawn uncoloured; everything else works).
@@ -541,7 +591,7 @@
         useTokenTransformer: false,
         lineDiffType: 'word',
         maxLineDiffLength: 1000,
-        tokenizeMaxLineLength: 1000,
+        tokenizeMaxLineLength: TOKENIZE_MAX_LINE_LENGTH,
       };
     }
 
