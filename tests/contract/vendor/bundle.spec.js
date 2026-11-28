@@ -8,7 +8,7 @@
  */
 
 import { test, expect } from '../harness/contract-test.js';
-import { PATHS, readBundleStamp, installedVendorVersion } from '../harness/paths.js';
+import { PATHS, readBundleStamp, currentBuildInputs, installedVendorVersion } from '../harness/paths.js';
 import { readEntryExports } from '../harness/entry-exports.js';
 import { TEST_EXTRAS } from '../harness/vendor-extras.js';
 
@@ -47,10 +47,11 @@ test('the functions only this suite calls are on their own global, and not on th
   }
 });
 
-test('both bundles are stamped with the installed vendor version', async () => {
+test('both bundles are stamped with the installed vendor version and the hash of the build inputs on disk', async () => {
   const installed = installedVendorVersion();
-  expect(readBundleStamp(PATHS.prodBundle)).toEqual({ version: installed, mode: 'production' });
-  expect(readBundleStamp(PATHS.devBundle)).toEqual({ version: installed, mode: 'development' });
+  const inputs = currentBuildInputs();
+  expect(readBundleStamp(PATHS.prodBundle)).toEqual({ version: installed, mode: 'production', inputs });
+  expect(readBundleStamp(PATHS.devBundle)).toEqual({ version: installed, mode: 'development', inputs });
 });
 
 test('the height validator exists only in the development bundle', async ({ harness }) => {
