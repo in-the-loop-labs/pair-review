@@ -310,6 +310,12 @@
       this._metrics = null;
       this._viewerOptions = null;
 
+      // A scroll target asked for while the root had no box (_scrollTo),
+      // sent when the root has one again (_sendHeldScroll), and the observer
+      // that tells when.
+      this._heldScroll = null;
+      this._rootBoxObserver = null;
+
       // Publish and flush state.
       this._batchDepth = 0;
       this._callbackDepth = 0;
@@ -592,6 +598,38 @@
       this.root.addEventListener('pointerdown', this._onReaderScrollInput, { capture: true, passive: true });
       document.addEventListener('keydown', this._onReaderScrollInput, { capture: true, passive: true });
       document.addEventListener('keydown', this._onReaderAction, { capture: true, passive: true });
+      // The root has no box while the page hides it (a PR refresh in flight,
+      // an error, before the first render): a held scroll target goes out
+      // when it has one again.
+      if (typeof ResizeObserver === 'function') {
+        this._rootBoxObserver = new ResizeObserver(() => this._sendHeldScroll());
+        this._rootBoxObserver.observe(this.root);
+      }
+    }
+
+    /**
+     * Whether the root has a box: what the viewer needs to take a scroll
+     * target. From @pierre/diffs 1.7 `CodeView.requestScroll` drops a
+     * target while the root measures 0 x 0 and logs a console.error, in the
+     * production bundle too (ledger F38).
+     * @private
+     */
+    _rootHasBox() {
+      const box = this.root?.getBoundingClientRect?.();
+      return !!box && (box.width > 0 || box.height > 0);
+    }
+
+    /**
+     * Send the scroll target held while the root had no box, once it has
+     * one. It goes through _scrollTo again, so a target whose file or line
+     * the list no longer has is dropped there.
+     * @private
+     */
+    _sendHeldScroll() {
+      const target = this._heldScroll;
+      if (!target || this._destroyed || !this._rootHasBox()) return;
+      this._heldScroll = null;
+      this._scrollTo(target);
     }
 
     /** @private */
@@ -1599,7 +1637,11 @@
       this._ownScrollUntil = performance.now() + 250;
       this._endFollow = null;
       this._readerScroll = null;
-      if (view.atTop) {
+      if (!this._rootHasBox()) {
+        // A list written while the page hides the pane (a refresh in
+        // flight): the viewer keeps the reader's place through it by itself
+        // (measured on 1.7.2), and would drop a target now.
+      } else if (view.atTop) {
         // The pane stays at its top, whatever is the first file now.
         if (this.root.scrollTop !== 0) this.root.scrollTop = 0;
       } else if (anchor && this._listed.has(anchor.id)) {
@@ -2229,6 +2271,10 @@
     _noteReaderScrollInput(event) {
       const root = this.root;
       if (!root || this._destroyed) return;
+      // The reader's own scroll cancels a held target, as it cancels the
+      // viewer's pending one (a wheel, a touch or a press on the pane, a key
+      // pressed on it).
+      if (this._heldScroll && (event.type !== 'keydown' || root.contains(event.target))) this._heldScroll = null;
       let towardEnd = false;
       if (event.type === 'keydown') {
         const target = event.target;
@@ -3243,7 +3289,7 @@
       this.batch(() => {
         this._publish(record.id);
         if (headerOffset !== null) {
-          this._scrollTo({ type: 'item', id: record.id, align: 'start', offset: headerOffset, behavior: 'instant' });
+          this._scrollTo({ type: 'item', id: record.id, align: 'start', offset: headerOffset, behavior: 'instant' }, { whileHidden: 'drop' });
         }
       });
       if (expandAt !== null && this.root && this.root.scrollTop !== expandAt) this.root.scrollTop = expandAt;
@@ -4157,10 +4203,19 @@
      * cannot resolve).
      * @private
      */
-    _scrollTo(target) {
+    _scrollTo(target, { whileHidden = 'hold' } = {}) {
       this._onList(() => {
         if (!this._listed.has(target.id)) return;
         if (target.type === 'line' && !this._listShowsLine(target.id, target.lineNumber, target.side)) return;
+        // While the root has no box the viewer would drop the target (and
+        // log an error). A navigation is held, the latest one only, and sent
+        // when the root is back; a target that only keeps something where
+        // it is on screen ('drop') means nothing then.
+        if (!this._rootHasBox()) {
+          if (whileHidden === 'hold') this._heldScroll = target;
+          return;
+        }
+        this._heldScroll = null;
         // A target of the application's ends a follow of the pane's end.
         this._endFollow = null;
         this._readerScroll = null;
@@ -4584,6 +4639,9 @@
     destroy() {
       document.removeEventListener('keydown', this._onReaderScrollInput, { capture: true });
       document.removeEventListener('keydown', this._onReaderAction, { capture: true });
+      this._rootBoxObserver?.disconnect();
+      this._rootBoxObserver = null;
+      this._heldScroll = null;
       this._endFollow = null;
       this._readerScroll = null;
       document.removeEventListener('pointermove', this._onPointerMove);
