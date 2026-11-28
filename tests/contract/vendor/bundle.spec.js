@@ -69,10 +69,17 @@ test('the height validator exists only in the development bundle', async ({ harn
         options: { itemMetrics: undefined },
       });
     });
-    return harness.validatorErrors(page).length;
+    // From 1.7 the vendor runs the validator only where `typeof process` is
+    // not "undefined". The development bundle carries a `process` binding of
+    // its own (scripts/pierre-diffs-dev-process.mjs); the page must not get
+    // one, or the application would run differently under that bundle.
+    const pageHasProcess = await page.evaluate(() => typeof window.process !== 'undefined');
+    return { reports: harness.validatorErrors(page).length, pageHasProcess };
   };
-  expect(await run('dev')).toBeGreaterThan(0);
-  expect(await run('prod')).toBe(0);
+  const dev = await run('dev');
+  expect(dev.reports).toBeGreaterThan(0);
+  expect(dev.pageHasProcess).toBe(false);
+  expect(await run('prod')).toEqual({ reports: 0, pageHasProcess: false });
 });
 
 test('the workload parses into the file kinds the suite relies on', async ({ harness }) => {

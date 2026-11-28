@@ -15,7 +15,9 @@
 //     Development. tests/.cache/pierre-diffs.dev.js (unminified,
 //     NODE_ENV=development). Only the vendor contract suite loads it: the
 //     development build is the only one in which the vendor's own height
-//     validator (`__devOnlyValidateItemHeights`) is compiled in. Nothing under
+//     validator (`__devOnlyValidateItemHeights`) is compiled in, and it is
+//     given a `process` of its own (scripts/pierre-diffs-dev-process.mjs)
+//     without which the validator is silent in a browser. Nothing under
 //     public/ is written, so this never changes what the app serves.
 //
 // Every bundle starts with a stamp line naming the vendor version it was built
@@ -60,6 +62,9 @@ try {
     define: {
       'process.env.NODE_ENV': JSON.stringify(mode),
     },
+    // The development build's `process` (see the file): the vendor's
+    // height validator needs one in a browser.
+    inject: dev ? [resolve(root, 'scripts/pierre-diffs-dev-process.mjs')] : [],
     loader: {
       '.wasm': 'file',
     },
