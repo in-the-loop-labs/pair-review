@@ -279,7 +279,8 @@ function extendInPage() {
       if (gapIndex < 0) return;
       const labelEl = gutter.querySelector('[data-unmodified-lines]') || el.querySelector('[data-unmodified-lines]');
       const label = labelEl ? labelEl.textContent.replace(/\s+/g, ' ').trim() : '';
-      const match = /(\d+) unmodified lines?/.exec(label);
+      // From @pierre/diffs 1.7 the count has a thousands separator ("1,234").
+      const match = /([\d,]+) unmodified lines?/.exec(label);
       const directions = [];
       if (gutter.querySelector('[data-expand-up]')) directions.push('down');
       if (gutter.querySelector('[data-expand-down]')) directions.push('up');
@@ -288,7 +289,7 @@ function extendInPage() {
         gapIndex,
         expandIndex,
         label,
-        hidden: match ? Number(match[1]) : null,
+        hidden: match ? Number(match[1].replace(/,/g, '')) : null,
         directions,
         hasExpandAll: !!gutter.querySelector('[data-expand-all-button]'),
         contentEl: el,
