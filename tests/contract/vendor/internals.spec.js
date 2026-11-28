@@ -409,3 +409,59 @@ test('hunksRenderer.getDiffForNextRender names the diff the next draw will be, a
   expect(result.clean).toBe(true);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+
+test('F39: an expand click is recorded in instance.pendingExpandedHunks, a copy of the renderer\'s map with the click, which the next layout installs in the map\'s place', async ({ harness }) => {
+  // Depends on it: PierreBridge._viewerExpansionMap and _clearExpansionMap,
+  // which read and empty the copy as well as the renderer's map (H146
+  // family; bridge/expansion-map.spec.js). On 1.6.4 a click changed the
+  // renderer's map itself.
+  const page = await harness.open();
+  const result = await page.evaluate(async () => {
+    const H = window.H;
+    const { roles } = H.workload;
+    await H.appLike({ build: { only: [roles.large] } });
+    const instance = H.instance(roles.large);
+    const hydrated = window.VendorTestExtras.hydratePartialDiff('clone', H.cv.getItem(roles.large).fileDiff, H.contentsOf(roles.large));
+    H.update(roles.large, { fileDiff: hydrated });
+    H.cv.render(true);
+    await H.settle();
+    const renderer = instance.hunksRenderer;
+    const before = renderer.expandedHunks;
+    instance.expandHunk(1, 'up');
+    const recorded = {
+      pending: instance.pendingExpandedHunks ? [...instance.pendingExpandedHunks.entries()] : null,
+      rendererMapUnchanged: renderer.expandedHunks === before && before.size === 0,
+    };
+    const pending = instance.pendingExpandedHunks;
+    H.cv.render(true);
+    await H.settle();
+    return { recorded, installed: renderer.expandedHunks === pending, pendingAfter: instance.pendingExpandedHunks ?? null, size: renderer.expandedHunks.size };
+  });
+  expect(result.recorded.pending).toEqual([[1, { fromStart: 20, fromEnd: 0 }]]);
+  expect(result.recorded.rendererMapUnchanged).toBe(true);
+  expect(result).toMatchObject({ installed: true, pendingAfter: null, size: 1 });
+});
+
+test('F40: the row renderer calls onRenderUpdate with nothing staged when the pool falls back to the main thread (onLocalFallback)', async ({ harness }) => {
+  // Depends on it: PierreBridge._watchForNextDiff, which empties a retired
+  // expansion map only on a call with a highlight result staged
+  // (bridge/expansion-map.spec.js). From 1.7 the callback is also called
+  // after a collapsed draw once the highlighter has loaded and when a local
+  // theme has loaded; this pins the call the pool makes.
+  const page = await harness.open();
+  const result = await page.evaluate(async () => {
+    const H = window.H;
+    const { roles } = H.workload;
+    await H.appLike({ build: { only: [roles.small] } });
+    const renderer = H.instance(roles.small).hunksRenderer;
+    const calls = [];
+    const original = renderer.onRenderUpdate;
+    renderer.onRenderUpdate = (...args) => { calls.push({ staged: renderer.pendingHighlightResult != null }); return original.apply(renderer, args); };
+    renderer.onLocalFallback();
+    renderer.onRenderUpdate = original;
+    await H.settle();
+    return { calls, clean: H.auditClean() };
+  });
+  expect(result.calls).toEqual([{ staged: false }]);
+  expect(result.clean).toBe(true);
+});

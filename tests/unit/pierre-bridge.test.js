@@ -2185,6 +2185,17 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     expect(instance.setMetrics).not.toHaveBeenCalled();
   });
 
+  it('a click recorded for the next layout (1.7: instance.pendingExpandedHunks) is folded by a reveal and emptied with the map', () => {
+    // The file is not drawing the diff the click was made on: the map goes at once.
+    record._element = null;
+    instance.pendingExpandedHunks = new Map([...instance.hunksRenderer.expandedHunks.entries(), [0, { fromStart: 0, fromEnd: 4 }]]);
+    const pending = instance.pendingExpandedHunks;
+    bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+    expect(pending.size).toBe(0);
+    expect(instance.hunksRenderer.expandedHunks.size).toBe(0);
+    expect(instance.setMetrics).toHaveBeenCalledTimes(1);
+  });
+
   describe('the row renderer\'s callback, taken over while a record waits for the next diff', () => {
     let original;
     beforeEach(() => {
@@ -2212,6 +2223,19 @@ describe('what the reader expanded by hand, while the file still draws the diff 
       expect(instance.setMetrics).toHaveBeenCalledTimes(1);
       expect(record._expansionsOf).toBeNull();
       expect(instance.hunksRenderer.onRenderUpdate).toBe(original);
+    });
+
+    it('a call with nothing staged (from 1.7: the pool\'s fallback, a collapsed draw, a local theme) is called through and keeps the record and its map', () => {
+      const map = instance.hunksRenderer.expandedHunks;
+      bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+      const hook = instance.hunksRenderer.onRenderUpdate;
+      instance.hunksRenderer.pendingHighlightResult = undefined;
+      hook();
+      expect(original).toHaveBeenCalledTimes(1);
+      expect(map.size).toBe(1);
+      expect(record._expansionsOf).toBe(drawn);
+      expect(instance.hunksRenderer.onRenderUpdate).toBe(hook);
+      expect(instance.setMetrics).not.toHaveBeenCalled();
     });
 
     it('is the renderer\'s own again when the fallback drops the record', () => {
