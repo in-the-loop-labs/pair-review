@@ -182,8 +182,8 @@ describe('the options object', () => {
   });
 
   it('every item is given a row window of 5000 rows, next to the measured metrics', () => {
-    // The viewer draws two blocks of that many rows: a file that shows up to
-    // 10,000 rows is drawn whole, and no drawn row is further than 2^18 px
+    // A file that shows fewer rows than that is drawn whole; the viewer draws
+    // two blocks of a longer one, and no drawn row is further than 2^18 px
     // from the pane (vendor fact F31, tests/contract/vendor/row-window.spec.js).
     create();
     bridge.renderAll([diffEntry(A)]);
@@ -1660,8 +1660,8 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(viewer().count('scrollTo')).toBe(0);
     expect(await bridge.whenAnnotationRendered('src/a.js', 'revealed', { timeoutMs: 0 })).toBe(card);
 
-    // A file of 10,000 rows or more (two blocks of the viewer's rows): the display draws the rows of the window the pane is in.
-    const long = fileElement('src/b.js', { renderedDiff: { name: 'the diff before' }, rows: 10000 });
+    // A file of 5,000 rows or more: the display draws the rows of the window the pane is in.
+    const long = fileElement('src/b.js', { renderedDiff: { name: 'the diff before' }, rows: 5000 });
     const far = bridge.getAnnotationElement('src/b.js', 'revealed-b', { create: true });
     long.wrap(far, 'annotation-additions-120');
     expect(bridge.scrollToAnnotation('src/b.js', 'revealed-b')).toBe(true);
@@ -1671,9 +1671,9 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(await bridge.whenAnnotationRendered('src/b.js', 'revealed-b', { timeoutMs: 0 })).toBe(far);
   });
 
-  it('a new diff that awaits display and takes a file drawn whole to 10,000 rows or more: the line target is sent, the card is not taken as about to be drawn', async () => {
+  it('a new diff that awaits display and takes a file drawn whole to 5,000 rows or more: the line target is sent, the card is not taken as about to be drawn', async () => {
     const LONG = 'lib/long.js';
-    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(11000).join('\n')}\n`, ranges: [{ startLine: 100, endLine: 120 }] })]);
+    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(6000).join('\n')}\n`, ranges: [{ startLine: 100, endLine: 120 }] })]);
     bridge.registerAnnotationRenderer('card', () => env.window.document.createElement('div'));
     bridge.addAnnotation(LONG, { lineNumber: 110, side: 'RIGHT', type: 'card', data: {}, id: 'near' });
     const record = bridge.files.get(LONG);
@@ -1693,34 +1693,34 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(viewer().count('scrollTo')).toBe(0);
     expect(await bridge.whenAnnotationRendered(LONG, 'revealed', { timeoutMs: 0 })).toBe(card);
 
-    // A reveal that takes the file to 10,150 rows: its display draws a window of them, which need not hold the card's line.
-    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 10978 }]);
-    bridge.addAnnotation(LONG, { lineNumber: 10900, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
+    // A reveal that takes the file to 5,150 rows: its display draws a window of them, which need not hold the card's line.
+    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 5978 }]);
+    bridge.addAnnotation(LONG, { lineNumber: 5900, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
     const far = bridge.getAnnotationElement(LONG, 'far', { create: true });
-    file.wrap(far, 'annotation-additions-10900');
-    expect(PierreBridge.drawnRowCount(record.metadata, 'unified')).toBe(21 + 150 + 9979);
+    file.wrap(far, 'annotation-additions-5900');
+    expect(PierreBridge.drawnRowCount(record.metadata, 'unified')).toBe(21 + 150 + 4979);
     expect(file.host.shadowRoot.querySelector('[data-content]').children.length).toBe(21);
     viewer().calls.length = 0;
     expect(bridge.scrollToAnnotation(LONG, 'far')).toBe(true);
-    expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: LONG, lineNumber: 10900, side: 'additions', align: 'start', behavior: 'instant' });
+    expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: LONG, lineNumber: 5900, side: 'additions', align: 'start', behavior: 'instant' });
     expect(await bridge.whenAnnotationRendered(LONG, 'far', { timeoutMs: 0 })).toBeNull();
-    file.drawRow('annotation-additions-10900');
+    file.drawRow('annotation-additions-5900');
     expect(await bridge.whenAnnotationRendered(LONG, 'far', { timeoutMs: 0 })).toBe(far);
   });
 
   it('whenAnnotationRendered takes the pane to the line once more when the diff that awaited display is displayed and the card is still not drawn', async () => {
     const LONG = 'lib/long.js';
-    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(12000).join('\n')}\n`, ranges: [{ startLine: 1, endLine: 100 }] })]);
+    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(9000).join('\n')}\n`, ranges: [{ startLine: 1, endLine: 100 }] })]);
     bridge.registerAnnotationRenderer('card', () => env.window.document.createElement('div'));
     const record = bridge.files.get(LONG);
     const before = record.metadata;
     const file = fileElement(LONG, { renderedDiff: before, rows: 100 });
-    // A reveal that takes the file to 11,100 rows, and a card far down them.
-    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 11999 }]);
-    bridge.addAnnotation(LONG, { lineNumber: 11900, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
+    // A reveal that takes the file to 8,100 rows, and a card far down them.
+    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 8999 }]);
+    bridge.addAnnotation(LONG, { lineNumber: 8900, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
     const far = bridge.getAnnotationElement(LONG, 'far', { create: true });
-    file.wrap(far, 'annotation-additions-11900');
-    const target = { type: 'line', id: LONG, lineNumber: 11900, side: 'additions', align: 'start', behavior: 'instant' };
+    file.wrap(far, 'annotation-additions-8900');
+    const target = { type: 'line', id: LONG, lineNumber: 8900, side: 'additions', align: 'start', behavior: 'instant' };
     viewer().calls.length = 0;
     expect(bridge.scrollToAnnotation(LONG, 'far')).toBe(true);
     expect(viewer().count('scrollTo')).toBe(1);
@@ -1739,7 +1739,7 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     // Once only, and the wait ends when the viewer draws the card.
     await new Promise((resolve) => env.window.requestAnimationFrame(() => env.window.requestAnimationFrame(resolve)));
     expect(viewer().count('scrollTo')).toBe(2);
-    file.drawRow('annotation-additions-11900');
+    file.drawRow('annotation-additions-8900');
     expect(await waiting).toBe(far);
     expect(viewer().count('scrollTo')).toBe(2);
   });
@@ -1747,7 +1747,7 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
   it('whenAnnotationRendered sends nothing more for a file whose diff was on screen all along, nor after it was cancelled', async () => {
     bridge.registerAnnotationRenderer('card', () => env.window.document.createElement('div'));
     bridge.addAnnotation('src/b.js', { lineNumber: 120, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
-    const file = fileElement('src/b.js', { rows: 10000 });
+    const file = fileElement('src/b.js', { rows: 5000 });
     const far = bridge.getAnnotationElement('src/b.js', 'far', { create: true });
     file.wrap(far, 'annotation-additions-120');
     viewer().calls.length = 0;
@@ -1759,12 +1759,12 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
 
     // Cancelled while the new diff awaited display: its display moves nothing.
     const LONG = 'lib/long.js';
-    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(12000).join('\n')}\n`, ranges: [{ startLine: 1, endLine: 100 }] })]);
+    bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(9000).join('\n')}\n`, ranges: [{ startLine: 1, endLine: 100 }] })]);
     const record = bridge.files.get(LONG);
     const long = fileElement(LONG, { renderedDiff: record.metadata, rows: 100 });
-    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 11999 }]);
-    bridge.addAnnotation(LONG, { lineNumber: 11900, side: 'RIGHT', type: 'card', data: {}, id: 'gone' });
-    long.wrap(bridge.getAnnotationElement(LONG, 'gone', { create: true }), 'annotation-additions-11900');
+    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 8999 }]);
+    bridge.addAnnotation(LONG, { lineNumber: 8900, side: 'RIGHT', type: 'card', data: {}, id: 'gone' });
+    long.wrap(bridge.getAnnotationElement(LONG, 'gone', { create: true }), 'annotation-additions-8900');
     let cancelled = false;
     viewer().calls.length = 0;
     const stopped = bridge.whenAnnotationRendered(LONG, 'gone', { isCancelled: () => cancelled });

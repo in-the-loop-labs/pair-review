@@ -369,7 +369,10 @@ because violating it produced a real, observed flake or measurable waste.
   and fails the test, and after every test one more pass with the pane at
   rest must be silent. `fixture-isolation.spec.js` asserts in every run that
   the bundle and the validator are what the run asked for. Every test also
-  ends with the orphan-host check.
+  ends with the orphan-host check. Since @pierre/diffs 1.7 the validator
+  skips every pass in which an item is still unmeasured (ledger F36, H190):
+  a test of a layout in motion audits the items, it does not rely on the
+  validator's silence alone.
 - **A change is checked with the whole suite, not with the specs it seems to
   touch.** A later change can take away what an earlier one had, and a run
   of the later change's own specs does not see it (during the migration,
@@ -426,9 +429,11 @@ because violating it produced a real, observed flake or measurable waste.
   of 5,000 rows or more has rows for a window of its lines, and the card of a
   line outside it is connected with no box. A test that proves a navigation
   arrived asserts `toBeInViewport()` on the card, never `toBeAttached()` or a
-  count; a test of such a file needs more than 5,000 rows for a target the
-  reader's window does not cover, and more than 10,000 for a file whose top
-  is not drawn while the reader is at its end (N11 "Navigation to a card far
+  count; a test of such a file needs more than 10,000 rows (and lines) for
+  a target the reader's window does not cover at the file's top, and for a
+  file whose top is not drawn while the reader is at its end (since
+  @pierre/diffs 1.7 the window is the block of 5,000 rows the reader is in
+  and the next, clamped to the file's end; N11 "Navigation to a card far
   down a file longer than the rows the viewer draws").
 - **A position written as "the end" is not the end a frame later.** The
   pane's height is an estimate for everything the viewer has not drawn: a
