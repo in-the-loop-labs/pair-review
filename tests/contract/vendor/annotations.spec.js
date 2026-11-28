@@ -4,8 +4,10 @@
  *
  * Facts (plans/codeview-virtualized-diff.md, "Vendor facts"):
  *   F3  render(true) after updateItem is a synchronous flush
- *   F16 callback signatures, pooled hosts, rows replaced on every update,
- *       per-instance setOptions / setThemeType throw
+ *   F16 callback signatures, pooled hosts, rows kept across an update of
+ *       an item's annotations and replaced by a draw of another diff (1.7;
+ *       1.6.4 replaced them on every update), per-instance setOptions /
+ *       setThemeType throw
  * plus the identity rules the bridge's annotation data flow is built on.
  */
 
@@ -176,35 +178,44 @@ test('F16: hosts are pooled and keep app attributes; unmount fires while the hos
   expect(result.recycled.length).toBe(1);
 });
 
-test('F16: every update of an item replaces all of its rows; the host and header slot keep identity', async ({ harness }) => {
-  // Depends on it: row decorations (split full-width layout, hover restore)
-  // are re-applied from onPostRender, never stamped once.
+test('F16: an update of an item\'s annotations keeps its rows; an update to another diff replaces them all; the host and header slot keep identity', async ({ harness }) => {
+  // Depends on it: row decorations (flash, selection marks, split full-width
+  // layout, hover restore) are re-applied from onPostRender, never stamped
+  // once, and re-applying them to a row that was kept changes nothing. On
+  // 1.6.4 every update replaced every row; from 1.7 (one incremental row
+  // renderer) only a draw of another diff does (ledger H187).
   const page = await harness.open();
-  const { A, lineA } = await bringUpTwo(page);
+  const { A, lineA } = await bringUpTwo(page, { pool: true });
   const result = await page.evaluate(async ({ A, lineA }) => {
     const H = window.H;
     const host = H.host(A);
-    const rowsBefore = [...host.shadowRoot.querySelectorAll('[data-content] > [data-line]')];
+    const rowsOf = () => [...H.host(A).shadowRoot.querySelectorAll('[data-content] > [data-line]')];
     const headerBefore = host.querySelector('[slot="header-custom"]').firstElementChild;
-    H.update(A, { annotations: [{ side: 'additions', lineNumber: lineA, metadata: { key: 'x' } }] });
-    H.cv.render(true);
-    const rowsAfter = [...H.host(A).shadowRoot.querySelectorAll('[data-content] > [data-line]')];
+    const step = async (patch) => {
+      const before = rowsOf();
+      H.update(A, patch);
+      H.cv.render(true);
+      await H.settle(300);
+      const after = rowsOf();
+      return { before: before.length, after: after.length, kept: after.filter((row) => before.includes(row)).length, oldConnected: before.filter((row) => row.isConnected).length };
+    };
+    const annotated = await step({ annotations: [{ side: 'additions', lineNumber: lineA, metadata: { key: 'x' } }] });
+    const versionOnly = await step({});
+    const fileDiff = H.cv.getItem(A).fileDiff;
+    const otherDiff = await step({ fileDiff: { ...fileDiff, cacheKey: `${fileDiff.cacheKey || A}:other` } });
     return {
       sameHost: H.host(A) === host,
       sameHeaderElement: H.host(A).querySelector('[slot="header-custom"]').firstElementChild === headerBefore,
-      rowCountBefore: rowsBefore.length,
-      rowCountAfter: rowsAfter.length,
-      rowsKept: rowsAfter.filter((r) => rowsBefore.includes(r)).length,
-      oldRowsConnected: rowsBefore.filter((r) => r.isConnected).length,
+      annotated, versionOnly, otherDiff,
     };
   }, { A, lineA });
 
   expect(result.sameHost).toBe(true);
   expect(result.sameHeaderElement).toBe(true);
-  expect(result.rowCountBefore).toBeGreaterThan(0);
-  expect(result.rowCountAfter).toBe(result.rowCountBefore);
-  expect(result.rowsKept).toBe(0);
-  expect(result.oldRowsConnected).toBe(0);
+  expect(result.annotated.before).toBeGreaterThan(0);
+  expect(result.annotated).toEqual({ before: result.annotated.before, after: result.annotated.before, kept: result.annotated.before, oldConnected: result.annotated.before });
+  expect(result.versionOnly).toEqual(result.annotated);
+  expect(result.otherDiff).toEqual({ before: result.annotated.before, after: result.annotated.before, kept: 0, oldConnected: 0 });
 });
 
 test('F16: per-instance setOptions and setThemeType throw inside CodeView', async ({ harness }) => {

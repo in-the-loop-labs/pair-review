@@ -78,9 +78,13 @@
    * @param {Function} [deps.onChatClick] - (start, side, target) => void; no
    *   chat button without it
    * @param {Function} [deps.onCommentClick] - (start, side, target) => void
+   * @param {Function} [deps.hoverAtPointer] - (pointerEvent) => void: tell
+   *   the viewer where the pointer of a drag is, so that getHoveredRow
+   *   answers for it (the viewer itself drops the hover while a button is
+   *   held and none of its own drags is under way)
    * @returns {HTMLElement}
    */
-  function createGutterButtons({ getHoveredRow, getLineSelection, clearLineSelection, selectLines, onChatClick, onCommentClick, commentTitle }) {
+  function createGutterButtons({ getHoveredRow, getLineSelection, clearLineSelection, selectLines, onChatClick, onCommentClick, commentTitle, hoverAtPointer }) {
     const container = document.createElement('div');
     container.className = 'pierre-gutter-buttons';
     // Marks the element as a utility so the viewer recognizes it in pointer path checks.
@@ -117,10 +121,22 @@
           side: hovered.side,
           pointerId: e.pointerId,
           dragged: false,
+          telling: false,
         };
 
         const onMove = (me) => {
           if (!dragInfo || me.pointerId !== dragInfo.pointerId) return;
+          // From @pierre/diffs 1.7 the viewer ends its hover on a move with a
+          // button held that is not one of its own drags (this press was
+          // stopped above), so it is told where the pointer is first. It
+          // then answers as before: the row under the pointer, or, once a
+          // selection exists, the selection's last line (ledger H45).
+          // The move it dispatches comes back to this listener: ignored.
+          if (dragInfo.telling) return;
+          if (hoverAtPointer) {
+            dragInfo.telling = true;
+            try { hoverAtPointer(me); } finally { dragInfo.telling = false; }
+          }
           const cur = getHoveredRow();
           if (!cur || cur.lineNumber === dragInfo.startLine) return;
           dragInfo.dragged = true;

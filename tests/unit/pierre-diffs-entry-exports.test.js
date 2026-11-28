@@ -94,7 +94,6 @@ describe('scripts/pierre-diffs-entry.mjs export surface', () => {
     // the 11 MB vendor bundle. Update the list in the same commit as the entry.
     expect([...entryExports()].sort()).toEqual([
       'CodeView',
-      'VirtualizedFileDiff',
       'WorkerPoolManager',
       'parseDiffFromFile',
       'parsePatchFiles',
@@ -130,12 +129,12 @@ describe('scripts/pierre-diffs-entry.mjs export surface', () => {
     expect(TEST_EXTRAS.filter((name) => entryExports().has(name))).toEqual([]);
   });
 
-  it('production code reads exactly the viewer, its diff item class, the two parsers and the worker pool', () => {
+  it('production code reads exactly the viewer, the two parsers and the worker pool', () => {
     // What the application itself depends on. A new name here is a new
     // dependency on the vendor's API: it needs a contract test of what the
-    // application relies on (tests/contract/vendor). VirtualizedFileDiff is
-    // read for one method (PierreBridge.coverPaneWithRowWindow; vendor fact
-    // F30, tests/contract/vendor/row-window.spec.js).
-    expect([...productionConsumed()].sort()).toEqual(['CodeView', 'VirtualizedFileDiff', 'WorkerPoolManager', 'parseDiffFromFile', 'parsePatchFiles']);
+    // application relies on (tests/contract/vendor). (VirtualizedFileDiff was
+    // read until the 1.7 upgrade, for the row-window correction of vendor
+    // fact F30, which 1.7 fixed.)
+    expect([...productionConsumed()].sort()).toEqual(['CodeView', 'WorkerPoolManager', 'parseDiffFromFile', 'parsePatchFiles']);
   });
 });
