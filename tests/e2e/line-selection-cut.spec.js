@@ -40,7 +40,7 @@ import {
   isLineVisible, lineSelection, dragLineNumbers, shiftClickLineNumber, dragFromCommentButton, watchSelectedRows,
   selectedRowsWatched, gutterButtonsLine, holdWorkerResults, revealOffHunkLine, upgradeAwaitingDisplay, contentsApplied,
   waitForHighlightedDisplay, hasCommentForm, markFileRecord, waitForFileRebuilt, openLineCommentForm, scrollFileOutOfView,
-  hasRenderedBody
+  hasRenderedBody, inlineComment
 } from './diff-dom.js';
 
 const CORPUS = reviewFixesCorpus();
@@ -104,8 +104,15 @@ async function save(page, form, text) {
   await form.locator('textarea').fill(text);
   const response = posted(page);
   await form.locator('.save-comment-btn').click();
-  const body = (await response).request().postDataJSON();
+  const answer = await response;
+  const body = answer.request().postDataJSON();
+  const { commentId } = await answer.json();
   await expect(form).toHaveCount(0);
+  // The form goes first; the card of the saved comment is drawn by the
+  // comments reload the save then awaits, and that draw re-creates the
+  // file's rows on 1.6.4 (ledger F16). A gesture aimed before it lands
+  // presses a row that is gone (PR 1's Linux CI). Done when the card is in.
+  await expect(inlineComment(page, commentId)).toBeAttached();
   return { line_start: body.line_start, line_end: body.line_end, side: body.side };
 }
 
@@ -652,6 +659,17 @@ for (const mode of MODES) {
         await waitForDiffSettled(page);
         await scrollFileIntoView(page, CONTEXT);
         await waitForDiffSettled(page);
+        // The comments reload that follows a save draws the saved comment's
+        // card, which draws the file again (on 1.6.4 every row is re-created).
+        // On a slow runner that reload ended after the next drag's press had
+        // been aimed (PR 1's Linux CI: "the row was replaced before the
+        // press"). The test decides the order: the reload is slowed down, and
+        // `save` waits for the card it draws. (80 ms: without that wait the
+        // next drag's press met the draw 8 times in 8 on macOS, 20 ms too.)
+        await page.route(/\/api\/reviews\/\d+\/comments(\?.*)?$/, async (route) => {
+          if (route.request().method() === 'GET') await new Promise((resolve) => setTimeout(resolve, 80));
+          await route.fallback();
+        });
 
         await watchSelectedRows(page, CONTEXT);
         const down = await dragLineNumbers(page, { file: CONTEXT, from: 15, to: 35, context: true });
