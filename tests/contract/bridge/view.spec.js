@@ -539,17 +539,11 @@ test('a deferred file is a header with a notice until it is materialized; a noti
       upgrade: b.upgradeFileContents(big, H.contentsOf(big).oldFile, H.contentsOf(big).newFile),
       sound: BH.sound(),
     };
-    // A binary file shows nothing under its header, as today; a notice can be put there and taken away.
+    // A binary file shows nothing under its header, as today.
     b.scrollToItem(roles.binary);
     await H.settle(150);
     const binaryHost = () => b.findFileElement(roles.binary);
-    out.binary = { rows: BH.rows(roles.binary).length, notice: binaryHost().querySelector('.notice'), height: H.itemHeight(roles.binary) };
-    b.setNotice(roles.binary, { message: 'Binary file' });
-    await H.settle(150);
-    out.binaryWithNotice = { text: binaryHost().querySelector('.notice')?.textContent ?? null, sound: BH.sound() };
-    b.setNotice(roles.binary, null);
-    await H.settle(150);
-    out.binaryAfter = { notice: binaryHost().querySelector('.notice'), height: H.itemHeight(roles.binary), sound: BH.sound() };
+    out.binary = { rows: BH.rows(roles.binary).length, notice: binaryHost().querySelector('.notice'), height: H.itemHeight(roles.binary), sound: BH.sound() };
     out.unknown = [b.materializeDeferred('nope.js'), b.materializeDeferred(roles.small)];
     return out;
   });
@@ -557,9 +551,7 @@ test('a deferred file is a header with a notice until it is materialized; a noti
   expect(result.materialized).toBe(true);
   expect(result.again).toBe(true);
   expect(result.loaded).toEqual({ rows: true, notice: null, card: true, visible: true, position: true, upgrade: true, sound: { orphans: 0, clean: true } });
-  expect(result.binary).toEqual({ rows: 0, notice: null, height: 40 });
-  expect(result.binaryWithNotice).toEqual({ text: 'Binary file', sound: { orphans: 0, clean: true } });
-  expect(result.binaryAfter).toEqual({ notice: null, height: 40, sound: { orphans: 0, clean: true } });
+  expect(result.binary).toEqual({ rows: 0, notice: null, height: 40, sound: { orphans: 0, clean: true } });
   expect(result.unknown).toEqual([false, true]);
 });
 

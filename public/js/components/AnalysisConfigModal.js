@@ -7,6 +7,10 @@ class AnalysisConfigModal {
   constructor() {
     this.modal = null;
     this.isVisible = false;
+    // Which show() is current (_initializeContent of an earlier one is
+    // stale), and the pending initial focus (_scheduleInitialFocus).
+    this._showGen = 0;
+    this._initialFocusTimer = null;
     this.onSubmit = null;
     this.onCancel = null;
     this.escapeHandler = null;
@@ -885,7 +889,8 @@ class AnalysisConfigModal {
       document.addEventListener('keydown', this.escapeHandler);
 
       // Load providers and populate content in the background
-      this._initializeContent(options);
+      this._showGen += 1;
+      this._initializeContent(options, this._showGen);
     });
   }
 
@@ -893,14 +898,21 @@ class AnalysisConfigModal {
    * Initialize modal content after it's visible.
    * Loads providers, renders UI, and configures options.
    * @param {Object} options - Configuration options passed to show()
+   * @param {number} [gen] - the show() this belongs to (this._showGen)
    * @private
    */
-  async _initializeContent(options) {
+  async _initializeContent(options, gen = this._showGen) {
     try {
       await this.loadProviders();
     } catch (error) {
       console.error('Error loading providers:', error);
     }
+
+    // The modal was hidden, or shown again, while the providers loaded:
+    // this initialization is stale. Going on would fill a closed modal, or
+    // paint this show's options over the newer one's, and take the focus
+    // from whatever the reader is doing (#647).
+    if (gen !== this._showGen || !this.isVisible) return;
 
     // Render provider buttons and model cards now that we have provider data
     this.renderProviderButtons();
@@ -991,8 +1003,26 @@ class AnalysisConfigModal {
     // Remove loading state and reveal content
     this._showLoading(false);
 
-    // Focus the textarea without scrolling the modal body
-    setTimeout(() => {
+    this._scheduleInitialFocus();
+  }
+
+  /**
+   * Focus the instructions textarea once the content is drawn, without
+   * scrolling the modal body, unless the reader has already put the focus
+   * inside the modal (a tab, a provider, a preset chosen while it loaded).
+   * One timer per modal: a new one replaces it, hide() cancels it, and it
+   * does nothing once the modal is hidden (#647; ReviewModal.show has the
+   * same rule).
+   * @private
+   */
+  _scheduleInitialFocus() {
+    this._cancelInitialFocus();
+    this._initialFocusTimer = setTimeout(() => {
+      this._initialFocusTimer = null;
+      if (!this.isVisible || !this.modal) return;
+      // The modal's own document, not the global (a test's teardown may
+      // have removed it before the timer fires).
+      if (this.modal.contains(this.modal.ownerDocument?.activeElement)) return;
       const textarea = this.modal.querySelector('#custom-instructions');
       const modalBody = this.modal.querySelector('.analysis-config-body');
       if (textarea) {
@@ -1003,6 +1033,14 @@ class AnalysisConfigModal {
         }
       }
     }, 50);
+  }
+
+  /** Cancel the pending initial focus, if any. @private */
+  _cancelInitialFocus() {
+    if (this._initialFocusTimer) {
+      clearTimeout(this._initialFocusTimer);
+      this._initialFocusTimer = null;
+    }
   }
 
   /**
@@ -1245,6 +1283,7 @@ class AnalysisConfigModal {
 
     // Remove escape key listener when modal is hidden
     document.removeEventListener('keydown', this.escapeHandler);
+    this._cancelInitialFocus();
 
     // Resolve the promise with null if cancelled (not submitted)
     if (!wasSubmitted && this.onCancel) {

@@ -35,6 +35,7 @@ function appGutterCss() {
 
 /** The production modules the bridge needs, in the order the app's pages load them. */
 const BRIDGE_SCRIPTS = [
+  '/app/js/utils/suggestion-block.js',
   '/app/js/modules/pierre-context.js',
   '/app/js/modules/pierre-styles.js',
   '/app/js/modules/pierre-annotations.js',

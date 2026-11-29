@@ -16,6 +16,12 @@ class CommentManager {
     <path d="M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25Zm-3 8a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75Z"></path>
   </svg>`;
 
+  /**
+   * public/js/utils/suggestion-block.js, a hard dependency: the pages load
+   * its <script> tag before this file; unit tests load it via require().
+   */
+  static SuggestionBlock = (typeof window !== 'undefined' && window.SuggestionBlock) || require('../utils/suggestion-block.js');
+
   constructor(prManagerRef) {
     // Reference to parent PRManager for API calls and state access
     this.prManager = prManagerRef;
@@ -75,8 +81,9 @@ class CommentManager {
    * @returns {boolean} True if a suggestion block exists
    */
   hasSuggestionBlock(text) {
-    // Match both ``` and ```` suggestion blocks, allowing leading whitespace
-    return /^\s*(`{3,})suggestion\s*$/m.test(text);
+    // The toolbar's rule, shared with FileCommentManager and
+    // PierreAnnotations.renderForm (public/js/utils/suggestion-block.js).
+    return CommentManager.SuggestionBlock.hasSuggestionBlock(text);
   }
 
   /**
@@ -170,8 +177,14 @@ class CommentManager {
     const newCursorPos = start + prefix.length + backticks.length + 'suggestion\n'.length;
     textarea.setSelectionRange(newCursorPos, newCursorPos + code.length);
     textarea.focus();
+    // Assigning `value` fires no `input`: tell the form's listeners, as a
+    // keystroke would (its Save button stayed disabled on an empty form,
+    // #647). After the selection, so that EmojiPicker.handleInput reads the
+    // text before the cursor, which ends in a line break and opens nothing.
+    // FileCommentManager.insertSuggestionBlock does the same.
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
 
-    // Trigger auto-resize
+    // Trigger auto-resize (also for a textarea with no listener)
     this.autoResizeTextarea(textarea);
 
     // Disable the suggestion button

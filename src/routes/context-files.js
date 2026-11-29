@@ -15,6 +15,7 @@ const { ContextFileRepository, WorktreeRepository } = require('../database');
 const logger = require('../utils/logger');
 const { broadcastReviewEvent } = require('../events/review-events');
 const { getDiffFileList } = require('../utils/diff-file-list');
+const { normalizePath } = require('../utils/paths');
 const validateReviewId = require('./middleware/validate-review-id');
 
 const router = express.Router();
@@ -64,6 +65,15 @@ router.post('/api/reviews/:reviewId/context-files', validateReviewId, async (req
       return res.status(400).json({ error: 'file must be a relative path without .. segments' });
     }
 
+    // The repository-relative path the diff and every stored row use:
+    // `./src/a.js` (or `src//a.js`) is `src/a.js`. Stored as written, it
+    // dodged the "already part of the diff" check below and the pane drew a
+    // context copy of a changed file (#647).
+    const filePath = normalizePath(file);
+    if (!filePath) {
+      return res.status(400).json({ error: 'file is required and must be a non-empty string' });
+    }
+
     // Validate: line_start and line_end are positive integers
     const lineStart = parseInt(line_start, 10);
     const lineEnd = parseInt(line_end, 10);
@@ -90,16 +100,16 @@ router.post('/api/reviews/:reviewId/context-files', validateReviewId, async (req
 
     // Reject files that are already part of the review's diff
     const diffFiles = await getDiffFileList(db, req.review);
-    if (diffFiles.includes(file.trim())) {
+    if (diffFiles.includes(filePath)) {
       return res.status(400).json({
-        error: `Cannot add context file: '${file.trim()}' is already part of the diff`
+        error: `Cannot add context file: '${filePath}' is already part of the diff`
       });
     }
 
     // Validate that the file exists on disk when we can resolve the repo root
     const repoRoot = await resolveRepoRoot(db, req.review);
     if (repoRoot) {
-      const resolved = path.resolve(repoRoot, file.trim());
+      const resolved = path.resolve(repoRoot, filePath);
       // Double-check the resolved path is still within the repo root (belt-and-suspenders with the .. check above)
       if (!resolved.startsWith(repoRoot + path.sep) && resolved !== repoRoot) {
         return res.status(400).json({ error: 'file must be a relative path without .. segments' });
@@ -113,7 +123,7 @@ router.post('/api/reviews/:reviewId/context-files', validateReviewId, async (req
 
     const record = await contextFileRepo.add(
       req.reviewId,
-      file.trim(),
+      filePath,
       lineStart,
       lineEnd,
       label || null

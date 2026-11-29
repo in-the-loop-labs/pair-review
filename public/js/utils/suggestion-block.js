@@ -7,13 +7,11 @@
  * - `hasSuggestionBlock`: the comment toolbar's rule. A line that is only a
  *   fence of three or more backticks followed by `suggestion` (leading
  *   whitespace allowed). It decides whether "Insert a suggestion" is offered
- *   again, so a miss or a false match costs nothing. The three browser copies
- *   of this rule (CommentManager.hasSuggestionBlock,
- *   FileCommentManager.hasSuggestionBlock and the closure in
- *   PierreAnnotations.renderForm) still spell it inline: no page loads this
- *   file yet. tests/unit/suggestion-block.test.js runs each copy against
- *   this definition so they cannot drift; switching the copies to this file
- *   is a follow-up of #647.
+ *   again, so a miss or a false match costs nothing. Its three browser
+ *   callers use this definition: CommentManager.hasSuggestionBlock,
+ *   FileCommentManager.hasSuggestionBlock and the input handler of
+ *   PierreAnnotations.renderForm (tests/unit/suggestion-block.test.js
+ *   proves each one consults it).
  *
  * - `mayHoldSuggestionBlock`: the server's rule (src/utils/diff-annotator.js:
  *   a body that may hold a suggestion is never sent inline on lines other
@@ -29,7 +27,13 @@
  *   the toolbar rule.
  *
  * Loaded by the server with require() (src/utils/diff-annotator.js), as
- * src/utils/git-paths.js loads public/js/utils/git-paths.js.
+ * src/utils/git-paths.js loads public/js/utils/git-paths.js. In the browser
+ * it is a hard dependency of pierre-annotations.js, comment-manager.js and
+ * file-comment-manager.js: pr.html and local.html load its <script> tag
+ * before them, and each of them takes `window.SuggestionBlock` when it loads
+ * (falling back to require() when that is absent, as in unit tests, which
+ * load them with require()). A page that loaded one of them without this file would fail when
+ * that file loads ("require is not defined"), not on a later keystroke.
  */
 (function () {
   const SUGGESTION_FENCE_PATTERN = /^\s*(`{3,})suggestion\s*$/m;

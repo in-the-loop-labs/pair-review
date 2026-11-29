@@ -6460,6 +6460,9 @@ class ContextFileRepository {
 
   /**
    * Get context file ranges for a specific file within a review, ordered by line_start
+   * Exact-path lookup: it misses rows stored as `./src/a.js` before paths were
+   * normalized, so do not use it to find a file's rows (no production caller;
+   * auto-context filters getByReviewId by normalized path, #647).
    * @param {number} reviewId - Review ID
    * @param {string} file - File path
    * @returns {Promise<Array<Object>>} Array of context file records

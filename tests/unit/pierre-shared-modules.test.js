@@ -178,6 +178,34 @@ describe('PierreAnnotations card builders take their collaborators as an argumen
     expect(env.chatPanel.open).toHaveBeenCalledWith({ commentContext: { type: 'line', body: 'draft', file: 'a.js', line_start: 4, line_end: 6, side: 'LEFT', source: 'user' } });
   });
 
+  it('renderForm: "Insert a suggestion" into an empty form enables Save without a keystroke (#647)', () => {
+    const { renderForm } = load('pierre-annotations.js');
+    const { CommentManager } = require('../../public/js/modules/comment-manager.js');
+    const manager = new CommentManager({});
+    manager.getCodeFromLines = () => 'const x = 1;';
+    // What PRManager hands the form (pr.js, onSuggestionInsert).
+    const handlers = { onSuggestionInsert: (textarea, button) => manager.insertSuggestionBlock(textarea, button) };
+    const form = renderForm({ lineStart: 4, side: 'RIGHT', showSuggestionBtn: true }, 'form-3', new Map(), 'a.js', handlers, () => ({}));
+    document.body.appendChild(form);
+    const save = form.querySelector('.save-comment-btn');
+    const suggestion = form.querySelector('.suggestion-btn');
+    expect(save.disabled).toBe(true);
+
+    // The page's Event (Node has one of its own, which jsdom refuses).
+    const NodeEvent = global.Event;
+    global.Event = dom.window.Event;
+    try {
+      suggestion.click();
+    } finally {
+      global.Event = NodeEvent;
+    }
+
+    expect(form.querySelector('textarea').value).toBe('```suggestion\nconst x = 1;\n```');
+    expect(save.disabled).toBe(false);
+    // One block per comment: the form's own listener re-evaluated the button.
+    expect(suggestion.disabled).toBe(true);
+  });
+
   it('renderForm disables Save for an empty form and tolerates missing handlers', () => {
     const { renderForm } = load('pierre-annotations.js');
     const form = renderForm({ lineStart: 4 }, 'form-2', new Map(), 'a.js', undefined, undefined);
@@ -681,6 +709,15 @@ describe('both pages load the shared modules before the bridge that needs them',
       expect(at('pierre-styles.js')).toBeLessThan(at('pierre-bridge.js'));
       expect(at('pierre-annotations.js')).toBeLessThan(at('pierre-bridge.js'));
       expect(at('pierre-gutter.js')).toBeLessThan(at('pierre-bridge.js'));
+      // The ```suggestion block rules: a hard dependency each of these
+      // three takes from window when it loads.
+      const suggestionBlock = html.indexOf('<script src="/js/utils/suggestion-block.js"></script>');
+      expect(suggestionBlock).toBeGreaterThan(-1);
+      expect(html.indexOf('<script src="/js/utils/suggestion-block.js"></script>', suggestionBlock + 1)).toBe(-1);
+      for (const consumer of ['pierre-annotations.js', 'comment-manager.js', 'file-comment-manager.js']) {
+        expect(at(consumer), consumer).toBeGreaterThan(-1);
+        expect(suggestionBlock, consumer).toBeLessThan(at(consumer));
+      }
       // Both are on the page before the script that constructs one of them.
       const prScript = html.indexOf('<script src="/js/pr.js"></script>');
       expect(at('pierre-bridge.js')).toBeLessThan(prScript);

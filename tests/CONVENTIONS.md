@@ -196,12 +196,25 @@ because violating it produced a real, observed flake or measurable waste.
   the file) first.
 - **A pointer gesture whose target was replaced is made again, and only the
   gesture.** Rows are also re-created whenever a file's annotations change,
-  and nothing signals the last of those after a load. `selectLineRange`,
-  `clickExpandControl`, `openLineCommentForm` and the selection gestures of
+  and nothing signals the last of those after a load. `clickExpandControl`,
+  `openLineCommentForm` and the selection gestures of
   `text-selection.spec.js` wrap the gesture and the check of its result in
   one `expect(...).toPass()`; the final action of an attempt is the click
   itself, so it cannot happen twice. Do not retry an assertion about what
   the application did.
+- **A drag on the line numbers is made at most twice, and again only when
+  its row had moved.** `selectLineRange`, `dragLineNumbers` and
+  `dragFromCommentButton` (`diff-dom.js`, `pressAtMostTwice`) check what the
+  press took. On a miss they measure the row they aimed at again: a row that
+  moved (or was replaced before the press, `beforePress`) means one more
+  attempt, recorded as a `press-retry` annotation and a `[diff-dom]
+  press-retry` line in the run's output; a row that had not moved means the
+  application took another line than the one pressed, and the test fails at
+  once with both boxes and the selection. A second miss fails too. Never wrap
+  such a gesture in `toPass`: a retry for seconds hides an intermittent
+  hit-testing miss of the application (ledger H200). What comes before the
+  press may be waited for (`dragFromCommentButton` puts the pointer on the
+  number again until the gutter's buttons show).
 - **A click on a control inside a file is read from the page, not from
   Playwright.** The browser sends no `click` when the pressed element was
   replaced between the press and the release (ledger H143, on main too), and

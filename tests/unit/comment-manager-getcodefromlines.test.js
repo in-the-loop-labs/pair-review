@@ -114,6 +114,7 @@ describe('CommentManager.insertSuggestionBlock', () => {
       selectionEnd: attrs.selectionEnd || 0,
       setSelectionRange: vi.fn(),
       focus: vi.fn(),
+      dispatchEvent: vi.fn(),
       style: {}
     };
     return textarea;
@@ -181,5 +182,35 @@ describe('CommentManager.insertSuggestionBlock', () => {
     commentManager.insertSuggestionBlock(textarea, null);
 
     expect(textarea.value).toBe('```suggestion\n  const x = 1;\n```');
+  });
+
+  // #647: assigning `value` fires no `input`, and the form's Save button
+  // listens to it. One event, a bubbling `input`, after the selection is set.
+  it('tells the form\'s listeners with one input event, after setting the selection', () => {
+    const textarea = createMockTextarea({ side: 'RIGHT', line: 10 });
+    vi.spyOn(commentManager, 'getCodeFromLines').mockReturnValue('  const x = 1;');
+    vi.spyOn(commentManager, 'autoResizeTextarea').mockImplementation(() => {});
+    vi.spyOn(commentManager, 'updateSuggestionButtonState').mockImplementation(() => {});
+
+    commentManager.insertSuggestionBlock(textarea, null);
+
+    expect(textarea.dispatchEvent).toHaveBeenCalledTimes(1);
+    const [event] = textarea.dispatchEvent.mock.calls[0];
+    expect(event.type).toBe('input');
+    expect(event.bubbles).toBe(true);
+    expect(textarea.setSelectionRange.mock.invocationCallOrder[0]).toBeLessThan(textarea.dispatchEvent.mock.invocationCallOrder[0]);
+  });
+
+  it('fires nothing when it inserts nothing: a block already there, or lines without text', () => {
+    const present = createMockTextarea({ side: 'RIGHT', value: '```suggestion\ncode\n```' });
+    commentManager.insertSuggestionBlock(present, null);
+    expect(present.dispatchEvent).not.toHaveBeenCalled();
+
+    const refused = createMockTextarea({ side: 'RIGHT', value: 'typed' });
+    vi.spyOn(commentManager, 'getCodeFromLines').mockReturnValue(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    commentManager.insertSuggestionBlock(refused, null);
+    expect(refused.dispatchEvent).not.toHaveBeenCalled();
+    expect(refused.value).toBe('typed');
   });
 });

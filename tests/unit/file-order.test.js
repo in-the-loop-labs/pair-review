@@ -1,18 +1,73 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, beforeEach } from 'vitest';
 
-// Mock global.window before requiring the module.
-// The file-order.js module is browser code that attaches itself to window.FileOrderUtils.
-// Since Node.js doesn't have a window object, we create an empty one so the module
-// can attach its exports, which we then import for testing.
-global.window = {};
+// The browser module attaches itself to window.FileOrderUtils and, under
+// Node, exports the same object.
+const MODULE_PATH = require.resolve('../../public/js/utils/file-order.js');
+const FileOrderUtils = require(MODULE_PATH);
 
-// Import the file-order module which exports to window.FileOrderUtils
-require('../../public/js/utils/file-order.js');
-
-const { sortFilesByPath, createFileOrderMap, buildDirectoryTree } = window.FileOrderUtils;
+const { compareFilePaths, sortFilesByPath, createFileOrderMap, buildDirectoryTree } = FileOrderUtils;
 
 describe('FileOrderUtils', () => {
+  describe('module exports', () => {
+    it('loads without a window and exports its functions', () => {
+      expect(typeof window).toBe('undefined');
+      expect(Object.keys(FileOrderUtils).sort()).toEqual(
+        ['buildDirectoryTree', 'compareFilePaths', 'compareNames', 'createFileOrderMap', 'sortFilesByPath']
+      );
+    });
+
+    it('attaches the same functions to window.FileOrderUtils in a browser', () => {
+      global.window = {};
+      try {
+        delete require.cache[MODULE_PATH];
+        const loaded = require(MODULE_PATH);
+        expect(window.FileOrderUtils).toBe(loaded);
+        expect(Object.keys(window.FileOrderUtils)).toEqual(Object.keys(FileOrderUtils));
+      } finally {
+        delete global.window;
+        delete require.cache[MODULE_PATH];
+      }
+    });
+  });
+
+  describe('compareFilePaths', () => {
+    const sorted = (paths) => paths.slice().sort(compareFilePaths);
+
+    it('puts the files of a directory before its subdirectories', () => {
+      expect(sorted(['app/core/engine/note.js', 'app/core/z.js'])).toEqual(['app/core/z.js', 'app/core/engine/note.js']);
+      expect(sorted(['src/a/b.js', 'src/z.js', 'README.md'])).toEqual(['README.md', 'src/z.js', 'src/a/b.js']);
+    });
+
+    it('orders numbers by value, in names and in directories', () => {
+      expect(sorted(['file10.js', 'file3.js', 'file2.js'])).toEqual(['file2.js', 'file3.js', 'file10.js']);
+      expect(sorted(['v10/a.js', 'v9/a.js'])).toEqual(['v9/a.js', 'v10/a.js']);
+    });
+
+    it('orders letters regardless of case, not capitals first', () => {
+      expect(sorted(['Zeta.js', 'alpha.js', 'Beta.js'])).toEqual(['alpha.js', 'Beta.js', 'Zeta.js']);
+    });
+
+    // #647: names localeCompare calls equal are told apart by their code
+    // units, in every directory segment and in the file name.
+    it('names that compare equal alphabetically are ordered by their code units, and directories stay together', () => {
+      expect(sorted(['file1.js', 'file01.js'])).toEqual(['file01.js', 'file1.js']);
+      expect(sorted(['v1/c.js', 'v01/b.js', 'v1/a.js'])).toEqual(['v01/b.js', 'v1/a.js', 'v1/c.js']);
+      const nfc = 'caf\u00e9';
+      const nfd = 'cafe\u0301';
+      expect(nfc.localeCompare(nfd)).toBe(0);
+      expect(sorted([`${nfc}/x.js`, `${nfd}/y.js`, `${nfc}/z.js`])).toEqual([`${nfd}/y.js`, `${nfc}/x.js`, `${nfc}/z.js`]);
+      expect(Math.sign(compareFilePaths('v01/b.js', 'v1/a.js'))).toBe(-1);
+      expect(Math.sign(compareFilePaths('v1/a.js', 'v01/b.js'))).toBe(1);
+    });
+
+    it('is zero only for paths it cannot tell apart', () => {
+      expect(compareFilePaths('src/a.js', 'src/a.js')).toBe(0);
+      expect(Math.sign(compareFilePaths('src/a.js', 'src/b.js'))).toBe(-1);
+      expect(Math.sign(compareFilePaths('src/b.js', 'src/a.js'))).toBe(1);
+    });
+  });
+
   describe('sortFilesByPath', () => {
     describe('basic sorting', () => {
       it('should sort files by directory first, then by filename', () => {
@@ -326,6 +381,15 @@ describe('FileOrderUtils', () => {
       ];
     };
     const tree = paths => buildDirectoryTree(paths, p => p);
+
+    // #647: the tree orders names that compare equal as compareFilePaths does.
+    it('orders names that compare equal alphabetically by their code units, as compareFilePaths does', () => {
+      const paths = ['v1/c.js', 'v01/b.js', 'v1/a.js', 'file1.js', 'file01.js'];
+      const walk = (node) => [...node.files, ...node.dirs.flatMap(walk)];
+      expect(walk(tree(paths))).toEqual(['file01.js', 'file1.js', 'v01/b.js', 'v1/a.js', 'v1/c.js']);
+      expect(walk(tree(paths))).toEqual(paths.slice().sort(compareFilePaths));
+      expect(tree(paths).dirs.map(d => d.name)).toEqual(['v01', 'v1']);
+    });
 
     it('collapses a shared prefix and nests subdirectories', () => {
       const result = tree([

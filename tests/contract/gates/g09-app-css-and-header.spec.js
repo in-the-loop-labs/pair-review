@@ -52,6 +52,7 @@ const APP_STYLES = appStylesheets();
 const APP_LAYOUT = { paddingTop: 17, paddingBottom: 41, gap: 24 };
 const APP_SCRIPTS = [
   '/app/js/utils/smart-truncate.js',
+  '/app/js/utils/suggestion-block.js',
   '/app/js/modules/diff-renderer.js',
   '/app/js/modules/pierre-styles.js',
   '/app/js/modules/pierre-annotations.js',

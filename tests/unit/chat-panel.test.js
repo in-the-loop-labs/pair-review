@@ -8117,6 +8117,39 @@ describe('ChatPanel', () => {
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
+    describe('a path that is not in its canonical form (#647)', () => {
+      const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+      let savedDiffRenderer;
+      beforeEach(() => {
+        savedDiffRenderer = global.window.DiffRenderer;
+        global.window.DiffRenderer = DiffRenderer;
+      });
+      afterEach(() => {
+        global.window.DiffRenderer = savedDiffRenderer;
+      });
+
+      it('./src/foo.js of a changed file is that file: { type: "diff" }, nothing posted', async () => {
+        const mgr = createMockPRManager({ diffFiles: [{ file: 'src/foo.js' }] });
+        expect(await mgr.ensureContextFile('./src/foo.js')).toEqual({ type: 'diff' });
+        expect(await mgr.ensureContextFile('/src//foo.js', 3)).toEqual({ type: 'diff' });
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it('./src/foo.js of an existing context file finds its row', async () => {
+        const existingEntry = { file: 'src/foo.js', id: 7, line_start: 1, line_end: 50 };
+        const mgr = createMockPRManager({ contextFiles: [existingEntry] });
+        expect(await mgr.ensureContextFile('./src/foo.js')).toEqual({ type: 'context', contextFile: existingEntry });
+        expect(global.fetch).not.toHaveBeenCalled();
+      });
+
+      it('a new file is posted under its canonical path', async () => {
+        const mgr = createMockPRManager({ currentPR: { id: 99 } });
+        global.fetch.mockResolvedValue({ status: 201 });
+        await mgr.ensureContextFile('./lib/new.js', 10, 20);
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ file: 'lib/new.js', line_start: 10, line_end: 20 });
+      });
+    });
+
     it('should return { type: "context" } when file already in contextFiles', async () => {
       const existingEntry = { file: 'src/foo.js', id: 7, line_start: 1, line_end: 50 };
       const mgr = createMockPRManager({
@@ -8446,6 +8479,64 @@ describe('ChatPanel', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  // #647: a model writes `./src/app.js` or `/src/app.js`. The link's path is
+  // normalized (DiffRenderer.normalizeFilePath) and never matched by suffix.
+  describe('_handleFileLinkClick with a path that is not in its canonical form', () => {
+    const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+    let savedDiffRenderer;
+
+    beforeEach(() => {
+      savedDiffRenderer = global.window.DiffRenderer;
+      global.window.DiffRenderer = DiffRenderer;
+      global.window.prManager = {
+        pierreBridge: { files: new Map([['src/app.js', { kind: 'diff' }], ['lib/ctx.js', { kind: 'context' }]]), isLineVisible: vi.fn(() => false) },
+        contextFiles: [{ id: 5, file: 'lib/ctx.js', line_start: 100, line_end: 120 }],
+        ensureContextFile: vi.fn(async () => ({ type: 'context', contextFile: { id: 11 } })),
+        scrollToFile: vi.fn(),
+        scrollToContextFile: vi.fn(),
+      };
+      chatPanel._scrollToLine = vi.fn();
+      chatPanel._showToast = vi.fn();
+    });
+
+    afterEach(() => {
+      global.window.DiffRenderer = savedDiffRenderer;
+      global.window.prManager = null;
+    });
+
+    const link = (file, lineStart = null, lineEnd = null) => createMockElement('a', {
+      dataset: { file, lineStart: lineStart != null ? String(lineStart) : '', lineEnd: lineEnd != null ? String(lineEnd) : '' },
+    });
+
+    it('./ and / before a changed file: the file of the pane is gone to, nothing is added', async () => {
+      await chatPanel._handleFileLinkClick(link('./src/app.js', 10, 12));
+      expect(chatPanel._scrollToLine).toHaveBeenCalledWith('src/app.js', 10, 12);
+      await chatPanel._handleFileLinkClick(link('/src/app.js'));
+      expect(global.window.prManager.scrollToFile).toHaveBeenCalledWith('src/app.js');
+      await chatPanel._handleFileLinkClick(link('.//src//app.js', 3));
+      expect(chatPanel._scrollToLine).toHaveBeenLastCalledWith('src/app.js', 3, null);
+      expect(global.window.prManager.ensureContextFile).not.toHaveBeenCalled();
+    });
+
+    it('./ before a context file: its stored range is gone to with the canonical path', async () => {
+      await chatPanel._handleFileLinkClick(link('./lib/ctx.js', 105));
+      expect(global.window.prManager.scrollToContextFile).toHaveBeenCalledWith('lib/ctx.js', 105, 5);
+      expect(global.window.prManager.ensureContextFile).not.toHaveBeenCalled();
+    });
+
+    it('./ before a file outside the pane: it is added under its canonical path', async () => {
+      await chatPanel._handleFileLinkClick(link('./lib/new.js', 3));
+      expect(global.window.prManager.ensureContextFile).toHaveBeenCalledWith('lib/new.js', 3, null);
+      expect(global.window.prManager.scrollToContextFile).toHaveBeenCalledWith('lib/new.js', 3, 11);
+    });
+
+    it('no suffix matching: a path that ends a changed file\'s path is a file of its own', async () => {
+      await chatPanel._handleFileLinkClick(link('app.js', 3));
+      expect(chatPanel._scrollToLine).not.toHaveBeenCalled();
+      expect(global.window.prManager.ensureContextFile).toHaveBeenCalledWith('app.js', 3, null);
     });
   });
 

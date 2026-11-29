@@ -3926,8 +3926,10 @@ class PRManager {
 
   /**
    * The ordered list of everything the diff pane shows: the changed files in
-   * diff order, and each context file before the first entry whose path
-   * sorts after it. The one place the list is built.
+   * diff order (which both modes sort with FileOrderUtils.sortFilesByPath),
+   * and each context file before the first entry whose path sorts after it
+   * by FileOrderUtils.compareFilePaths, so the pane lists every file where
+   * the navigator does. The one place the list is built.
    *
    * The diff wins: a context row whose path is a changed file gets no entry
    * (the row stays stored and comes back when the file leaves the diff). A
@@ -3946,8 +3948,14 @@ class PRManager {
       if (!rowsByPath.has(row.file)) rowsByPath.set(row.file, []);
       rowsByPath.get(row.file).push(row);
     }
-    const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-    for (const path of [...rowsByPath.keys()].sort(byCodeUnit)) {
+    // The navigator's order (file-order.js, loaded before this file on both
+    // pages). The changed files arrive sorted by it, so one comparator for
+    // the sort and the insertion puts every entry where the navigator lists
+    // it. Without the module the page has no navigator either (its tree is
+    // built by the same module); code-unit order keeps the list total.
+    const compare = window.FileOrderUtils?.compareFilePaths
+      || ((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const path of [...rowsByPath.keys()].sort(compare)) {
       const cached = this._contextContents.get(path);
       if (!cached) continue;
       const totalLines = PRManager.countTextLines(cached.text);
@@ -3967,7 +3975,7 @@ class PRManager {
         ranges,
         collapsed: this._fileCollapsed.get(key),
       };
-      const index = entries.findIndex(other => other.id > path);
+      const index = entries.findIndex(other => compare(other.id, path) > 0);
       if (index === -1) entries.push(entry);
       else entries.splice(index, 0, entry);
     }
@@ -4364,7 +4372,19 @@ class PRManager {
       if (!response.ok) return ended();
       const data = await response.json();
       if (superseded()) return this._afterOvertakenContextLoad(gen, renderGen, request);
-      const rows = data.contextFiles || [];
+      // Every stored row under its repository-relative path. A review can
+      // hold rows stored before the server normalized paths (`./lib/a.js`,
+      // and auto-context's for a comment named so; no migration rewrites
+      // them): read here, once, they are the file they name. Every later
+      // comparison of a row's path (the pane's items and the diff check of
+      // _buildPaneEntries, ensureContextFile, ChatPanel's link click,
+      // TourRenderer, the sidebar, _dismissContextFile) then agrees, and a
+      // `./lib/a.js` row and a `lib/a.js` row are one item (#647).
+      const normalize = window.DiffRenderer?.normalizeFilePath;
+      const rows = (data.contextFiles || []).map((row) => {
+        const file = typeof normalize === 'function' && typeof row.file === 'string' ? normalize(row.file) : row.file;
+        return file && file !== row.file ? { ...row, file } : row;
+      });
 
       const changed = this.changedFilesByPath || new Map();
       const paths = [...new Set(rows.map(row => row.file))].filter(path => !changed.has(path));
@@ -4969,16 +4989,19 @@ class PRManager {
    */
   _canonicalFilePath(filePath) {
     if (!filePath || typeof filePath !== 'string') return null;
-    const changed = this.changedFilesByPath ? [...this.changedFilesByPath.keys()] : [];
+    // Exact hits first, without building a list: this runs on every miss of
+    // the bridge's record lookup.
     if (this.changedFilesByPath?.has(filePath)) return filePath;
     // A context file is known from data, on screen or not.
-    const context = [...(this._contextItemIds || []), ...(this.contextFiles || []).map(row => row.file)];
-    if (context.includes(filePath)) return filePath;
+    if (this._contextItemIds?.has(filePath)) return filePath;
+    if ((this.contextFiles || []).some(row => row.file === filePath)) return filePath;
     const DiffRenderer = window.DiffRenderer;
     const normalize = DiffRenderer?.normalizeFilePath;
     if (typeof normalize !== 'function') return null;
     const normalized = normalize(filePath);
     if (!normalized) return null;
+    const changed = this.changedFilesByPath ? [...this.changedFilesByPath.keys()] : [];
+    const context = [...(this._contextItemIds || []), ...(this.contextFiles || []).map(row => row.file)];
     const known = [...changed, ...context];
     const exact = known.find(path => normalize(path) === normalized);
     if (exact) return exact;
@@ -8821,6 +8844,9 @@ class PRManager {
   async ensureContextFile(file, lineStart = null, lineEnd = null) {
     // 1. Guard: no review loaded
     if (!this.currentPR?.id) return null;
+    // The repository-relative path every later step compares and stores:
+    // `./src/a.js` of a changed file is that file, not a new context file.
+    file = (typeof window !== 'undefined' && window.DiffRenderer?.normalizeFilePath?.(file)) || file;
 
     // 2. Check diff files
     if (this.diffFiles?.some(f => f.file === file)) {

@@ -169,6 +169,20 @@
   // the pointer rests on that file (PRManager.PIERRE_POINTER_UPGRADE_DELAY_MS);
   // the rest is for the request before it and the highlighter after it.
   const END_HOLD_MAX_MS = 15000;
+  // How far short of the pane's end its position may read and still be at
+  // the end (PierreBridge.isAtEnd): the one rule of every "is the pane at its
+  // end" test of the follow and the hold. scrollHeight and clientHeight are
+  // whole pixels; a browser with fractional scroll positions snaps the
+  // position to the device's pixel grid, and the farthest position it lets
+  // the pane reach is a layout-unit fraction, so at its end the position can
+  // read up to a device pixel plus the rounding of scrollHeight short of
+  // `scrollHeight - clientHeight` (by arithmetic: 1 px at a scale of 1, 0.8
+  // at 1.25, 0.57 at 1.75; the Chromium of the E2E suite reads whole pixels
+  // at every scale, ledger H196). A half-pixel rule there left a hold after
+  // a collapse running its full END_HOLD_MAX_MS and a follow writing an
+  // unreachable end in every frame for END_FOLLOW_MAX_MS. Any movement of
+  // the reader's own is tens of pixels.
+  const AT_END_PX = 1;
   // A release of the pane's scrollbar (_followEndAfterScrollbarRelease): the
   // pointer went down the track by at least this much during the press, and
   // the strip at the pane's edge a scrollbar may be in where the browser
@@ -340,9 +354,12 @@
       this._onRootPressKind = (event) => this._notePressKind(event);
       this._onRootScroll = () => this._handleRootScroll();
       // The reader's last scroll input toward the end of the pane, with the
-      // end of the pane at that moment; the follow that is running
-      // (_followEndAfterReaderScroll), or the hold after a collapse
-      // (_holdEndAfterCollapse: `hold` is set); the press in progress when it began
+      // end of the pane at that moment; `_endFollow`, the one slot of the
+      // two loops that keep the pane at its end, which never run together:
+      // the follow of the reader's scroll (_startEndFollow, `kind: 'follow'`,
+      // H163) or the hold after a collapse (_holdEndAfterCollapse,
+      // `kind: 'hold'`, H174), each with its own rules for what it writes
+      // and when it ends; the press in progress when it began
       // on the pane's own scrollbar (where, whether the pane moved under it
       // and whether the thumb has been at the end of its track); and where
       // the finger of a touch was.
@@ -370,6 +387,19 @@
     /** @returns {boolean} true when `style` is a supported diff layout. */
     static isValidDiffStyle(style) {
       return style === 'unified' || style === 'split';
+    }
+
+    /**
+     * Whether a pane whose position reads `top` is at its end `end`
+     * (`scrollHeight - clientHeight`): no more than AT_END_PX short of it.
+     * Every "at the end" test of the follow (H163) and of the hold after a
+     * collapse (H174) asks this, and nothing else.
+     * @param {number} top
+     * @param {number} end
+     * @returns {boolean}
+     */
+    static isAtEnd(top, end) {
+      return top >= end - AT_END_PX;
     }
 
     /** The app's side ('LEFT'/'RIGHT') as the viewer's ('deletions'/'additions'). */
@@ -950,7 +980,15 @@
       return (resolved !== path && this.files.get(resolved)) || null;
     }
 
-    /** The id of the record a path names, or null. */
+    /**
+     * The id of the record a path names, or null: the one observable of the
+     * rule by which every public method finds a file's record (_record: the
+     * exact path, then the page's resolvePath hook's answer or, without
+     * one, the path without a leading `./` or `/`). No caller of the page's needs it; the tests of
+     * that rule ask it (tests/unit/pierre-bridge.test.js,
+     * tests/unit/canonical-file-path.test.js,
+     * tests/contract/bridge/render-all.spec.js).
+     */
     resolveFileId(path) {
       return this._record(path)?.id ?? null;
     }
@@ -2322,7 +2360,7 @@
       // The hold after a collapse ends at any input of the reader's, a
       // scroll toward the end included: from here on the pane is theirs,
       // and what that scroll does at the end is _followEndAfterReaderScroll's.
-      if (this._endFollow?.hold) this._endFollow = null;
+      if (this._endFollow?.kind === 'hold') this._endFollow = null;
       this._readerScroll = { at: performance.now(), end: root.scrollHeight - root.clientHeight };
     }
 
@@ -2396,7 +2434,7 @@
         return;
       }
       const end = root.scrollHeight - root.clientHeight;
-      if (end <= 0 || root.scrollTop < Math.min(end, input.end) - 1) return;
+      if (end <= 0 || !PierreBridge.isAtEnd(root.scrollTop, Math.min(end, input.end))) return;
       this._readerScroll = null;
       this._startEndFollow();
     }
@@ -2422,7 +2460,7 @@
       const top = root.scrollTop;
       const end = root.scrollHeight - root.clientHeight;
       if (Math.abs(top - press.top) > 1) press.moved = true;
-      if (end > 0 && top >= end - 1) press.atEnd = true;
+      if (end > 0 && PierreBridge.isAtEnd(top, end)) press.atEnd = true;
       else if (top < press.top - 1) press.atEnd = false;
       press.top = top;
     }
@@ -2471,7 +2509,7 @@
       if (end <= 0) return;
       // The last scroll of the press may not have been reported yet.
       if (!press.moved && Math.abs(root.scrollTop - press.top) <= 1) return;
-      if (root.scrollTop < end - 1 && !press.atEnd && !this._pulledToTrackEnd(press, event)) return;
+      if (!PierreBridge.isAtEnd(root.scrollTop, end) && !press.atEnd && !this._pulledToTrackEnd(press, event)) return;
       this._startEndFollow();
     }
 
@@ -2502,7 +2540,7 @@
      */
     _startEndFollow() {
       const root = this.root;
-      const follow = { until: performance.now() + END_FOLLOW_MAX_MS, still: 0, top: root.scrollTop };
+      const follow = { kind: 'follow', until: performance.now() + END_FOLLOW_MAX_MS, still: 0, top: root.scrollTop };
       this._endFollow = follow;
       const tick = () => {
         if (this._endFollow !== follow) return;
@@ -2512,7 +2550,10 @@
           return;
         }
         const now = root.scrollHeight - root.clientHeight;
-        if (now - root.scrollTop > 0.5) {
+        // An end the browser does not let the pane reach is the end: a
+        // write there changes nothing, and the follow would write it in
+        // every frame until its limit.
+        if (!PierreBridge.isAtEnd(root.scrollTop, now)) {
           root.scrollTop = now;
           follow.still = 0;
         } else {
@@ -3409,11 +3450,11 @@
       if (!root || this._destroyed || this._batchDepth > 0 || this._callbackDepth > 0) return;
       if (this._listWriteQueued || this._listWriteRunning) return;
       const end = Math.max(0, root.scrollHeight - root.clientHeight);
-      if (root.scrollTop < end - 1) return;
+      if (!PierreBridge.isAtEnd(root.scrollTop, end)) return;
       const now = this._headerTop(record);
       if (now === null || now - headerPlace <= 1) return;
       const hold = {
-        hold: true, record, headerPlace, until: performance.now() + END_HOLD_MAX_MS, still: 0, top: root.scrollTop, end, queued: false,
+        kind: 'hold', record, headerPlace, until: performance.now() + END_HOLD_MAX_MS, still: 0, top: root.scrollTop, end, queued: false,
       };
       // Look at the pane: put it at its end when its end has moved away,
       // and say whether the hold goes on. `frame`: this look is the one of
@@ -3428,7 +3469,7 @@
         if (this._destroyed || this.root !== root || this._listed.get(record.id) !== record) return over();
         const top = root.scrollTop;
         const endNow = Math.max(0, root.scrollHeight - root.clientHeight);
-        const atEnd = top >= endNow - 0.5;
+        const atEnd = PierreBridge.isAtEnd(top, endNow);
         // Something moved the pane up: that was not this hold.
         if (top < hold.top - 1 && !atEnd) return over();
         if (atEnd) {
@@ -3448,7 +3489,7 @@
           hold.end = endNow;
           hold.still = 0;
           // The pane is long enough for the header's place now.
-          if (hold.top < endNow - 0.5) return over();
+          if (!PierreBridge.isAtEnd(hold.top, endNow)) return over();
         }
         if (hold.still >= END_FOLLOW_STILL_FRAMES || performance.now() > hold.until) return over();
         return true;
@@ -3471,7 +3512,7 @@
      */
     _queueEndHoldLook() {
       const hold = this._endFollow;
-      if (!hold || !hold.hold || hold.queued) return;
+      if (!hold || hold.kind !== 'hold' || hold.queued) return;
       hold.queued = true;
       queueMicrotask(() => {
         hold.queued = false;
@@ -3495,6 +3536,10 @@
         }
       }
       for (const record of this._listed.values()) {
+        // Not _drawnDiff: a mounted file that has drawn nothing yet (the
+        // viewer answers undefined) still awaits its display, and an
+        // instance without the method is not asked; _drawnDiff answers
+        // null for all three.
         if (record.collapsed || !record._element?.isConnected) continue;
         if (typeof record._instance?.getRenderedDiff !== 'function') continue;
         if (record._instance.getRenderedDiff() !== record.metadata) return true;
@@ -3612,20 +3657,6 @@
       record.annotations = record.annotations.filter((a) => a.metadata.id !== NOTICE_ID);
       this._publish(record.id);
       return true;
-    }
-
-    /**
-     * Show, replace or remove a file's notice: a message under its header
-     * (the registered 'notice' renderer draws it).
-     * @param {string} fileName
-     * @param {*} data - null removes the notice
-     */
-    setNotice(fileName, data) {
-      const record = this._record(fileName);
-      if (!record) return;
-      record.annotations = record.annotations.filter((a) => a.metadata.id !== NOTICE_ID);
-      if (data != null) record.annotations.splice(1, 0, this._noticeAnnotation(record, data));
-      this._publish(record.id);
     }
 
     /**
@@ -3764,6 +3795,9 @@
     _dropRetiredExpansions(record) {
       const of = record._expansionsOf;
       if (!of) return;
+      // Not _drawnDiff: called from _onPostRender inside the viewer's
+      // render pass, right after the instance drew. What it drew is the
+      // answer, whatever state the host is in during that pass.
       const drawn = record._instance?.getRenderedDiff?.();
       if (drawn === of) return;
       this._unwatchNextDiff(record);
@@ -3988,6 +4022,9 @@
      */
     isDiffDisplayed(fileName) {
       const record = this._record(fileName);
+      // Not _drawnDiff, which answers null for a file that is not mounted:
+      // a record without metadata (binary, not loaded) would read as
+      // displayed there.
       if (!record || !record._element?.isConnected || !record._instance) return false;
       return record._instance.getRenderedDiff?.() === record.metadata;
     }
@@ -4604,28 +4641,25 @@
       const metadata = record?.metadata;
       if (!metadata || !Number.isInteger(startLine) || !Number.isInteger(endLine)) return null;
       if (startLine < 1 || endLine < startLine) return null;
-      const deletions = record.kind !== 'context' && (side || 'RIGHT') !== 'RIGHT';
+      const deletions = record.kind !== 'context' && PierreBridge.toPierreSide(side) === 'deletions';
       const lines = deletions ? metadata.deletionLines : metadata.additionLines;
-      const hunks = metadata.hunks;
-      if (!Array.isArray(lines) || !Array.isArray(hunks) || hunks.length === 0) return null;
+      if (!Array.isArray(lines)) return null;
       const sideKey = deletions ? 'deletion' : 'addition';
-      // Outside the hunks a line is drawn when it is in one of these ranges,
-      // and its text is in the contents only when the metadata is whole.
-      const drawn = metadata.isPartial ? [] : this._expandedRanges(record, deletions ? 'LEFT' : 'RIGHT', metadata);
+      // Which lines the file shows has one definition (_shownRuns, the one
+      // the line selection is cut to); every line of the range is one.
+      const runs = this._shownRuns(record, metadata, deletions ? 'LEFT' : 'RIGHT');
       const codeLines = [];
       for (let lineNumber = startLine; lineNumber <= endLine; lineNumber++) {
+        if (!runs.some((run) => lineNumber >= run.startLine && lineNumber <= run.endLine)) return null;
+        // Where its text is: a line of a hunk where the hunk says; a line
+        // drawn outside the hunks in the contents, which only a metadata
+        // that is not partial holds (and a partial one draws none: its
+        // expanded ranges are empty).
+        const hunk = metadata.hunks.find((h) => h[`${sideKey}Count`]
+          && lineNumber >= h[`${sideKey}Start`] && lineNumber < h[`${sideKey}Start`] + h[`${sideKey}Count`]);
         let index = -1;
-        for (const hunk of hunks) {
-          const start = hunk[`${sideKey}Start`];
-          const count = hunk[`${sideKey}Count`];
-          if (count && lineNumber >= start && lineNumber < start + count) {
-            index = hunk[`${sideKey}LineIndex`] + (lineNumber - start);
-            break;
-          }
-        }
-        if (index < 0 && drawn.some((range) => lineNumber >= range.startLine && lineNumber <= range.endLine)) {
-          index = lineNumber - 1;
-        }
+        if (hunk) index = hunk[`${sideKey}LineIndex`] + (lineNumber - hunk[`${sideKey}Start`]);
+        else if (!metadata.isPartial) index = lineNumber - 1;
         if (index < 0 || index >= lines.length || typeof lines[index] !== 'string') return null;
         codeLines.push(lines[index].replace(/\r?\n$/, ''));
       }
@@ -4688,6 +4722,7 @@
   PierreBridge.EXPANSION_LINE_COUNT = EXPANSION_LINE_COUNT;
   PierreBridge.ZONE_TYPE = ZONE_TYPE;
   PierreBridge.NOTICE_TYPE = NOTICE_TYPE;
+  PierreBridge.AT_END_PX = AT_END_PX;
 
   window.PierreBridge = PierreBridge;
   if (typeof module !== 'undefined') module.exports = PierreBridge;

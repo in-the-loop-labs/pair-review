@@ -652,6 +652,32 @@ describe('TourRenderer', () => {
       expect(r._autoAddedContextFileIds.has(99)).toBe(false);
     });
 
+    it('does NOT track the id of a user-added context file that the stop names with a leading ./ (#647)', async () => {
+      // ensureContextFile normalizes `./src/already.js` and answers the
+      // reader's own row; the tour must not take it for one it added.
+      await buildDiff('src/other.js');
+      const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+      const saved = window.DiffRenderer;
+      window.DiffRenderer = DiffRenderer;
+      try {
+        const pm = {
+          ensureContextFile: vi.fn().mockResolvedValue({
+            type: 'context',
+            contextFile: { id: 99, file: 'src/already.js' },
+          }),
+          ensureLinesVisible: vi.fn().mockResolvedValue(),
+          contextFiles: [{ id: 99, file: 'src/already.js', line_start: 1, line_end: 20 }],
+        };
+        const r = new TourRenderer(pm);
+        r.setStops([makeStop({ file_path: './src/already.js', line_start: 11 })]);
+        await r.prepareStop(0);
+        expect(pm.ensureContextFile).toHaveBeenCalledWith('./src/already.js', 11, 11);
+        expect(r._autoAddedContextFileIds.has(99)).toBe(false);
+      } finally {
+        window.DiffRenderer = saved;
+      }
+    });
+
     it('swallows ensureContextFile errors and still attempts ensureLinesVisible', async () => {
       await buildDiff('src/other.js');
       const pm = {

@@ -528,3 +528,48 @@ describe('_syncContextItems', () => {
     expect(plain._syncContextItems()).toEqual({ created: [], removed: [], deferred: false });
   });
 });
+
+// #647: rows stored before the server normalized paths (`./lib/a.js`; also
+// auto-context's for a comment named so) are read as the file they name.
+describe('context rows stored under a path that is not in its canonical form', () => {
+  const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+  beforeEach(() => { window.DiffRenderer = DiffRenderer; });
+  afterEach(() => { delete window.DiffRenderer; });
+
+  it('a `./lib/a.js` row and a `lib/a.js` row are one item with both ranges', async () => {
+    server.rows = [row(1, './lib/a.js', 5, 15), row(2, 'lib/a.js', 40, 50)];
+    server.contents['lib/a.js'] = numberedLines(80);
+
+    await manager.loadContextFiles();
+
+    expect(paneIds().slice().sort()).toEqual(['lib/a.js', 'src/main.js', 'src/utils.js']);
+    expect(bridge.files.get('lib/a.js').storedRanges).toEqual([{ startLine: 5, endLine: 15 }, { startLine: 40, endLine: 50 }]);
+    expect(manager.contextFiles.map((r) => [r.id, r.file])).toEqual([[1, 'lib/a.js'], [2, 'lib/a.js']]);
+    expect(manager.fetchFileContent.mock.calls.map(([path]) => path)).toEqual(['lib/a.js']);
+  });
+
+  it('a `./src/main.js` row of a changed file draws no context copy of it', async () => {
+    server.rows = [row(1, './src/main.js', 1, 20)];
+    await manager.loadContextFiles();
+    expect(paneIds()).toEqual(['src/main.js', 'src/utils.js']);
+    expect(manager.fetchFileContent).not.toHaveBeenCalled();
+  });
+
+  it('ensureContextFile of `./lib/a.js` finds the stored `./lib/a.js` row: nothing is posted', async () => {
+    server.rows = [row(1, './lib/a.js', 1, 50)];
+    server.contents['lib/a.js'] = numberedLines(80);
+    await manager.loadContextFiles();
+    const answer = await manager.ensureContextFile('./lib/a.js', 10);
+    expect(answer).toMatchObject({ type: 'context', contextFile: { id: 1, file: 'lib/a.js' } });
+    expect(global.fetch.mock.calls.filter(([, options]) => options && options.method === 'POST')).toEqual([]);
+  });
+
+  it('dismissing the item removes every row it shows, whichever way each was stored', async () => {
+    server.rows = [row(1, './lib/a.js', 5, 15), row(2, 'lib/a.js', 40, 50)];
+    server.contents['lib/a.js'] = numberedLines(80);
+    await manager.loadContextFiles();
+    manager.removeContextFile = vi.fn(async () => {});
+    await manager._dismissContextFile('lib/a.js');
+    expect(manager.removeContextFile.mock.calls.map(([id]) => id)).toEqual([1, 2]);
+  });
+});

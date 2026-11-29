@@ -5,6 +5,7 @@ import request from 'supertest';
 import fs from 'fs';
 import os from 'os';
 import nodePath from 'path';
+import { execFileSync } from 'child_process';
 import { createTestDatabase, closeTestDatabase } from '../utils/schema';
 import { listenOnLoopback, closeServer } from '../utils/loopback-server';
 
@@ -7929,6 +7930,127 @@ describe('Context Files Endpoints', () => {
 
       expect(response.status).toBe(201);
       expect(response.body.success).toBe(true);
+    });
+
+    // #647: a chat link may name `./src/a.js`; stored as written it dodged
+    // the diff check and the pane drew a context copy of the changed file.
+    it('should refuse a changed file named with a leading ./ or doubled slashes', async () => {
+      for (const file of ['./src/existing-diff-file.js', '././src/existing-diff-file.js', 'src//existing-diff-file.js']) {
+        const response = await request(server)
+          .post(`/api/reviews/${reviewId}/context-files`)
+          .send({ file, line_start: 1, line_end: 10 });
+
+        expect(response.status, file).toBe(400);
+        expect(response.body.error, file).toContain("'src/existing-diff-file.js' is already part of the diff");
+      }
+      const list = await request(server).get(`/api/reviews/${reviewId}/context-files`);
+      expect(list.body.contextFiles).toEqual([]);
+    });
+
+    it('should store a file outside the diff under its normalized path', async () => {
+      const response = await request(server)
+        .post(`/api/reviews/${reviewId}/context-files`)
+        .send({ file: './src//not-in-diff.js', line_start: 1, line_end: 10 });
+
+      expect(response.status).toBe(201);
+      expect(response.body.contextFile.file).toBe('src/not-in-diff.js');
+      const list = await request(server).get(`/api/reviews/${reviewId}/context-files`);
+      expect(list.body.contextFiles.map((row) => row.file)).toEqual(['src/not-in-diff.js']);
+    });
+
+    it('should return 400 for a path that is nothing once normalized', async () => {
+      const response = await request(server)
+        .post(`/api/reviews/${reviewId}/context-files`)
+        .send({ file: './', line_start: 1, line_end: 10 });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('file is required');
+    });
+  });
+
+  // The comment route's own path rule (#647); here for the review this block sets up.
+  describe('POST /api/reviews/:reviewId/comments: the file path is normalized', () => {
+    it('a comment named ./src/existing-diff-file.js is stored on the changed file and adds no context row (#647)', async () => {
+      const response = await request(server)
+        .post(`/api/reviews/${reviewId}/comments`)
+        .send({ file: './src/existing-diff-file.js', line_start: 3, line_end: 3, side: 'RIGHT', body: 'dot slash' });
+      expect(response.status).toBe(200);
+      const comments = await request(server).get(`/api/reviews/${reviewId}/comments`);
+      expect(comments.body.comments.map((c) => c.file)).toEqual(['src/existing-diff-file.js']);
+      // A sentinel through the same route: its context row arrives, and then
+      // the changed file's absence is meaningful.
+      await request(server)
+        .post(`/api/reviews/${reviewId}/comments`)
+        .send({ file: 'src/sentinel.js', line_start: 1, line_end: 1, side: 'RIGHT', body: 'sentinel' });
+      await vi.waitFor(async () => {
+        const rows = await request(server).get(`/api/reviews/${reviewId}/context-files`);
+        expect(rows.body.contextFiles.map((row) => row.file)).toEqual(['src/sentinel.js']);
+      });
+    });
+  });
+
+  describe('a Local review with one changed and one unchanged file (#647)', () => {
+    let repo;
+    let localReviewId;
+
+    beforeEach(async () => {
+      // A working tree with one changed file (src/changed.js) and one that is not (src/plain.js).
+      repo = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'pair-review-ctx-local-'));
+      const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      fs.mkdirSync(nodePath.join(repo, 'src'));
+      fs.writeFileSync(nodePath.join(repo, 'src', 'changed.js'), 'one\n');
+      fs.writeFileSync(nodePath.join(repo, 'src', 'plain.js'), 'one\ntwo\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'init');
+      fs.writeFileSync(nodePath.join(repo, 'src', 'changed.js'), 'one\nchanged\n');
+      const result = await run(db, `
+        INSERT INTO reviews (repository, status, review_type, local_path, local_head_sha)
+        VALUES ('owner/local-repo', 'draft', 'local', ?, 'abc123def')
+      `, [repo]);
+      localReviewId = result.lastID;
+    });
+
+    afterEach(() => {
+      fs.rmSync(repo, { recursive: true, force: true });
+    });
+
+    describe('POST /api/reviews/:reviewId/context-files', () => {
+      it('should refuse the changed file named ./src/changed.js and store ./src/plain.js as src/plain.js', async () => {
+        const refused = await request(server)
+          .post(`/api/reviews/${localReviewId}/context-files`)
+          .send({ file: './src/changed.js', line_start: 1, line_end: 2 });
+        expect(refused.status).toBe(400);
+        expect(refused.body.error).toContain("'src/changed.js' is already part of the diff");
+
+        const stored = await request(server)
+          .post(`/api/reviews/${localReviewId}/context-files`)
+          .send({ file: './src/plain.js', line_start: 1, line_end: 2 });
+        expect(stored.status).toBe(201);
+        expect(stored.body.contextFile.file).toBe('src/plain.js');
+      });
+    });
+
+    describe('POST /api/reviews/:reviewId/comments', () => {
+      it('a comment named ./src/changed.js is stored on src/changed.js and adds no context row; one on ./src/plain.js adds src/plain.js (#647)', async () => {
+        const onChanged = await request(server)
+          .post(`/api/reviews/${localReviewId}/comments`)
+          .send({ file: './src/changed.js', line_start: 2, line_end: 2, side: 'RIGHT', body: 'on the changed file' });
+        expect(onChanged.status).toBe(200);
+        const onPlain = await request(server)
+          .post(`/api/reviews/${localReviewId}/comments`)
+          .send({ file: './src/plain.js', line_start: 1, line_end: 1, side: 'RIGHT', body: 'outside the diff' });
+        expect(onPlain.status).toBe(200);
+        const comments = await request(server).get(`/api/reviews/${localReviewId}/comments`);
+        expect(comments.body.comments.map((c) => c.file).sort()).toEqual(['src/changed.js', 'src/plain.js']);
+        // The context row is added after the answer (fire-and-forget).
+        await vi.waitFor(async () => {
+          const rows = await request(server).get(`/api/reviews/${localReviewId}/context-files`);
+          expect(rows.body.contextFiles.map((row) => row.file)).toEqual(['src/plain.js']);
+        });
+      });
     });
   });
 

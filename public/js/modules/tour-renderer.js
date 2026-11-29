@@ -174,8 +174,13 @@ class TourRenderer {
     //    near the viewport).
     const inPane = this._isPierreFile(filePath);
     if (!inPane && typeof this.prManager.ensureContextFile === 'function') {
+      // Asked with the path ensureContextFile stores and compares (it
+      // normalizes `./lib/a.js` to `lib/a.js`): a stop naming a context
+      // file the reader added as `./lib/a.js` finds that row and must not
+      // take it for its own (unmountAll would delete it).
+      const storedPath = window.DiffRenderer?.normalizeFilePath?.(filePath) || filePath;
       const wasAlreadyContext = Array.isArray(this.prManager.contextFiles) &&
-        this.prManager.contextFiles.some((cf) => cf.file === filePath);
+        this.prManager.contextFiles.some((cf) => cf.file === storedPath);
       try {
         const result = await this.prManager.ensureContextFile(filePath, lineStart, lineEnd);
         // Only track the id when WE added it (not when an existing context

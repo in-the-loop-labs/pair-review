@@ -12,7 +12,7 @@ import { MODES, waitForDiffToRender, enableChat, mockViewedStateApi } from './he
 import { allCorpora, routeDiff } from './fixtures/diffs.js';
 import {
   fileWrapper, rowCount, waitForFileRendered, waitForContentUpgrade, headerLanding, scrollDiffToEdge,
-  scrollState, assertNoOrphanHosts, redrawFile, waitForDiffSettled, setViewedBox
+  scrollState, assertNoOrphanHosts, redrawFile, waitForDiffSettled, setViewedBox, waitForHighlightedDisplay
 } from './diff-dom.js';
 
 const { many: MANY } = allCorpora();
@@ -241,6 +241,9 @@ for (const mode of MODES) {
           await waitForDiffToRender(page);
           await waitForContentUpgrade(page, UTILS);
           await waitForContentUpgrade(page, MAIN);
+          // The highlighted display re-creates the rows once more (ledger H186).
+          await waitForHighlightedDisplay(page, UTILS);
+          await waitForHighlightedDisplay(page, MAIN);
           // Nothing of the page's own is left to draw: the one draw between
           // the press and the release is the test's.
           await waitForDiffSettled(page);
