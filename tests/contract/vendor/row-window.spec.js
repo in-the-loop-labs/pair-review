@@ -4,48 +4,37 @@
  *
  * With the viewer's default metrics (`itemMetrics.hunkLineCount: 1`) an item
  * draws only the rows near the viewport and moves that window a row at a time
- * as the pane scrolls. A window that moves is updated in place: rows that left
- * it are trimmed, rows that entered it are appended.
+ * as the pane scrolls. With a larger `hunkLineCount` it draws whole blocks of
+ * that many rows: on 1.7 the block of the first row in view and the next one,
+ * so an item of up to two blocks is drawn whole.
  *
- * Fact (plans/codeview-virtualized-diff.md, "Vendor facts"):
- *   F26  (vendor defect) When the window shrinks at its end, the trim removes
- *        everything after the last row it keeps, including what belongs to
- *        that row: the separator after a file's last row, and the annotation
- *        row of a line. Neither is drawn again when the window grows, because
- *        growth appends rows only. It comes back when its row is appended
- *        again (the window end went above the row and returned) or when the
- *        item is drawn from scratch. With an `itemMetrics.hunkLineCount`
- *        larger than the number of rows an item shows, the item's window is
- *        every row at every scroll position, nothing is trimmed, and the
- *        defect cannot occur in that item.
+ * Facts (plans/codeview-virtualized-diff.md, "Vendor facts"):
+ *   F26  Fixed in 1.7 (measured on 1.7.2). On 1.6.4 the trim of a shrinking
+ *        window removed what belongs to the row it ended at (the separator
+ *        after a file's last row, the card row of a line) and growth did
+ *        not draw it again. The two F26 tests walk the same positions and
+ *        pin that nothing is lost; a regression fails them.
+ *   F30  Fixed in 1.7 (measured on 1.7.2). On 1.6.4 a window of blocks
+ *        larger than the pane left the rows after a block boundary undrawn
+ *        while the middle of the pane was before it, and never drew the last
+ *        rows of an item that ended a few rows after a boundary at the end of
+ *        the pane. The two F30 tests pin the rows drawn where the layout has
+ *        them at the same positions.
+ *   F31  (vendor defect, still present in 1.7.2) The viewer measures every
+ *        drawn row with getBoundingClientRect, whose numbers are 32-bit
+ *        floats. A row more than 2^18 px from the viewport measures a 64th
+ *        of a pixel off when the line height is not a multiple of 1/32 px,
+ *        and the item's computed height then differs from its DOM.
  *
- *   F30  (vendor defect) With a `hunkLineCount` larger than the number of
- *        rows the pane shows, an item's rows are drawn in blocks of that
- *        many: the block the middle of the pane's window is in, and the one
- *        before it. While the middle is in one block and the lower part of
- *        the pane is in the next, the rows of the next block are not drawn:
- *        the drawn rows are held against the pane's bottom edge instead of
- *        being where the layout puts them, until the middle crosses the
- *        boundary. The last rows of an item that ends a few rows after a
- *        boundary, at the end of the pane, are never drawn.
- *   F31  (vendor defect) The viewer measures every drawn row with
- *        getBoundingClientRect, whose numbers are 32-bit floats. A row more
- *        than 2^18 px from the viewport measures a 64th of a pixel off when
- *        the line height is not a multiple of 1/32 px, and the item's
- *        computed height then differs from its DOM. Within 2^18 px the
- *        measurement is exact.
- *
- * Depends on it: PierreBridge passes `hunkLineCount: 5000` (F26: no smaller;
- * F31: no larger, two blocks of 5,000 rows of 17.4 px stay within 2^18 px of
- * the pane) and asks the viewer for an item's rows a second time where its
- * first answer leaves rows of the pane out
- * (PierreBridge.coverPaneWithRowWindow, F30). If a vendor bump makes the
- * "vendor defect" tests fail, the defect was fixed and what depends on it can
+ * Depends on it: PierreBridge passes `hunkLineCount: 5000`
+ * (ROWS_PER_ITEM_WINDOW): a file that shows fewer rows than that is drawn
+ * whole, a longer one two blocks at a time, and no drawn row is further than
+ * 2^18 px from the pane (F31). If the F31 test fails after a vendor bump, the block size can
  * be reconsidered.
  *
- * `instance.renderRange` (which rows the vendor drew) is read here to find
- * the scroll position at which the window ends at a given row. It is the
- * vendor's own record; production code does not read it.
+ * `instance.renderRange` (which rows the vendor drew) is read here to see
+ * that a window was in place. It is the vendor's own record; production code
+ * does not read it.
  */
 
 import { test, expect } from '../harness/contract-test.js';
@@ -102,6 +91,8 @@ const SETUP = `
       const kids = [...host.shadowRoot.querySelector('[data-content]').children];
       let index = kids.length - 1;
       while (index >= 0 && !kids[index].hasAttribute('data-line')) index--;
+      // Mounted with no row in its window (the item is at the pane's edge).
+      if (index < 0) return null;
       const lastRow = kids[index];
       const after = kids.slice(index + 1);
       const rootRect = H.root.getBoundingClientRect();
@@ -137,137 +128,115 @@ async function openRowWindow(harness) {
   return page;
 }
 
-test('F26 (vendor defect): a row window that shrinks to end at a file\'s last row drops the separator after it, and growing the window does not draw it again', async ({ harness }) => {
-  // Depends on it: nothing may rely on the default row window. A changed file
-  // whose contents are loaded keeps git's hunks and has the rest of the file
-  // behind a last separator with its expand control. A reader who scrolls up
-  // a little and back down would find that control gone and everything below
-  // the file 40 px off, until the file is drawn from scratch.
+/**
+ * Runs in the page. Walks the pane a code row at a time and records, at
+ * every step, whether the window of the target's rows ended inside the file
+ * and whether something that belongs to a drawn row is missing: the
+ * separator after the file's last row (once that row is drawn), or the card
+ * row of a line with a card that is followed by another drawn row.
+ */
+const WALK_LOOK = `
+  window.walkAndLook = async (w, { up, down, cardLines = [] }) => {
+    const { H } = window;
+    const whole = w.drawn();
+    const out = { cutInside: 0, steps: 0, lostSeparator: 0, lostCard: 0, unclean: 0 };
+    const look = () => {
+      const drawn = w.drawn();
+      if (!drawn) return;
+      out.steps++;
+      if (drawn.rows < whole.rows) out.cutInside++;
+      if (drawn.lastRowLine === whole.lastRowLine && whole.separatorAfterLastRow && !drawn.separatorAfterLastRow) out.lostSeparator++;
+      for (const line of cardLines) {
+        const row = H.findRow(w.T, line, 'additions');
+        if (!row) continue;
+        let next = row.nextElementSibling;
+        let laterRow = next;
+        while (laterRow && !laterRow.hasAttribute('data-line')) laterRow = laterRow.nextElementSibling;
+        if (laterRow && !(next && next.hasAttribute('data-line-annotation'))) out.lostCard++;
+      }
+      if (!H.auditClean()) out.unclean++;
+    };
+    const row = H.rec(w.T).instance.metrics.lineHeight;
+    const top = H.root.scrollTop;
+    for (let i = 1; i <= up; i++) { await w.step(top - i * row); look(); }
+    for (let i = up - 1; i >= -down; i--) { await w.step(top - i * row); look(); }
+    await H.settle(300);
+    look();
+    return out;
+  };
+`;
+
+test('F26 (fixed in 1.7): with the default row window, a window that shrinks inside a file and grows again keeps the separator after the file\'s last row', async ({ harness }) => {
+  // On 1.6.4 the trim of a shrinking window removed the separator after the
+  // row it ended at, growth did not draw it again, and the file below was
+  // drawn 40 px too high until the file was drawn from scratch (fact F26).
+  // From 1.7.0-beta.1 (the row renderer rewritten) nothing is lost. The walk
+  // goes through the scroll position at which 1.6.4 dropped the separator
+  // (the window ending exactly at the last row): a regression fails here.
   const page = await openRowWindow(harness);
-  harness.allowErrors(page, VALIDATOR);
+  await page.addScriptTag({ content: WALK_LOOK });
   const result = await page.evaluate(async (layout) => {
     const { H } = window;
     const w = await window.rowWindow({ itemMetrics: { diffHeaderHeight: 40 }, layout, hydrate: true });
-    const out = { hunks: w.hunks, hiddenAfter: w.hiddenAfter };
-
-    // The whole file is drawn while its top is at the top of the pane.
     H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
     await H.settle();
-    out.whole = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit() };
-    const N = out.whole.rows;
-
-    // Scroll up, a row at a time, until the window ends exactly at the last row.
-    out.stepsUp = await w.walk(-1, () => w.windowEnd() === N);
-    out.dropped = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit() };
-
-    // Scroll back down until the end of the file is well inside the pane.
-    out.stepsDown = await w.walk(+1, () => w.drawn().lastRowAboveViewportBottom >= 100);
-    await H.settle(300);
-    out.backDown = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit() };
-    out.fileBelow = H.heightAudit().filter((a) => a.id !== w.T && a.dTop !== 0).map((a) => a.dTop);
-
-    // It returns when the last row itself leaves the window and enters it again.
-    out.stepsUpPast = await w.walk(-1, () => w.windowEnd() < N);
-    out.past = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit() };
-    out.stepsDownAgain = await w.walk(+1, () => w.windowEnd() > N);
-    await H.settle(300);
-    out.healed = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit(), clean: H.auditClean() };
-    return out;
+    const whole = { ...w.drawn(), audit: w.audit() };
+    const walk = await window.walkAndLook(w, { up: 60, down: 20 });
+    H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
+    await H.settle();
+    return { hiddenAfter: w.hiddenAfter, whole, walk, end: { ...w.drawn(), clean: H.auditClean() } };
   }, LAYOUT);
 
   // The fixture this test stands on.
   expect(result.hiddenAfter).toBeGreaterThan(5);
   expect(result.whole.separatorAfterLastRow).toBe(true);
-  expect(result.whole.windowEnd).toBeGreaterThan(result.whole.rows);
   expect(result.whole.audit).toMatchObject({ dH: 0, dTop: 0 });
-  const rows = result.whole.rows;
-  const separators = result.whole.separators;
-
-  // The window now ends at the last row: every row is still drawn, the
-  // separator after the last one is not, and the layout still counts it.
-  expect(result.stepsUp).toBeGreaterThan(0);
-  expect(result.dropped).toMatchObject({ rows, windowEnd: rows, separators: separators - 1, separatorAfterLastRow: false });
-  expect(result.dropped.audit.dH).toBeLessThan(0);
-
-  // The window has grown past the last row again and the pane rests with the
-  // end of the file on screen: still no separator, the item is still short of
-  // its layout, and the file below it is drawn that much too high.
-  expect(result.stepsDown).toBeGreaterThan(0);
-  expect(result.backDown.windowEnd).toBeGreaterThan(rows);
-  expect(result.backDown).toMatchObject({ rows, separators: separators - 1, separatorAfterLastRow: false });
-  expect(result.backDown.lastRowAboveViewportBottom).toBeGreaterThanOrEqual(100);
-  expect(result.backDown.audit.dH).toBe(result.dropped.audit.dH);
-  expect(result.fileBelow).toEqual([result.dropped.audit.dH]);
-
-  // Once the last row has been trimmed and appended again, all is as it was.
-  expect(result.stepsUpPast).toBeGreaterThan(0);
-  expect(result.past.rows).toBeLessThan(rows);
-  expect(result.past.audit.dH).toBe(0);
-  expect(result.healed).toMatchObject({ rows, separators, separatorAfterLastRow: true, clean: true });
-
-  // The viewer's own validator saw it: the item, and the pane's total.
-  const reports = harness.validatorErrors(page);
-  expect(reports.some((text) => text.includes('reconciled item height does not match DOM height'))).toBe(true);
-  expect(reports.some((text) => text.includes('sticky container height does not match computed layout'))).toBe(true);
+  // The window did end inside the file on the way.
+  expect(result.walk.cutInside).toBeGreaterThan(2);
+  // Nothing was lost at any step, and the layout was exact at every step.
+  expect(result.walk).toMatchObject({ lostSeparator: 0, unclean: 0 });
+  expect(result.end).toMatchObject({ rows: result.whole.rows, separators: result.whole.separators, separatorAfterLastRow: true, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('F26 (vendor defect): the card of the row a shrinking window ends at is dropped the same way, and the validator does not see it', async ({ harness }) => {
-  // Depends on it: a comment card must never depend on the default row
-  // window. The row's height is measured again without its card, so the
-  // layout agrees with the DOM and the validator is silent: only the card is
-  // missing.
+test('F26 (fixed in 1.7): with the default row window, the card of a line stays under it while the window shrinks and grows around it', async ({ harness }) => {
+  // On 1.6.4 the card of the row a shrinking window ended at was removed with
+  // the trim and not drawn again when the window grew; the row was measured
+  // again without it, so the validator was silent and only the card was
+  // missing (fact F26). The bridge redrew such a file (_restoreTrimmedCards,
+  // deleted with the 1.7 upgrade): this test is what stands in for it.
   const page = await openRowWindow(harness);
+  await page.addScriptTag({ content: WALK_LOOK });
   const result = await page.evaluate(async (layout) => {
     const { H } = window;
     // Patch-only, as a file is before its contents load: no separator after the last row.
     const w = await window.rowWindow({ itemMetrics: { diffHeaderHeight: 40 }, layout, hydrate: false, annotate: true });
-    const out = {};
     H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
     await H.settle();
-    out.whole = { ...w.drawn(), windowEnd: w.windowEnd() };
-    const N = out.whole.rows;
-    out.wholeCard = w.cardHeight(out.whole.lastRowLine);
-
-    // Scroll up until the window ends inside the file, at a row that has a card.
-    out.stepsUp = await w.walk(-1, () => w.windowEnd() < N && w.drawn().lastRowType !== 'change-deletion');
-    out.dropped = { ...w.drawn(), windowEnd: w.windowEnd(), audit: w.audit() };
-    const line = out.dropped.lastRowLine;
-    out.droppedCard = w.cardHeight(line);
-
-    // Scroll back down until that row is on screen.
-    out.stepsDown = await w.walk(+1, () => {
-      const row = H.findRow(w.T, line, 'additions');
-      return !!row && H.root.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom >= 100;
-    });
-    await H.settle(300);
-    const row = H.findRow(w.T, line, 'additions');
-    out.backDown = {
-      windowEnd: w.windowEnd(),
-      rowOnScreen: !!row && row.getBoundingClientRect().top >= H.root.getBoundingClientRect().top,
-      cardRowFollows: !!row && !!row.nextElementSibling && row.nextElementSibling.hasAttribute('data-line-annotation'),
-      card: w.cardHeight(line),
-      clean: H.auditClean(),
-    };
-    return out;
+    // The cards of the lines drawn with the file's top at the top of the pane.
+    const cardLines = [...H.annEls.keys()].filter((key) => key.startsWith('card:')).map((key) => Number(key.slice(5)))
+      .filter((line) => !!H.findRow(w.T, line, 'additions'));
+    const whole = { ...w.drawn(), cards: cardLines.map((line) => w.cardHeight(line)) };
+    const walk = await window.walkAndLook(w, { up: 60, down: 20, cardLines });
+    H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
+    await H.settle();
+    return { whole, walk, end: { cards: cardLines.map((line) => w.cardHeight(line)), clean: H.auditClean() } };
   }, LAYOUT);
 
   expect(result.whole.cardRowAfterLastRow).toBe(true);
-  expect(result.wholeCard).toBe(30);
-
-  expect(result.stepsUp).toBeGreaterThan(0);
-  expect(result.dropped.cardRowAfterLastRow).toBe(false);
-  expect(result.droppedCard).toBe(0);
-  expect(result.dropped.audit).toMatchObject({ dH: 0, dTop: 0 });
-
-  expect(result.stepsDown).toBeGreaterThan(0);
-  expect(result.backDown.windowEnd).toBeGreaterThan(result.dropped.windowEnd);
-  expect(result.backDown).toMatchObject({ rowOnScreen: true, cardRowFollows: false, card: 0, clean: true });
+  expect(result.whole.cards.length).toBeGreaterThan(10);
+  expect(result.whole.cards.every((height) => height === 30)).toBe(true);
+  expect(result.walk.cutInside).toBeGreaterThan(2);
+  expect(result.walk).toMatchObject({ lostCard: 0, unclean: 0 });
+  expect(result.end.cards).toEqual(result.whole.cards);
+  expect(result.end.clean).toBe(true);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
 test('F26: with an itemMetrics.hunkLineCount above its row count an item draws every row it shows, and the same scrolling drops nothing', async ({ harness }) => {
-  // Depends on it: PierreBridge's item metrics (5000). The window is
-  // then the same at every scroll position, so there is no trim.
+  // Depends on it: PierreBridge's item metrics (hunkLineCount 5000; any
+  // number above the item's rows does here). The window is then the same at
+  // every scroll position: the item is drawn whole.
   const page = await openRowWindow(harness);
   const result = await page.evaluate(async (layout) => {
     const { H } = window;
@@ -348,53 +317,46 @@ async function openLongItem(harness) {
   return page;
 }
 
-test('F30 (vendor defect): with a row window larger than the pane, the rows after a block boundary are not drawn while the middle of the pane is before it, and the drawn rows are held against the pane\'s bottom edge', async ({ harness }) => {
-  // Depends on it: PierreBridge.coverPaneWithRowWindow asks the viewer a
-  // second time. Without that, a reader who scrolls a file of more than
-  // 5,000 rows sees its rows stop moving for a few hundred pixels before
-  // every 5,000th row and then jump, and a navigation to a line just after
-  // such a row lands on rows that are not drawn.
+test('F30 (fixed in 1.7): with a row window larger than the pane, the rows the pane shows are drawn where the layout has them on both sides of a block boundary', async ({ harness }) => {
+  // On 1.6.4 the viewer drew the block the middle of the pane was in and the
+  // one before it, so while the lower part of the pane was past a block
+  // boundary those rows were not drawn and the drawn rows were held against
+  // the pane's bottom edge (dTop over 150 px), until the middle crossed
+  // (fact F30; the bridge asked the viewer a second time,
+  // PierreBridge.coverPaneWithRowWindow, deleted with the 1.7 upgrade). From
+  // 1.7.0-beta.5 the window starts at the block of the first row in view and
+  // holds that block and the next. The positions are 1.6.4's.
   const page = await openLongItem(harness);
-  harness.allowErrors(page, VALIDATOR);
   const result = await page.evaluate(async () => {
     const { H } = window;
     const w = await window.longItem({ rows: 5300, itemMetrics: { hunkLineCount: 5000 } });
     const out = { paneHeight: H.root.clientHeight, top: w.drawn() };
-    // Where the 5,000th row ends: the boundary between the first block of rows and the second.
     const boundary = w.bottomOf(5000);
-    out.boundary = boundary;
-    // The boundary three quarters down the pane: a quarter of the pane shows rows of the second block.
     out.before = await w.at(Math.round(boundary - out.paneHeight * 0.75));
     out.boundaryInPaneBefore = Math.round(w.bottomOf(5000) - H.root.scrollTop);
-    // The boundary a quarter down the pane: the middle of the pane is in the second block.
     out.after = await w.at(Math.round(boundary - out.paneHeight * 0.25));
     out.boundaryInPaneAfter = Math.round(w.bottomOf(5000) - H.root.scrollTop);
-    // And back.
     out.again = await w.at(Math.round(boundary - out.paneHeight * 0.75));
     return out;
   });
 
   expect(result.paneHeight).toBe(860);
-  expect(result.top).toMatchObject({ rows: 5000, first: 1, last: 5000, dH: 0, dTop: 0 });
-  // A quarter of the pane is past the boundary and none of the rows there is
-  // drawn; the 5,000th row is not three quarters down the pane, where the
-  // layout has it, but far below that, near the pane's bottom edge.
-  expect(result.before).toMatchObject({ rows: 5000, last: 5000, dH: 0 });
-  expect(result.before.dTop).toBeGreaterThan(150);
-  expect(result.boundaryInPaneBefore).toBeGreaterThan(645 + 150);
-  // The middle of the pane has crossed: both blocks are drawn, where the layout has them.
-  expect(result.after).toMatchObject({ rows: 5300, first: 1, last: 5300, dH: 0, dTop: 0 });
+  // A file of up to two blocks is drawn whole wherever the pane is.
+  const whole = { rows: 5300, first: 1, last: 5300, dH: 0, dTop: 0 };
+  expect(result.top).toMatchObject(whole);
+  expect(result.before).toMatchObject(whole);
+  // The 5,000th row is three quarters down the pane, where the layout has it.
+  expect(result.boundaryInPaneBefore).toBe(645);
+  expect(result.after).toMatchObject(whole);
   expect(result.boundaryInPaneAfter).toBe(215);
-  expect(result.again).toMatchObject({ rows: 5000, last: 5000 });
-  expect(result.again.dTop).toBeGreaterThan(150);
+  expect(result.again).toMatchObject(whole);
+  expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('F30 (vendor defect): the last rows of an item that ends a few rows after a block boundary, at the end of the pane, are never drawn', async ({ harness }) => {
-  // Depends on it: the same. On the per-file renderer every row of a file is
-  // drawn; here a comment on line 5,003 of a file of 5,006 rows that ends the
-  // pane would have no row to be shown under.
+test('F30 (fixed in 1.7): the last rows of an item that ends a few rows after a block boundary, at the end of the pane, are drawn', async ({ harness }) => {
+  // On 1.6.4 rows 5,001 to 5,006 of this file were never drawn: not at the
+  // end of the pane, not after a line target among them (fact F30).
   const page = await openLongItem(harness);
-  harness.allowErrors(page, VALIDATOR);
   const result = await page.evaluate(async () => {
     const { H } = window;
     const w = await window.longItem({ rows: 5006, itemMetrics: { hunkLineCount: 5000 } });
@@ -402,18 +364,50 @@ test('F30 (vendor defect): the last rows of an item that ends a few rows after a
     out.atEnd = await w.at(H.root.scrollHeight);
     out.atEndScrollTop = H.root.scrollTop;
     out.maxScrollTop = H.root.scrollHeight - H.root.clientHeight;
+    out.lastRowAboveBottom = Math.round(H.root.scrollTop + H.root.clientHeight - w.bottomOf(5006));
     H.cv.scrollTo({ type: 'line', id: 'long.txt', lineNumber: 5006, side: 'additions', align: 'center', behavior: 'instant' });
     await H.settle(400);
     out.atLine = w.drawn();
     return out;
   });
-  expect(result.top).toMatchObject({ rows: 5000, last: 5000 });
+  const whole = { rows: 5006, first: 1, last: 5006, dH: 0, dTop: 0 };
+  expect(result.top).toMatchObject(whole);
   expect(result.atEndScrollTop).toBe(result.maxScrollTop);
-  expect(result.atEnd).toMatchObject({ rows: 5000, first: 1, last: 5000 });
-  expect(result.atLine).toMatchObject({ rows: 5000, first: 1, last: 5000 });
+  expect(result.atEnd).toMatchObject(whole);
+  // The last row is on screen, above the pane's bottom edge.
+  expect(result.lastRowAboveBottom).toBeGreaterThanOrEqual(0);
+  expect(result.atLine).toMatchObject(whole);
+  expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole is not the height the viewer computes; drawn 5,000 rows at a time it is', async ({ harness }) => {
+test('the row window of 1.7 with the bridge\'s hunkLineCount of 5000: the block of the first row in view and the next, clamped to the item\'s end', async ({ harness }) => {
+  // Depends on it: the bridge's ROWS_PER_ITEM_WINDOW. Every row drawn is at
+  // most two blocks (10,000 rows, 174,000 px at the application's row
+  // height) below the top of the pane and one block above it: within 2^18 px
+  // (F31). On 1.6.4 the window was the block the middle of the pane was in
+  // and the one before it.
+  test.setTimeout(120000);
+  const page = await openLongItem(harness);
+  const result = await page.evaluate(async () => {
+    const { H } = window;
+    const w = await window.longItem({ rows: 20000, itemMetrics: { hunkLineCount: 5000 } });
+    const at = async (line, align = 'start') => {
+      H.cv.scrollTo({ type: 'line', id: 'long.txt', lineNumber: line, side: 'additions', align, behavior: 'instant' });
+      await H.settle(400);
+      const d = w.drawn();
+      return { first: d.first, last: d.last, dH: d.dH, dTop: d.dTop };
+    };
+    return { top: w.drawn(), l4990: await at(4990), l6000: await at(6000), l12000: await at(12000), end: await at(20000, 'end') };
+  });
+  expect(result.top).toMatchObject({ rows: 10000, first: 1, last: 10000, dH: 0, dTop: 0 });
+  expect(result.l4990).toEqual({ first: 1, last: 10000, dH: 0, dTop: 0 });
+  expect(result.l6000).toEqual({ first: 5001, last: 15000, dH: 0, dTop: 0 });
+  expect(result.l12000).toEqual({ first: 10001, last: 20000, dH: 0, dTop: 0 });
+  expect(result.end).toEqual({ first: 10001, last: 20000, dH: 0, dTop: 0 });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole is not the height the viewer computes; drawn in the bridge\'s blocks of 5,000 rows it is', async ({ harness }) => {
   // Depends on it: the bridge's row window is 5,000 rows and not "every row"
   // (PierreBridge, ROWS_PER_ITEM_WINDOW). The application's lines are 12 px
   // at a line height of 1.45 (--diffs-font-size and --diffs-line-height in
@@ -451,8 +445,11 @@ test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured
   expect(Math.abs(whole.drawn.dH)).toBeGreaterThan(1);
   expect(whole.reports).toBeGreaterThan(0);
 
+  // With the bridge's blocks of 5,000 rows (1.7: the block of the first row
+  // in view and the next, 10,000 rows at the top) every drawn row is within
+  // 2^18 px of the viewport, and the item is exact.
   const windowed = await measure(5000);
-  expect(windowed.drawn).toMatchObject({ rows: 5000, first: 1, last: 5000, dH: 0, dTop: 0 });
+  expect(windowed.drawn).toMatchObject({ rows: 10000, first: 1, last: 10000, dH: 0, dTop: 0 });
   expect(Object.keys(windowed.heights).map(Number)).toEqual([17.390625]);
   expect(windowed.reports).toBe(0);
 });

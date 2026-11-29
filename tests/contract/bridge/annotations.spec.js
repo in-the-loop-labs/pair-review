@@ -219,7 +219,7 @@ test('a card on a row the viewer does not draw is in the document and not drawn;
   const page = await openBridge(harness);
   const result = await page.evaluate(async () => {
     const { H, BH } = window;
-    // An added file of 20,000 lines: the viewer draws it in blocks of 5,000 rows.
+    // An added file of 20,000 lines: the viewer draws it in blocks of 5,000 rows, two at a time.
     const id = H.workload.roles.hugeAdded;
     await BH.up({ entries: [BH.diffEntry(H.workload.roles.small), BH.diffEntry(id)] });
     const b = BH.bridge;
@@ -273,7 +273,7 @@ test('a card on a row the viewer does not draw is in the document and not drawn;
   });
   expect(result.total).toBe(20000);
   // In the document, without a row to be shown in.
-  expect(result.atTop.rows).toEqual({ count: 5000, first: 1, last: 5000 });
+  expect(result.atTop.rows).toEqual({ count: 10000, first: 1, last: 10000 });
   expect(result.atTop.near).toEqual({ connected: true, drawn: true, height: 30, inPane: expect.any(Boolean) });
   expect(result.atTop.far).toEqual({ connected: true, drawn: false, height: 0, inPane: false });
   expect(result.farWithoutScroll).toBe(true);
@@ -296,10 +296,12 @@ test('a card on a line that was just revealed: its file\'s display draws it wher
     const { H, BH } = window;
     const SHORT = 'ctx/short.js';
     const LONG = 'ctx/long.js';
-    // Two coloured context files (under 400 KB each). The long one shows 6,000 of its 7,000 lines: it is drawn in windows of its rows.
+    // Two coloured context files (under 400 KB and 12,000 lines each, so short lines in the long one). The long one shows 11,000 of
+    // its 11,999 lines, more than two blocks of the viewer's rows: it is drawn in windows of its rows.
+    const shortLines = (count) => `${Array.from({ length: count }, (_, i) => `const a${i + 1} = ${i + 1};`).join('\n')}\n`;
     await BH.up({ entries: [
       BH.contextEntry(SHORT, { contents: BH.numberedLines(400), ranges: [{ startLine: 100, endLine: 120 }] }),
-      BH.contextEntry(LONG, { contents: BH.numberedLines(7000), ranges: [{ startLine: 1, endLine: 6000 }] }),
+      BH.contextEntry(LONG, { contents: shortLines(11999), ranges: [{ startLine: 1, endLine: 11000 }] }),
     ], quietMs: 400 });
     const b = BH.bridge;
     await H.until(() => (H.shape(SHORT)?.tokens ?? 0) > 0 && (H.shape(LONG)?.tokens ?? 0) > 0, 30000);
@@ -347,7 +349,7 @@ test('a card on a line that was just revealed: its file\'s display draws it wher
     b.scrollToItem(LONG);
     await H.settle(300);
     out.longRows = H.host(LONG).shadowRoot.querySelectorAll('[data-content] > [data-line]').length;
-    out.long = await reveal(LONG, 6500, 'long-card');
+    out.long = await reveal(LONG, 11500, 'long-card');
     out.sound = BH.sound();
     return out;
   });
@@ -359,7 +361,7 @@ test('a card on a line that was just revealed: its file\'s display draws it wher
   expect(result.short.after).toEqual({ connected: true, drawn: true, hasBox: true });
   expect(result.short.inPaneAfterTheScroll).toBe(true);
   // Drawn in windows: the pane is taken to the line, and the card is waited for until it is drawn there.
-  expect(result.longRows).toBe(5000);
+  expect(result.longRows).toBe(10000);
   expect(result.long.pending).toBe(true);
   expect(result.long.whilePending).toEqual({ connected: true, drawn: false, hasBox: false });
   expect(result.long).toMatchObject({ sent: true, resolved: true, resolvedWhilePending: false, paneMoved: true });
@@ -593,24 +595,26 @@ test('a suggestion whose status changed while its card was untouched shows it at
  * the default time, and then the browser scrolls to it.
  */
 const REVEAL_NAVIGATIONS = [
-  { name: 'a file drawn whole that the reveal takes past 5,000 rows, first of thirty-one files', position: 'first', shown: 4995, reveal: [6495, 6505], line: 6500, rows: 5006 },
-  { name: 'the same file in the middle of the pane', position: 'middle', shown: 4995, reveal: [6495, 6505], line: 6500, rows: 5006 },
-  { name: 'the same file as the last of the pane, the card among the six rows after the block boundary', position: 'last', shown: 4995, reveal: [6495, 6505], line: 6500, rows: 5006 },
-  { name: 'the same file as the only one', position: 'only', shown: 4995, reveal: [6495, 6505], line: 6500, rows: 5006 },
-  { name: 'a file that was drawn in windows already, a line revealed near its end', position: 'middle', shown: 5010, reveal: [6495, 6505], line: 6500, rows: 5021 },
+  { name: 'a file drawn whole that the reveal takes past 10,000 rows, first of thirty-one files', position: 'first', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
+  { name: 'the same file in the middle of the pane', position: 'middle', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
+  { name: 'the same file as the last of the pane, the card among the six rows after the block boundary', position: 'last', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
+  { name: 'the same file as the only one', position: 'only', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
+  { name: 'a file that was drawn in windows already, a line revealed near its end', position: 'middle', shown: 10010, reveal: [11495, 11505], line: 11500, rows: 10021 },
   // The pane cannot be scrolled beyond its present height: where the file ends the pane, the first target stops at the old diff's end.
-  { name: 'a reveal of 3,600 lines at once in the only file, the card far below what the pane\'s height reaches until the new diff is displayed', position: 'only', shown: 3000, reveal: [3001, 6600], line: 6500, rows: 6600, sentAgain: true },
-  { name: 'the same reveal in the last of thirty-one files', position: 'last', shown: 3000, reveal: [3001, 6600], line: 6500, rows: 6600, sentAgain: true },
-  { name: 'the same reveal with files after it: the pane is high enough for the first target', position: 'middle', shown: 3000, reveal: [3001, 6600], line: 6500, rows: 6600 },
+  { name: 'a reveal of 8,400 lines at once in the only file, the card far below what the pane\'s height reaches until the new diff is displayed', position: 'only', shown: 3000, reveal: [3001, 11400], line: 11300, rows: 11400, sentAgain: true },
+  { name: 'the same reveal in the last of thirty-one files', position: 'last', shown: 3000, reveal: [3001, 11400], line: 11300, rows: 11400, sentAgain: true },
+  { name: 'the same reveal with files after it: the pane is high enough for the first target', position: 'middle', shown: 3000, reveal: [3001, 11400], line: 11300, rows: 11400 },
 ];
 for (const v of REVEAL_NAVIGATIONS) {
   test(`navigating to a card on a line that was just revealed in a long file: ${v.name}`, async ({ harness }) => {
     // Hazard H155. Three things have to hold together: the card is not taken
     // as "about to be drawn" when the diff that awaits display is drawn in
-    // windows (PierreBridge.drawnRowCount), the rows after a block boundary
-    // are drawn when the pane is there (coverPaneWithRowWindow, vendor fact
-    // F30), and a target sent while the old diff was on screen is sent again
-    // once the new one is (whenAnnotationRendered).
+    // windows (PierreBridge.drawnRowCount: more than two blocks of the
+    // viewer's rows), the rows after a block boundary are drawn when the
+    // pane is there (vendor fact F30, fixed in 1.7), and a target sent while
+    // the old diff was on screen is sent again once the new one is
+    // (whenAnnotationRendered). The file has short lines: a coloured context
+    // file has at most 400 KB and 12,000 lines.
     test.setTimeout(120000);
     const page = await openBridge(harness);
     const result = await page.evaluate(async (v) => {
@@ -618,7 +622,8 @@ for (const v of REVEAL_NAVIGATIONS) {
       const { roles } = H.workload;
       const LONG = 'ctx/long.js';
       const others = v.position === 'only' ? [] : H.workload.modifiedPaths.filter((n) => n !== roles.hugeModified && n !== roles.large).slice(0, 30).map((n) => BH.diffEntry(n));
-      const long = BH.contextEntry(LONG, { contents: BH.numberedLines(7000), ranges: [{ startLine: 1, endLine: v.shown }] });
+      const shortLines = (count) => `${Array.from({ length: count }, (_, i) => `const a${i + 1} = ${i + 1};`).join('\n')}\n`;
+      const long = BH.contextEntry(LONG, { contents: shortLines(11999), ranges: [{ startLine: 1, endLine: v.shown }] });
       const entries = v.position === 'first' || v.position === 'only' ? [long, ...others] : v.position === 'last' ? [...others, long] : [...others.slice(0, 15), long, ...others.slice(15)];
       await BH.up({ entries, quietMs: 400 });
       const b = BH.bridge;
@@ -655,7 +660,7 @@ for (const v of REVEAL_NAVIGATIONS) {
       out.sound = BH.sound();
       return out;
     }, v);
-    expect(result.rowsBefore).toBe(Math.min(v.shown, 5000));
+    expect(result.rowsBefore).toBe(Math.min(v.shown, 10000));
     expect(result.pending).toBe(true);
     expect(result.pendingRows).toBe(v.rows);
     expect(result.sent).toBe(true);

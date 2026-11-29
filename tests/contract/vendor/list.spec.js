@@ -219,21 +219,20 @@ for (const where of ['near the top of an item', 'deep inside a long item']) {
   }
 }
 
-test('F2 (limit): restoring with item top plus a pixel offset drifts when the anchor item is not fully measured yet', async ({ harness }) => {
+test('F2: restoring with item top plus a pixel offset lands on the same line too since 1.7, where 1.6.4 drifted by a wrapped line; the bridge keeps the line target', async ({ harness }) => {
   // The plan's first draft restored with
   //   root.scrollTop = getTopForItem(id) + delta
-  // right after render(true). Measured heights are dropped by setItems([]),
-  // and at that moment the anchor item can be mounted only partially (here it
-  // sits at the edge of the window). A wrapped line above the viewport is then
-  // still estimated at one row; when it is measured a frame later the vendor
-  // keeps the visible line where it is, so the pixel offset no longer means
-  // what it meant before: the view ends up one wrapped line away from where
-  // it was. The line target above has no such dependency.
+  // right after render(true). On 1.6.4 the measured heights dropped by
+  // setItems([]) left the anchor item partly estimated (it sits at the edge
+  // of the window here): a wrapped line above the viewport, measured a frame
+  // later, moved the view one wrapped line away. That is why the bridge
+  // restores with a line target (F2 above), which does not depend on it. On
+  // 1.7 the same restore is exact in this case; nothing in the bridge relies
+  // on that, and the line target stays.
   const page = await harness.open();
   const result = await rerenderAndRestore(page, { mode: 'one item inserted above', where: 'near the top of an item', restore: 'item top plus delta' });
-  expect(result.lineMoved).not.toBe(0);
-  expect(result.hostMoved).not.toBe(0);
-  // It is a wrong position, not a broken layout.
+  expect(result.lineMoved).toBe(0);
+  expect(result.hostMoved).toBe(0);
   expect(result.orphans).toBe(0);
   expect(result.clean).toBe(true);
 });

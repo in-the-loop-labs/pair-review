@@ -328,7 +328,11 @@ test('lines the reader expanded by hand are still shown after a list replace, an
     const hunks = record.metadata.hunks;
     const last = hunks[hunks.length - 1];
     const firstExpanded = last.additionStart + last.additionCount;
-    // A file on screen that nobody expanded, drawn highlighted.
+    // A file on screen that nobody expanded, drawn highlighted. (Waited for:
+    // from @pierre/diffs 1.7 a file is mounted before its highlight arrives,
+    // and under machine load the files beside the one being read can still
+    // be plain here; seen once in the phase-2a whole run.)
+    await H.until(() => H.mounted().some((id) => id !== expandedFile && (H.shape(id)?.tokens ?? 0) > 0), 15000);
     const untouchedId = H.mounted().find((id) => id !== expandedFile && (H.shape(id)?.tokens ?? 0) > 0);
     const untouched = b.files.get(untouchedId);
     const before = {

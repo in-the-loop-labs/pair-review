@@ -182,13 +182,18 @@ describe('the options object', () => {
   });
 
   it('every item is given a row window of 5000 rows, next to the measured metrics', () => {
-    // The viewer's default (1) moves a window of rows with the scroll
-    // position, and a window that shrinks loses a separator or a card for
-    // good (vendor fact F26, tests/contract/vendor/row-window.spec.js). A
-    // file that shows fewer rows than the window is drawn whole.
+    // A file that shows fewer rows than that is drawn whole; the viewer draws
+    // two blocks of a longer one, and no drawn row is further than 2^18 px
+    // from the pane (vendor fact F31, tests/contract/vendor/row-window.spec.js).
     create();
     bridge.renderAll([diffEntry(A)]);
     expect(viewer().options.itemMetrics).toEqual({ diffHeaderHeight: 45, lineHeight: 17, hunkLineCount: 5000, paddingBottom: 9 });
+  });
+
+  it('the viewer\'s own find shortcut is switched off: Cmd/Ctrl+F stays the browser\'s', () => {
+    create();
+    bridge.renderAll([diffEntry(A)]);
+    expect(viewer().options.searchOptions).toEqual({ disableShortcuts: true });
   });
 
   it('the viewer is told what is below a file\'s last row: the frame\'s bottom border with the vendor\'s padding', () => {
@@ -1108,12 +1113,12 @@ describe('the visibility oracle', () => {
     const record = bridge.files.get('src/a.js');
     const map = new Map([[1, { fromStart: 20, fromEnd: Infinity }], [0, { fromStart: 0, fromEnd: 10 }]]);
     record._instance = { hunksRenderer: { expandedHunks: map } };
-    const resetLayoutCache = vi.fn();
-    record._instance.resetLayoutCache = resetLayoutCache;
+    const setMetrics = vi.fn();
+    record._instance.setMetrics = setMetrics;
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
     expect(map.size).toBe(0);
     // The file is not on screen: its height is computed again when it is, once.
-    expect(resetLayoutCache.mock.calls).toEqual([[{ includeEstimatedHeights: true }]]);
+    expect(setMetrics.mock.calls).toEqual([[bridge._viewerOptions.itemMetrics, true]]);
     // Infinity is the whole gap (125-245), clamped to it; ten lines before the first hunk.
     expect(record.contextRanges).toEqual([{ startLine: 106, endLine: 115 }, { startLine: 125, endLine: 245 }, { startLine: 300, endLine: 302 }]);
     expect(bridge.isLineVisible('src/a.js', 200, 'RIGHT')).toBe(true);
@@ -1123,10 +1128,10 @@ describe('the visibility oracle', () => {
   it('a reveal on a file with nothing expanded by hand does not touch the viewer\'s layout', () => {
     bridge.upgradeFileContents('src/a.js', A.oldFile, A.newFile);
     const record = bridge.files.get('src/a.js');
-    const resetLayoutCache = vi.fn();
-    record._instance = { hunksRenderer: { expandedHunks: new Map() }, resetLayoutCache };
+    const setMetrics = vi.fn();
+    record._instance = { hunksRenderer: { expandedHunks: new Map() }, setMetrics };
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
-    expect(resetLayoutCache).not.toHaveBeenCalled();
+    expect(setMetrics).not.toHaveBeenCalled();
     // And an instance of a viewer without that method is left alone.
     record._instance = { hunksRenderer: { expandedHunks: new Map([[0, { fromStart: 0, fromEnd: 3 }]]) } };
     expect(() => bridge.addContextRanges('src/a.js', [{ startLine: 400, endLine: 401 }])).not.toThrow();
@@ -1995,7 +2000,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     instance = {
       hunksRenderer: { expandedHunks: new Map([[1, { fromStart: 20, fromEnd: 0 }]]) },
       getRenderedDiff: () => drawn,
-      resetLayoutCache: vi.fn(),
+      setMetrics: vi.fn(),
     };
     viewer().options.onPostRender(host, instance, 'mount', { item: { id: 'src/a.js' }, element: host, instance });
     viewer().calls.length = 0;
@@ -2013,7 +2018,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     expect([125, 144, 145, 301].map((line) => bridge.isLineVisible('src/a.js', line, 'RIGHT'))).toEqual([true, true, false, true]);
     // ...and the viewer, which goes on drawing the old diff, keeps what it draws it with.
     expect(map.size).toBe(1);
-    expect(instance.resetLayoutCache).not.toHaveBeenCalled();
+    expect(instance.setMetrics).not.toHaveBeenCalled();
     expect(viewer().count('updateItem')).toBe(1);
 
     // Draws of the old diff meanwhile change nothing.
@@ -2025,7 +2030,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     drawn = record.metadata;
     draw();
     expect(map.size).toBe(0);
-    expect(instance.resetLayoutCache.mock.calls).toEqual([[{ includeEstimatedHeights: true }]]);
+    expect(instance.setMetrics.mock.calls).toEqual([[bridge._viewerOptions.itemMetrics, true]]);
     expect(viewer().count('updateItem')).toBe(2);
     expect([125, 144, 145, 301].map((line) => bridge.isLineVisible('src/a.js', line, 'RIGHT'))).toEqual([true, true, false, true]);
 
@@ -2054,7 +2059,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     host.remove();
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
     expect(instance.hunksRenderer.expandedHunks.size).toBe(0);
-    expect(instance.resetLayoutCache).toHaveBeenCalledTimes(1);
+    expect(instance.setMetrics).toHaveBeenCalledTimes(1);
     expect(record.contextRanges).toEqual([{ startLine: 125, endLine: 144 }, { startLine: 300, endLine: 302 }]);
   });
 
@@ -2075,7 +2080,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     instance.hunksRenderer.getDiffForNextRender = vi.fn((diff) => diff);
     instance.hunksRenderer.onRenderUpdate = vi.fn();
     const callback = instance.hunksRenderer.onRenderUpdate;
-    instance.resetLayoutCache.mockImplementation(() => order.push(`reset:${map.size}`));
+    instance.setMetrics.mockImplementation(() => order.push(`reset:${map.size}`));
     const updateItem = viewer().updateItem.bind(viewer());
     viewer().updateItem = (item) => { order.push(`publish:${map.size}`); return updateItem(item); };
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
@@ -2093,7 +2098,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
     expect(map.size).toBe(1);
     expect(record._expansionsOf).toBe(drawn);
-    expect(instance.resetLayoutCache).not.toHaveBeenCalled();
+    expect(instance.setMetrics).not.toHaveBeenCalled();
   });
 
   describe('the row renderer\'s callback, taken over while a record waits for the next diff', () => {
@@ -2120,7 +2125,7 @@ describe('what the reader expanded by hand, while the file still draws the diff 
       original.mockImplementation(() => { sizeAtCall = map.size; });
       hook();
       expect(sizeAtCall).toBe(0);
-      expect(instance.resetLayoutCache).toHaveBeenCalledTimes(1);
+      expect(instance.setMetrics).toHaveBeenCalledTimes(1);
       expect(record._expansionsOf).toBeNull();
       expect(instance.hunksRenderer.onRenderUpdate).toBe(original);
     });
@@ -2169,7 +2174,7 @@ describe('a context file given another range after the reader expanded a gap by 
     instance = {
       hunksRenderer: { expandedHunks: new Map([[1, { fromStart: 20, fromEnd: 0 }]]), onRenderUpdate: vi.fn() },
       getRenderedDiff: () => drawn,
-      resetLayoutCache: vi.fn(),
+      setMetrics: vi.fn(),
     };
     viewer().options.onPostRender(host, instance, 'mount', { item: { id: C }, element: host, instance });
     viewer().calls.length = 0;
@@ -2190,7 +2195,7 @@ describe('a context file given another range after the reader expanded a gap by 
     // The old diff is still what the viewer draws: with its record, and the height that goes with it.
     expect(map.size).toBe(1);
     expect(record._expansionsOf).toBe(drawn);
-    expect(instance.resetLayoutCache).not.toHaveBeenCalled();
+    expect(instance.setMetrics).not.toHaveBeenCalled();
     expect(viewer().count('updateItem')).toBe(1);
     draw();
     expect(map.size).toBe(1);
@@ -2200,7 +2205,7 @@ describe('a context file given another range after the reader expanded a gap by 
     instance.hunksRenderer.pendingHighlightResult = { diff: record.metadata };
     hook();
     expect(map.size).toBe(0);
-    expect(instance.resetLayoutCache.mock.calls).toEqual([[{ includeEstimatedHeights: true }]]);
+    expect(instance.setMetrics.mock.calls).toEqual([[bridge._viewerOptions.itemMetrics, true]]);
     expect(record._expansionsOf).toBeNull();
     drawn = record.metadata;
     draw();
@@ -2237,7 +2242,7 @@ describe('a context file given another range after the reader expanded a gap by 
     instance.hunksRenderer.getDiffForNextRender = vi.fn((diff) => diff);
     bridge.reconcile(withRange([...STORED, { startLine: 200, endLine: 210 }]));
     expect(map.size).toBe(0);
-    expect(instance.resetLayoutCache).toHaveBeenCalledTimes(1);
+    expect(instance.setMetrics).toHaveBeenCalledTimes(1);
     expect(record.contextRanges).toEqual([{ startLine: 121, endLine: 140 }]);
 
     delete instance.hunksRenderer.getDiffForNextRender;
@@ -2245,7 +2250,7 @@ describe('a context file given another range after the reader expanded a gap by 
     host.remove();
     bridge.reconcile(withRange([...STORED, { startLine: 200, endLine: 210 }, { startLine: 50, endLine: 52 }]));
     expect(map.size).toBe(0);
-    expect(instance.resetLayoutCache).toHaveBeenCalledTimes(2);
+    expect(instance.setMetrics).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -2281,106 +2286,6 @@ describe('side helpers', () => {
     expect(PierreBridge.toPierreSide(undefined)).toBe('additions');
     expect(PierreBridge.toPairReviewSide('deletions')).toBe('LEFT');
     expect(PierreBridge.toPairReviewSide('additions')).toBe('RIGHT');
-  });
-});
-
-describe('the rows the viewer draws of a very long file hold what the pane shows (vendor fact F30)', () => {
-  const pane = { top: 1000, bottom: 2260 };
-
-  it('windowPastDrawnRows: a window of the same height whose middle is where the rows left out begin, when they begin above the pane\'s bottom', () => {
-    // An item at 400 that is 100,400 px tall; the viewer leaves the last 160 px out: they begin at 100,640.
-    const range = { startingLine: 0, totalLines: 5000, bufferBefore: 0, bufferAfter: 160 };
-    expect(PierreBridge.windowPastDrawnRows(range, 400, 100400, { top: 99500, bottom: 100760 })).toEqual({ top: 100640 - 630, bottom: 100640 + 630 });
-    // They begin below what the pane shows: the viewer's answer stands.
-    expect(PierreBridge.windowPastDrawnRows(range, 400, 100400, { top: 90000, bottom: 100640 })).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows(range, 400, 100400, { top: 90000, bottom: 91260 })).toBeNull();
-  });
-
-  it('windowPastDrawnRows: nothing to correct when nothing is drawn, nothing is left out, or the numbers are not numbers', () => {
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 0, bufferAfter: 900 }, 0, 1000, pane)).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 0 }, 0, 1500, pane)).toBeNull();
-    // Less than a pixel is rounding of the viewer's own sums, not rows.
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 0.4 }, 0, 1500, pane)).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 200 }, undefined, 1500, pane)).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 200 }, 0, NaN, pane)).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 200 }, 0, 1500, { top: 1000, bottom: 1000 })).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows(null, 0, 1500, pane)).toBeNull();
-    expect(PierreBridge.windowPastDrawnRows({ totalLines: 5000, bufferAfter: 200 }, 0, 1500, null)).toBeNull();
-  });
-
-  /** A stand-in for the vendor's class: answers from a list, records what it was asked. */
-  function standIn(answers) {
-    const asked = [];
-    class VirtualizedFileDiff {
-      constructor() { this.height = 100400; }
-      computeRenderRangeFromWindow(fileDiff, fileTop, windowSpecs) {
-        asked.push({ self: this, fileDiff, fileTop, windowSpecs });
-        return answers[Math.min(asked.length - 1, answers.length - 1)];
-      }
-    }
-    return { VirtualizedFileDiff, asked };
-  }
-
-  it('coverPaneWithRowWindow asks the viewer a second time, with the window past the rows it left out, and answers with that', () => {
-    const first = { startingLine: 0, totalLines: 5000, bufferBefore: 0, bufferAfter: 160 };
-    const second = { startingLine: 0, totalLines: 10000, bufferBefore: 0, bufferAfter: 0 };
-    const { VirtualizedFileDiff, asked } = standIn([first, second]);
-    expect(PierreBridge.coverPaneWithRowWindow(VirtualizedFileDiff)).toBe(true);
-    const instance = new VirtualizedFileDiff();
-    const diff = { name: 'a diff' };
-    expect(instance.computeRenderRangeFromWindow(diff, 400, { top: 99500, bottom: 100760 })).toBe(second);
-    expect(asked).toHaveLength(2);
-    expect(asked[0]).toEqual({ self: instance, fileDiff: diff, fileTop: 400, windowSpecs: { top: 99500, bottom: 100760 } });
-    expect(asked[1]).toEqual({ self: instance, fileDiff: diff, fileTop: 400, windowSpecs: { top: 100010, bottom: 101270 } });
-  });
-
-  it('coverPaneWithRowWindow leaves an answer that needs no correction alone, and keeps the first answer when the second draws nothing', () => {
-    const whole = { startingLine: 0, totalLines: 5000, bufferBefore: 0, bufferAfter: 0 };
-    const one = standIn([whole]);
-    PierreBridge.coverPaneWithRowWindow(one.VirtualizedFileDiff);
-    expect(new one.VirtualizedFileDiff().computeRenderRangeFromWindow({}, 400, pane)).toBe(whole);
-    expect(one.asked).toHaveLength(1);
-
-    const first = { startingLine: 0, totalLines: 5000, bufferBefore: 0, bufferAfter: 160 };
-    const two = standIn([first, { startingLine: 0, totalLines: 0, bufferBefore: 0, bufferAfter: 100000 }]);
-    PierreBridge.coverPaneWithRowWindow(two.VirtualizedFileDiff);
-    expect(new two.VirtualizedFileDiff().computeRenderRangeFromWindow({}, 400, { top: 99500, bottom: 100760 })).toBe(first);
-    expect(two.asked).toHaveLength(2);
-  });
-
-  it('coverPaneWithRowWindow changes a class once, however often it is called and from however many loads of the bridge', () => {
-    const first = { startingLine: 0, totalLines: 5000, bufferBefore: 0, bufferAfter: 160 };
-    const second = { startingLine: 0, totalLines: 10000, bufferBefore: 0, bufferAfter: 0 };
-    const { VirtualizedFileDiff, asked } = standIn([first, second]);
-    expect(PierreBridge.coverPaneWithRowWindow(VirtualizedFileDiff)).toBe(true);
-    const installed = VirtualizedFileDiff.prototype.computeRenderRangeFromWindow;
-    expect(PierreBridge.coverPaneWithRowWindow(VirtualizedFileDiff)).toBe(true);
-    // The bridge's script evaluated again (another page manager in the same window, a test that reloads it).
-    const again = loadCodeViewBridge(vendor, { into: env.window });
-    expect(again.PierreBridge).not.toBe(PierreBridge);
-    expect(again.PierreBridge.coverPaneWithRowWindow(VirtualizedFileDiff)).toBe(true);
-    expect(VirtualizedFileDiff.prototype.computeRenderRangeFromWindow).toBe(installed);
-    new VirtualizedFileDiff().computeRenderRangeFromWindow({}, 400, { top: 99500, bottom: 100760 });
-    expect(asked).toHaveLength(2);
-  });
-
-  it('constructing a bridge installs it on the vendor\'s class; without the class or its method the bridge says so and works', () => {
-    create();
-    const installed = env.window.PierreDiffs.VirtualizedFileDiff.prototype.computeRenderRangeFromWindow;
-    expect(installed.pairReviewRowWindowCoversPane).toBe(true);
-    create();
-    expect(env.window.PierreDiffs.VirtualizedFileDiff.prototype.computeRenderRangeFromWindow).toBe(installed);
-
-    expect(PierreBridge.coverPaneWithRowWindow(undefined)).toBe(false);
-    expect(PierreBridge.coverPaneWithRowWindow(class {})).toBe(false);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    env.window.PierreDiffs.VirtualizedFileDiff = class {};
-    create();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('computeRenderRangeFromWindow'));
-    warn.mockRestore();
-    expect(bridge.available).toBe(true);
-    expect(bridge.renderAll([diffEntry(A)])).toBe(true);
   });
 });
 
@@ -2425,106 +2330,6 @@ describe('the list has one writer (grep)', () => {
   it('nothing reads window.prManager, and no position scroll target is written', () => {
     expect(code.some((line) => line.includes('prManager'))).toBe(false);
     expect(code.some((line) => /type:\s*'position'/.test(line))).toBe(false);
-  });
-});
-
-describe('a card the viewer dropped at the end of a row window (H119)', () => {
-  let record;
-  let publishes;
-  let content;
-
-  /** A unified column with `count` line rows starting at `first`; `withCards` are lines followed by an annotation row. */
-  function draw({ first = 1, count, withCards = [] }) {
-    const document = env.window.document;
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const shadow = host.attachShadow({ mode: 'open' });
-    const code = document.createElement('code');
-    code.setAttribute('data-unified', '');
-    content = document.createElement('div');
-    content.setAttribute('data-content', '');
-    const rows = [];
-    for (let line = first; line < first + count; line++) {
-      rows.push(`<div data-line="${line}" data-line-type="change-addition" data-line-index="${line - 1},${line - 1}"></div>`);
-      if (withCards.includes(line)) rows.push(`<div data-line-annotation="0,${line - 1}"></div>`);
-    }
-    content.innerHTML = rows.join('');
-    code.appendChild(content);
-    shadow.appendChild(code);
-    record._element = host;
-    return host;
-  }
-
-  beforeEach(() => {
-    create();
-    bridge.renderAll([diffEntry(A)]);
-    record = bridge.files.get('src/a.js');
-    bridge.addAnnotation('src/a.js', { lineNumber: 5000, side: 'RIGHT', type: 'comment', data: { id: 1 } });
-    bridge.isDiffDisplayed = () => true;
-    publishes = 0;
-    bridge._publish = () => { publishes++; return true; };
-  });
-
-  it('a file that shows fewer rows than a window is never looked at', () => {
-    draw({ count: 200 });
-    bridge.addAnnotation('src/a.js', { lineNumber: 100, side: 'RIGHT', type: 'comment', data: { id: 2 } });
-    publishes = 0;
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(0);
-  });
-
-  it('a line whose row is drawn, followed by another row and not by its cards: the file is drawn again, once per state', () => {
-    draw({ count: 6000 });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(1);
-    // Still missing after that draw, same rows: not asked again.
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(1);
-    // The window moved (other rows): one more attempt.
-    draw({ first: 3000, count: 6000 });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(2);
-  });
-
-  it('once the cards are back the next loss is repaired again', () => {
-    draw({ count: 6000 });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(1);
-    draw({ count: 6000, withCards: [5000] });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(1);
-    // The same rows as the first time, the cards gone again.
-    draw({ count: 6000 });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(2);
-  });
-
-  it('a line at the very end of the drawn rows is left alone: the window ends there', () => {
-    draw({ count: 5000 });
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(0);
-  });
-
-  it('nothing is asked for a collapsed file, a file without an element, or while the old diff is still displayed', () => {
-    draw({ count: 6000 });
-    record.collapsed = true;
-    bridge._restoreTrimmedCards(record);
-    record.collapsed = false;
-    bridge.isDiffDisplayed = () => false;
-    bridge._restoreTrimmedCards(record);
-    bridge.isDiffDisplayed = () => true;
-    record._element = null;
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(0);
-  });
-
-  it('file-level annotations (line 0) are not lines: the zone alone asks for nothing', () => {
-    record.annotations = record.annotations.filter((annotation) => annotation.lineNumber === 0);
-    expect(record.annotations).toHaveLength(1);
-    draw({ count: 6000 });
-    publishes = 0;
-    bridge._restoreTrimmedCards(record);
-    expect(publishes).toBe(0);
   });
 });
 

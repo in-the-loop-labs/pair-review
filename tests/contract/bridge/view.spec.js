@@ -349,18 +349,14 @@ test('what is drawn of a mounted file does not change with the scroll position: 
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-for (const guarded of [true, false]) {
-  const title = guarded
-    ? 'a file drawn in row windows keeps the card of the row a window ended at: the bridge draws the file again when the viewer drops it'
-    : 'without the bridge\'s redraw, the card of the row a window ended at is gone when the window covers that row again (F26, what the redraw is for)';
-  test(title, async ({ harness }) => {
-    // Hazard H119. A file that shows more rows than the bridge's row window
-    // (5000) is still drawn in windows, which move in steps of 5000 rows as
-    // the pane scrolls. The viewer updates the rows in place, and the
-    // annotation row of the last row it keeps goes with the rows it removes;
-    // the rows it adds later start at the next line. The second variant
-    // switches the bridge's check off and shows the loss; when it starts to
-    // fail, the viewer no longer drops the card and the check can go.
+test('a file drawn in row windows keeps the card of the row a window ended at when the window covers that row again, with nothing redrawn by the bridge (F26, fixed in 1.7)', async ({ harness }) => {
+    // Hazard H119. A file that shows more rows than two blocks of the
+    // bridge's row window (5000) is drawn in windows, which move a block at a
+    // time as the pane scrolls. On 1.6.4 the viewer updated the rows in place
+    // and the annotation row of the last row it kept went with the rows it
+    // removed; the bridge drew such a file again (_restoreTrimmedCards,
+    // deleted with the 1.7 upgrade). On 1.7 nothing is dropped: the cards on
+    // the block boundaries are there after every move, with no redraw.
     test.setTimeout(120000);
     const page = await openBridge(harness);
     const result = await page.evaluate(async (withGuard) => {
@@ -369,7 +365,6 @@ for (const guarded of [true, false]) {
       const id = roles.hugeAdded;
       await BH.up({ entries: [BH.diffEntry(id)] });
       const b = BH.bridge;
-      if (!withGuard) b._restoreTrimmedCards = () => {};
       const lines = [5000, 9999, 10000, 10001];
       for (const lineNumber of lines) b.addAnnotation(id, { lineNumber, side: 'RIGHT', type: 'card', data: { text: `card ${lineNumber}.`, height: 30 } });
       await H.settle(300);
@@ -412,24 +407,15 @@ for (const guarded of [true, false]) {
       look('the line before it', 9999);
       look('the line after it', 10001);
       return { rows: H.shape(id).rows, seen, annotations: b.getAnnotations(id, 'card').length, sound: BH.sound() };
-    }, guarded);
+    });
 
     // Every look was at a row that is on screen, and the bridge holds every card throughout.
     expect(result.seen.every((entry) => entry.onScreen), JSON.stringify(result.seen)).toBe(true);
     expect(result.annotations).toBe(4);
-    const lost = result.seen.filter((entry) => !entry.card);
-    if (guarded) {
-      expect(lost, JSON.stringify(result.seen)).toEqual([]);
-    } else {
-      // The viewer's defect, through the bridge: a card on a window's last row is missing with its row on screen.
-      expect(lost.length, JSON.stringify(result.seen)).toBeGreaterThan(0);
-      expect(lost.every((entry) => entry.line === 5000 || entry.line === 10000), JSON.stringify(lost)).toBe(true);
-    }
-    // The layout is exact either way: a row is measured with or without its card.
+    expect(result.seen.filter((entry) => !entry.card), JSON.stringify(result.seen)).toEqual([]);
     expect(result.sound).toEqual({ orphans: 0, clean: true });
     expect(harness.validatorErrors(page)).toEqual([]);
-  });
-}
+});
 
 test('scrollToItem and scrollToLine land on a file that was never mounted, and on a file the reader collapsed nothing is scrolled to', async ({ harness }) => {
   const page = await openBridge(harness);
@@ -650,10 +636,12 @@ const LONG_FILE = `
 `;
 
 test('a file of more than 5,000 rows is drawn where the pane is at every position across its block boundaries: the rows after a boundary are there as soon as the pane reaches them', async ({ harness }) => {
-  // Vendor fact F30 (tests/contract/vendor/row-window.spec.js): the viewer
-  // alone leaves the rows after every 5,000th undrawn until the middle of the
-  // pane has passed, and holds the drawn rows against the pane's bottom edge
-  // meanwhile. PierreBridge.coverPaneWithRowWindow asks it a second time.
+  // Vendor fact F30 (tests/contract/vendor/row-window.spec.js): on 1.6.4 the
+  // viewer left the rows after every 5,000th undrawn until the middle of the
+  // pane had passed, and the bridge asked it a second time
+  // (coverPaneWithRowWindow, deleted with the 1.7 upgrade). On 1.7 the
+  // window starts at the block of the first row in view; this pins the pane
+  // across every block boundary of a file drawn in windows.
   test.setTimeout(180000);
   const page = await openBridge(harness);
   await page.addScriptTag({ content: LONG_FILE });
@@ -706,19 +694,22 @@ test('a file of more than 5,000 rows is drawn where the pane is at every positio
 
 for (const position of ['only', 'last']) {
   test(`the last rows of a file that ends the pane a few rows after a block boundary are drawn (${position === 'only' ? 'the only file' : 'the last of thirty-one files'})`, async ({ harness }) => {
-    // Vendor fact F30, second test: the viewer alone never draws them.
+    // Vendor fact F30, second test: on 1.6.4 the viewer alone never drew the
+    // last rows of a file of 5,006 rows. On 1.7 such a file is drawn whole
+    // (fewer than two blocks); the boundary that matters is the second one,
+    // so the file here has 10,006 rows.
     test.setTimeout(120000);
     const page = await openBridge(harness);
     await page.addScriptTag({ content: LONG_FILE });
     const result = await page.evaluate(async (position) => {
       const { H, BH } = window;
-      const w = await window.longFile({ lines: 5006, position });
+      const w = await window.longFile({ lines: 10006, position });
       const out = { atTop: w.shows() };
       H.root.scrollTop = H.root.scrollHeight;
       await H.settle(600);
       out.atEnd = w.shows();
       out.atMax = H.root.scrollTop === H.root.scrollHeight - H.root.clientHeight;
-      const lastTop = w.topOf(5006);
+      const lastTop = w.topOf(10006);
       out.lastLineBottomInPane = lastTop === null ? null : Math.round(lastTop + 20 - H.root.scrollTop);
       // And away and back: the same.
       BH.bridge.scrollToItem(w.LONG);
@@ -730,14 +721,14 @@ for (const position of ['only', 'last']) {
       out.sound = BH.sound();
       return out;
     }, position);
-    // At its top the file is drawn one block of rows.
-    expect(result.atTop).toMatchObject({ drawn: 5000, firstInPane: 1, consecutive: true, unclean: 0 });
+    // At its top the file is drawn two blocks of rows; at its end the second block and the six rows after it.
+    expect(result.atTop).toMatchObject({ drawn: 10000, firstInPane: 1, consecutive: true, unclean: 0 });
     expect(result.atMax).toBe(true);
-    expect(result.atEnd).toMatchObject({ drawn: 5006, lastInPane: 5006, consecutive: true, unclean: 0 });
+    expect(result.atEnd).toMatchObject({ drawn: 5006, lastInPane: 10006, consecutive: true, unclean: 0 });
     // Below the last line: the file's bottom padding (9 px) and the pane's (41 px).
     expect(result.lastLineBottomInPane).toBe(860 - 50);
-    expect(result.backAtTop).toMatchObject({ drawn: 5000, firstInPane: 1, unclean: 0 });
-    expect(result.atEndAgain).toMatchObject({ drawn: 5006, lastInPane: 5006, consecutive: true, unclean: 0 });
+    expect(result.backAtTop).toMatchObject({ drawn: 10000, firstInPane: 1, unclean: 0 });
+    expect(result.atEndAgain).toMatchObject({ drawn: 5006, lastInPane: 10006, consecutive: true, unclean: 0 });
     expect(result.sound).toEqual({ orphans: 0, clean: true });
     expect(harness.validatorErrors(page)).toEqual([]);
   });
@@ -1041,4 +1032,36 @@ test('a navigation that starts right after the reader scrolled to the end is not
   expect(after.firstTop).toBeLessThanOrEqual(1);
   expect(after.top).toBeLessThan(100);
   expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('Cmd/Ctrl+F inside the pane is left to the browser: the viewer\'s own find panel (from @pierre/diffs 1.7) is not opened and the key is not taken', async ({ harness }) => {
+  // On main the browser's find-in-page answers the shortcut everywhere on
+  // the page (decision Q2). 1.7 binds it inside the viewer's root unless
+  // searchOptions.disableShortcuts is set (PierreBridge._buildViewerOptions).
+  const page = await openBridge(harness);
+  const result = await page.evaluate(async () => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    await BH.up({ entries: [BH.diffEntry(roles.small), BH.diffEntry(roles.large)] });
+    const b = BH.bridge;
+    const line = b.files.get(roles.small).metadata.hunks[0].additionStart;
+    b.addAnnotation(roles.small, { lineNumber: line, side: 'RIGHT', type: 'card', data: { text: 'a card', height: 40 }, id: 'card' });
+    await H.settle(200);
+    const textarea = document.createElement('textarea');
+    H.host(roles.small).querySelector('.card').appendChild(textarea);
+    textarea.focus();
+    const row = H.host(roles.small).shadowRoot.querySelector('[data-content] > [data-line]');
+    const out = [];
+    for (const [where, target] of [['the pane', H.root], ['a row', row], ['a text field in a card', textarea]]) {
+      for (const keys of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }]) {
+        const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', bubbles: true, composed: true, cancelable: true, ...keys });
+        target.dispatchEvent(event);
+        await H.raf(2);
+        out.push({ where, keys: Object.keys(keys).join('+'), taken: event.defaultPrevented, panel: b.codeView.isSearchOpen() });
+      }
+    }
+    return out;
+  });
+  expect(result).toHaveLength(12);
+  for (const entry of result) expect(entry, `${entry.where}, ${entry.keys}`).toMatchObject({ taken: false, panel: false });
 });

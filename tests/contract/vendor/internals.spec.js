@@ -45,14 +45,15 @@ test('instance.getLineIndex maps a line to [unified, split] row indices, and ans
   expect(result.hiddenLineIndexIsPair).toBe(true);
 });
 
-test('instance.getRenderedDiff is the DISPLAYED diff; isLineRenderable follows it, but only on a hydrated diff', async ({ harness }) => {
-  // Depends on it: PierreBridge.whenLineDisplayed. While a worker-pool swap is
-  // pending, the item and instance.fileDiff already hold the new metadata but
-  // the instance still displays the old one. The bridge can tell with
+test('instance.getRenderedDiff is the DISPLAYED diff: while a swap is pending it is the old one, and once it is the new one the new rows are drawn', async ({ harness }) => {
+  // Depends on it: PierreBridge.whenLineDisplayed and isDiffDisplayed. While
+  // a worker-pool swap is pending, the item already holds the new metadata
+  // but the instance still displays the old one. The bridge can tell with
   // `instance.getRenderedDiff() === <the metadata it last published>`; once
   // that holds, its own metadata oracle (isLineVisible) describes the screen.
-  // isLineRenderable is not usable alone: on a partial diff it says true for
-  // a line hidden in a gap.
+  // (1.6.4 also had `instance.isLineRenderable`, which said true for a line
+  // hidden in a gap of a partial diff; 1.7 removed it, and the bridge never
+  // read it.)
   const page = await harness.open({ scripts: ['/app/js/modules/pierre-context.js'] });
   const result = await page.evaluate(async () => {
     const H = window.H;
@@ -66,21 +67,14 @@ test('instance.getRenderedDiff is the DISPLAYED diff; isLineRenderable follows i
     const instance = H.instance(T);
     const base = H.cv.getItem(T).fileDiff;
     const first = base.hunks[0];
-    const visibleLine = first.additionStart + 1;
     const gapLine = first.additionStart + first.additionCount + 30;
     const out = {};
-    out.partial = {
-      renderedIsBase: instance.getRenderedDiff() === base,
-      visibleLine: instance.isLineRenderable(visibleLine),
-      // On a PARTIAL diff the vendor cannot know and answers true for a hidden line.
-      gapLine: instance.isLineRenderable(gapLine),
-      gapLineRowInDom: !!H.findRow(T, gapLine),
-    };
+    out.partial = { renderedIsBase: instance.getRenderedDiff() === base, gapLineRowInDom: !!H.findRow(T, gapLine) };
     const hydrated = window.VendorTestExtras.hydratePartialDiff('clone', base, H.contentsOf(T));
     H.update(T, { fileDiff: hydrated });
     H.cv.render(true);
     await H.until(() => instance.getRenderedDiff() === hydrated, 30000);
-    out.hydrated = { gapLine: instance.isLineRenderable(gapLine), visibleLine: instance.isLineRenderable(visibleLine) };
+    out.hydrated = { gapLineRowInDom: !!H.findRow(T, gapLine) };
 
     const revealed = {
       ...window.PierreContext.mergeContextRanges(hydrated, [{ startLine: gapLine, endLine: gapLine + 9 }]),
@@ -90,24 +84,23 @@ test('instance.getRenderedDiff is the DISPLAYED diff; isLineRenderable follows i
     H.cv.render(true);
     out.pending = {
       itemHasNew: H.cv.getItem(T).fileDiff === revealed,
-      inputIsNew: instance.fileDiff === revealed,
       renderedIsNew: instance.getRenderedDiff() === revealed,
-      gapLine: instance.isLineRenderable(gapLine),
+      renderedIsOld: instance.getRenderedDiff() === hydrated,
+      rowInDom: !!H.findRow(T, gapLine),
     };
     const landed = await H.until(() => instance.getRenderedDiff() === revealed, 30000);
     out.landed = {
       ok: landed.ok,
       framesWaited: landed.frames > 0,
-      gapLine: instance.isLineRenderable(gapLine),
       rowInDom: !!H.findRow(T, gapLine),
-      beyondTheRange: instance.isLineRenderable(gapLine + 40),
+      beyondTheRange: !!H.findRow(T, gapLine + 40),
     };
     return out;
   });
-  expect(result.partial).toEqual({ renderedIsBase: true, visibleLine: true, gapLine: true, gapLineRowInDom: false });
-  expect(result.hydrated).toEqual({ gapLine: false, visibleLine: true });
-  expect(result.pending).toEqual({ itemHasNew: true, inputIsNew: true, renderedIsNew: false, gapLine: false });
-  expect(result.landed).toEqual({ ok: true, framesWaited: true, gapLine: true, rowInDom: true, beyondTheRange: false });
+  expect(result.partial).toEqual({ renderedIsBase: true, gapLineRowInDom: false });
+  expect(result.hydrated).toEqual({ gapLineRowInDom: false });
+  expect(result.pending).toEqual({ itemHasNew: true, renderedIsNew: false, renderedIsOld: true, rowInDom: false });
+  expect(result.landed).toEqual({ ok: true, framesWaited: true, rowInDom: true, beyondTheRange: false });
 });
 
 for (const diffStyle of ['unified', 'split']) {
@@ -274,14 +267,20 @@ for (const gap of [2, 5, 6]) {
   });
 }
 
-test('instance.resetLayoutCache({ includeEstimatedHeights: true }) makes the item lay itself out from its diff again after the expansion map was emptied by hand', async ({ harness }) => {
+for (const reset of [true, false]) {
+test(`after the expansion map was emptied by hand, a publish of the same diff ${reset ? 'lays the item out from its diff again when instance.setMetrics(itemMetrics, true) came first' : 'leaves the item at its expanded height (constraint)'}`, async ({ harness }) => {
   // Depends on it: PierreBridge._clearExpansionMap. The bridge empties
   // `instance.hunksRenderer.expandedHunks` when the viewer is about to draw
   // metadata with other hunks (the map is keyed by hunk index), and the
-  // item's cached heights were computed with the expanded lines in them.
-  // This is the second vendor internal the bridge calls (ledger H120).
+  // item's cached heights were computed with the expanded lines in them. A
+  // draw of another diff lays the item out again by itself; a publish of the
+  // same diff (the fallback of _dropRetiredExpansions) does not, and the
+  // instance's public setMetrics, forced, makes it (ledger H120). 1.6.4 had
+  // `resetLayoutCache({ includeEstimatedHeights: true })` for this; 1.7
+  // removed it. The development validator does not see the stale height:
+  // the audit of the item against the DOM does.
   const page = await harness.open();
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (reset) => {
     const H = window.H;
     const W = window.ContractWorkload;
     const name = 'reset/file.js';
@@ -317,28 +316,29 @@ test('instance.resetLayoutCache({ includeEstimatedHeights: true }) makes the ite
     // What the bridge does: empty the map, reset the cached layout, publish.
     const publish = (version) => { H.cv.updateItem({ ...H.cv.getItem(name), version }); H.cv.render(true); };
     instance.hunksRenderer.expandedHunks.clear();
-    const hasMethod = typeof instance.resetLayoutCache === 'function';
-    instance.resetLayoutCache({ includeEstimatedHeights: true });
+    if (reset) instance.setMetrics(H.cv.options.itemMetrics, true);
     publish(1);
     await H.settle();
     return {
-      hasMethod,
+      gone: typeof instance.resetLayoutCache,
       start,
       expanded,
       after: { height: height(), rows: rows(), clean: H.auditClean() },
     };
-  });
-  expect(result.hasMethod).toBe(true);
+  }, reset);
+  expect(result.gone).toBe('undefined');
   expect(result.start.clean).toBe(true);
   expect(result.expanded.entries).toBe(1);
   expect(result.expanded.rows).toBeGreaterThan(result.start.rows);
   expect(result.expanded.clean).toBe(true);
-  // Back to the diff's own layout: the same rows, the same height, exact.
+  // The rows are the diff's own either way.
   expect(result.after.rows).toBe(result.start.rows);
   expect(result.after.height).toBe(result.start.height);
-  expect(result.after.clean).toBe(true);
+  // Reset first: exact. Without: the item is laid out at its expanded height.
+  expect(result.after.clean).toBe(reset);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+}
 
 test('hunksRenderer.getDiffForNextRender names the diff the next draw will be, and onRenderUpdate is called when an awaited diff has its result staged, before it is drawn', async ({ harness }) => {
   // Depends on it: PierreBridge._retireExpansions (ledger F28, H146).
