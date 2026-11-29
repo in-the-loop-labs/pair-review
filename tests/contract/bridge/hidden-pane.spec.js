@@ -12,7 +12,7 @@
  * (PierreBridge._scrollTo, _sendHeldScroll). The viewer keeps the reader's
  * place when the root is shown and the list written in the same task (what
  * renderDiff does; the second test). A list written while the root is still
- * hidden does not keep it (pre-existing: ledger section 15 row 23). Every
+ * hidden does not keep it (pre-existing: ledger section 15 row 22). Every
  * console.error fails a test of this suite, so "nothing logged" is asserted
  * by the harness.
  */
