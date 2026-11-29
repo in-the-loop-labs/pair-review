@@ -3368,12 +3368,17 @@
       const hook = (...args) => {
         const staged = renderer.pendingHighlightResult?.diff;
         // A result for the diff that is on screen (its theme changed, say)
-        // leaves the map with it. So does a call with nothing staged: from
-        // 1.7 the renderer also calls back when the pool falls back to the
-        // main thread, after a collapsed draw and when a local theme has
-        // loaded (vendor fact F40), and the diff on screen still needs the
-        // map then.
-        if (record._instance === instance && record._expansionsOf && staged != null && staged !== record._expansionsOf) {
+        // leaves the map with it. A call with nothing staged leaves it too,
+        // unless the renderer's next draw is the new diff: from 1.7 the
+        // renderer also calls back when the pool falls back to the main
+        // thread, after a collapsed draw and when a local theme has loaded
+        // (vendor fact F40). After a collapsed draw or a theme the diff on
+        // screen still needs the map; when every worker has failed the next
+        // draw is the new diff, made on the main thread, and the map goes.
+        const nextIsNew = staged == null && record.metadata != null
+          && typeof renderer.getDiffForNextRender === 'function'
+          && renderer.getDiffForNextRender(record.metadata) === record.metadata;
+        if (record._instance === instance && record._expansionsOf && ((staged != null && staged !== record._expansionsOf) || nextIsNew)) {
           this._unwatchNextDiff(record);
           record._expansionsOf = null;
           const map = this._viewerExpansionMap(instance);
