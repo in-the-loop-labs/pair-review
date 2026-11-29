@@ -477,7 +477,7 @@ describe('PierreGutter.createGutterButtons', () => {
     expect(hoverAtPointer).toHaveBeenCalledTimes(1);
     expect(order).toEqual(['tell:120', 'read:9']);
     expect(deps.selectLines).toHaveBeenCalledTimes(1);
-    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 9, 'RIGHT');
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 9, 'RIGHT', 'RIGHT');
     document.dispatchEvent(pointer('pointerup'));
     // Without the dependency the drag reads the hovered row as before.
     const plain = build({ getHoveredRow: vi.fn(() => ({ lineNumber: 3, side: 'RIGHT' })) });
@@ -485,7 +485,7 @@ describe('PierreGutter.createGutterButtons', () => {
     plain.deps.getHoveredRow.mockReturnValueOnce({ lineNumber: 1, side: 'RIGHT' });
     button.dispatchEvent(pointer('pointerdown'));
     document.dispatchEvent(pointer('pointermove'));
-    expect(plain.deps.selectLines).toHaveBeenLastCalledWith(1, 3, 'RIGHT');
+    expect(plain.deps.selectLines).toHaveBeenLastCalledWith(1, 3, 'RIGHT', 'RIGHT');
   });
 
   it('a click inside the selected range acts on the range and clears the selection', () => {
