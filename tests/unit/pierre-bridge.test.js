@@ -2238,6 +2238,21 @@ describe('what the reader expanded by hand, while the file still draws the diff 
       expect(instance.setMetrics).not.toHaveBeenCalled();
     });
 
+    it('a call with nothing staged whose next draw is the new diff (every worker failed) drops the record and its map', () => {
+      const map = instance.hunksRenderer.expandedHunks;
+      bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+      const hook = instance.hunksRenderer.onRenderUpdate;
+      instance.hunksRenderer.pendingHighlightResult = undefined;
+      instance.hunksRenderer.getDiffForNextRender = (diff) => diff;
+      let sizeAtCall = null;
+      original.mockImplementation(() => { sizeAtCall = map.size; });
+      hook();
+      expect(sizeAtCall).toBe(0);
+      expect(record._expansionsOf).toBeNull();
+      expect(instance.setMetrics).toHaveBeenCalledTimes(1);
+      expect(instance.hunksRenderer.onRenderUpdate).toBe(original);
+    });
+
     it('is the renderer\'s own again when the fallback drops the record', () => {
       bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
       expect(instance.hunksRenderer.onRenderUpdate).not.toBe(original);
