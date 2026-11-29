@@ -13,6 +13,7 @@ import { test as base, expect } from '@playwright/test';
 import { startTestServer } from './test-server.js';
 import { attachConsoleGuard, isRecordOnly } from './console-guard.js';
 import { layoutValidator, orphanHostsAtEnd } from './diff-dom.js';
+import { readBundleStamp, bundleStaleness, currentBuildInputs, installedVendorVersion } from '../contract/harness/paths.js';
 
 /** An ephemeral port the kernel reports as free, for the retry path below. */
 function freePort() {
@@ -157,6 +158,11 @@ const test = base.extend({
     if (devBundle) {
       if (!fs.existsSync(devBundle)) {
         throw new Error(`PR_VENDOR_BUNDLE=dev: ${devBundle} is missing; build it with "node scripts/build-pierre-diffs.mjs --dev"`);
+      }
+      // Built from the installed vendor and the entry and build script on disk.
+      const stale = bundleStaleness(readBundleStamp(devBundle), { version: installedVendorVersion(), mode: 'development', inputs: currentBuildInputs() });
+      if (stale.length > 0) {
+        throw new Error(`PR_VENDOR_BUNDLE=dev: ${devBundle} is stale (${stale.join('; ')}); build it with "node scripts/build-pierre-diffs.mjs --dev"`);
       }
       // On the context, so a route a spec puts on its page (a spec that
       // blocks the bundle) still wins.

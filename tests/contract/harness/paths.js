@@ -38,15 +38,37 @@ const CONTENT_TYPES = {
 };
 
 /**
- * Version and mode from a bundle's stamp line, the first line the build script
- * writes (see scripts/build-pierre-diffs.mjs). Null when the text does not
- * start with one.
+ * Version, mode and build-inputs hash from a bundle's stamp line, the first
+ * line the build script writes (see scripts/build-pierre-diffs.mjs). Null
+ * when the text does not start with one. `inputs` is null for a stamp
+ * written before the hash was part of it (such a bundle is stale).
  * @param {string} head - the beginning of a bundle file
- * @returns {{version: string, mode: 'production'|'development'}|null}
+ * @returns {{version: string, mode: 'production'|'development', inputs: string|null}|null}
  */
 function parseBundleStamp(head) {
-  const match = /^\/\*! @pierre\/diffs@(\S+) (production|development) \*\//.exec(head);
-  return match ? { version: match[1], mode: match[2] } : null;
+  const match = /^\/\*! @pierre\/diffs@(\S+) (production|development)(?: inputs:([0-9a-f]+))? \*\//.exec(head);
+  return match ? { version: match[1], mode: match[2], inputs: match[3] || null } : null;
+}
+
+/**
+ * What is wrong with a bundle's stamp for the installed vendor and the
+ * build inputs on disk: an empty list when the bundle is fresh.
+ * @param {Object|null} stamp - parseBundleStamp's answer
+ * @param {{version: string, mode: string, inputs: string}} expected
+ * @returns {string[]}
+ */
+function bundleStaleness(stamp, expected) {
+  if (!stamp) return ['the bundle is missing or has no stamp'];
+  const problems = [];
+  if (stamp.version !== expected.version) problems.push(`built from @pierre/diffs ${stamp.version}, ${expected.version} is installed`);
+  if (stamp.mode !== expected.mode) problems.push(`built in ${stamp.mode} mode, ${expected.mode} expected`);
+  if (stamp.inputs !== expected.inputs) problems.push(`built from other build inputs (${stamp.inputs || 'no hash'}, the build inputs on disk are ${expected.inputs})`);
+  return problems;
+}
+
+/** The hash of the build inputs on disk (scripts/pierre-diffs-build-inputs.cjs). */
+function currentBuildInputs() {
+  return require(path.join(REPO_ROOT, 'scripts', 'pierre-diffs-build-inputs.cjs')).currentBuildInputsHash(REPO_ROOT);
 }
 
 /** Stamp of a bundle file, reading only its first bytes. Null when missing or unstamped. */
@@ -104,4 +126,4 @@ function resolveVirtualPath(urlPath) {
   return { status: 404 };
 }
 
-module.exports = { ORIGIN, PATHS, CONTENT_TYPES, parseBundleStamp, readBundleStamp, installedVendorVersion, resolveVirtualPath };
+module.exports = { ORIGIN, PATHS, CONTENT_TYPES, parseBundleStamp, readBundleStamp, bundleStaleness, currentBuildInputs, installedVendorVersion, resolveVirtualPath };
