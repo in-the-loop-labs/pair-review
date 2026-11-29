@@ -421,11 +421,64 @@ function rangesFromExpansionMap(metadata, expansionMap, { side = 'additions', th
   return ranges;
 }
 
+/**
+ * The inverse of rangesFromExpansionMap, for another diff of the same file:
+ * the viewer's expansion map that shows, in `metadata`'s gaps, the lines of
+ * `ranges` that a gap's two ends reach. A gap's entry counts the lines from
+ * its first line on that `ranges` cover without a break (`fromStart`) and
+ * the lines from its last line back (`fromEnd`). A line of `ranges` with
+ * hidden lines between it and both ends of its gap cannot be shown by a map
+ * and is left out; lines inside a hunk need nothing. Gaps of `threshold`
+ * lines or fewer are painted in full by the viewer and get no entry, and the
+ * gap after the last hunk only grows from its start.
+ *
+ * Carries what a reader expanded on the diff on screen over to the diff
+ * that replaces it (hazard H146 of plans/codeview-virtualized-diff.md): the
+ * two count their gaps differently, so the map cannot be kept by index.
+ *
+ * Pure: reads `metadata` and `ranges`, touches neither.
+ *
+ * @param {Object} metadata - FileDiffMetadata the map is for
+ * @param {Array<{startLine: number, endLine: number}>} ranges - lines to show
+ * @param {Object} [options]
+ * @param {'additions'|'deletions'} [options.side='additions'] - coordinates of `ranges`
+ * @param {number} [options.threshold=5] - the viewer's collapsedContextThreshold
+ * @returns {Map<number, {fromStart: number, fromEnd: number}>}
+ */
+function expansionMapFromRanges(metadata, ranges, { side = 'additions', threshold = 5 } = {}) {
+  const map = new Map();
+  if (!metadata || metadata.isPartial || !Array.isArray(ranges) || ranges.length === 0) return map;
+  const hunks = Array.isArray(metadata.hunks) ? metadata.hunks : [];
+  if (hunks.length === 0) return map;
+  const sideKey = side === 'deletions' ? 'deletion' : 'addition';
+  const totalLines = metadata[`${sideKey}Lines`]?.length || 0;
+  const merged = mergeOverlapping(ranges);
+  const covered = (line) => merged.some((r) => r.startLine <= line && line <= r.endLine);
+  const last = hunks[hunks.length - 1];
+  for (let i = 0; i <= hunks.length; i++) {
+    const hunk = hunks[i];
+    const start = hunk
+      ? hunk[`${sideKey}Start`] - hunk.collapsedBefore
+      : last[`${sideKey}Start`] + last[`${sideKey}Count`];
+    const end = hunk ? hunk[`${sideKey}Start`] - 1 : totalLines;
+    const gapSize = end - start + 1;
+    if (gapSize <= threshold) continue;
+    let fromStart = 0;
+    while (fromStart < gapSize && covered(start + fromStart)) fromStart++;
+    let fromEnd = 0;
+    if (hunk) {
+      while (fromStart + fromEnd < gapSize && covered(end - fromEnd)) fromEnd++;
+    }
+    if (fromStart > 0 || fromEnd > 0) map.set(i, { fromStart, fromEnd });
+  }
+  return map;
+}
+
 // ─── Exports ──────────────────────────────────────────────────────────
 
-window.PierreContext = { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap };
+window.PierreContext = { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap, expansionMapFromRanges };
 
 // CommonJS export for tests
 if (typeof module !== 'undefined') {
-  module.exports = { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap };
+  module.exports = { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap, expansionMapFromRanges };
 }

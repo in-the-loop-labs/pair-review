@@ -939,6 +939,39 @@ function createCodeViewAdapter(base) {
     await clickGapControl(page, file, gapIndex, () => selector);
   }
 
+  /**
+   * Click an expand control of the separator drawn right after line
+   * `afterLine` of a context file, as the reader sees it now: read from the
+   * rows on screen, not from the application's data. For a click while a new
+   * diff of the file awaits display (ledger H146), when the separators on
+   * screen are the old diff's and the data already counts the new one's
+   * gaps. 'down' reveals lines below `afterLine`, 'up' lines above the range
+   * after the gap, as in expandContextGap. The click is made again only
+   * while the browser sends none (clickOnce).
+   */
+  async function expandContextGapAfterLine(page, file, afterLine, direction) {
+    await ensureMounted(page, file);
+    const selector = direction === 'down' ? '[data-expand-up], [data-expand-both]' : '[data-expand-down], [data-expand-both]';
+    await expect(async () => {
+      const expandIndex = await inPage(page, (D, a) => {
+        const root = D.contextRoot(a.file);
+        const content = root && root.querySelector('code [data-content]');
+        if (!content) return null;
+        const children = [...content.children];
+        const at = children.findIndex((el) => el.getAttribute('data-line') === String(a.afterLine));
+        const next = at >= 0 ? children[at + 1] : null;
+        return next && next.hasAttribute('data-separator') ? next.getAttribute('data-expand-index') : null;
+      }, { file, afterLine });
+      if (expandIndex == null) throw new Error(`expandContextGapAfterLine: no separator drawn after line ${afterLine} of ${file}`);
+      const control = contextFile(page, file).locator(`${GAP}[data-expand-index="${expandIndex}"]`).locator(selector).first();
+      await control.scrollIntoViewIfNeeded({ timeout: 2000 });
+      const box = await control.boundingBox();
+      if (!box) throw new Error(`expandContextGapAfterLine: the control after line ${afterLine} of ${file} is not on screen`);
+      const arrived = await clickOnce(page, control, { position: { x: Math.min(box.width / 2, 12), y: box.height / 2 } });
+      if (!arrived) throw new Error(`expandContextGapAfterLine: the browser sent no click (the file was drawn under the press)`);
+    }).toPass({ timeout: 10000 });
+  }
+
   /** Reveal everything hidden in the Nth gap: "Expand all", or the gap's one control when it has 20 lines or fewer. */
   async function expandContextGapFully(page, file, gapIndex) {
     await clickGapControl(page, file, gapIndex,
@@ -1101,6 +1134,7 @@ function createCodeViewAdapter(base) {
       contextLineText,
       contextFileLayout,
       expandContextGap,
+      expandContextGapAfterLine,
       expandContextGapFully,
       openContextLineCommentForm,
       contextLineChatButton,
