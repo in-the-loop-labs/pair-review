@@ -1638,9 +1638,11 @@
       this._endFollow = null;
       this._readerScroll = null;
       if (!this._rootHasBox()) {
-        // A list written while the page hides the pane (a refresh in
-        // flight): the viewer keeps the reader's place through it by itself
-        // (measured on 1.7.2), and would drop a target now.
+        // A list written while the page hides the pane: the viewer would drop
+        // a target now. (_captureView found no anchor either, every box being
+        // 0 x 0: the reader's place is not kept through such a write. The
+        // viewer keeps it only when the pane is shown and the list written in
+        // one task, as renderDiff does; ledger H195, section 15 row 23.)
       } else if (view.atTop) {
         // The pane stays at its top, whatever is the first file now.
         if (this.root.scrollTop !== 0) this.root.scrollTop = 0;
