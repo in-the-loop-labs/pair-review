@@ -41,9 +41,11 @@
  * annotation" or "the line is not shown". Ask getAnnotationElement for the
  * card (it can build one that is not attached) and isLineVisible for the line
  * (it answers from data). And "the card is in the DOM" never means "the card
- * is on screen somewhere": a file longer than two blocks of rows
- * (ROWS_PER_ITEM_WINDOW) has rows for a window of its lines, and the card of
- * a line outside it is connected without a place. Ask isElementDrawn.
+ * is on screen somewhere": a file of more than two blocks
+ * (ROWS_PER_ITEM_WINDOW) of layout lines (its lines, collapsed ones included,
+ * with the deleted rows; ledger F43) has rows for a window of its lines, and
+ * the card of a line outside it is connected without a place. Ask
+ * isElementDrawn.
  *
  * THE LIST IS REPLACED, NEVER SPLICED. The viewer cannot insert or remove an
  * item above a mounted one without corrupting its layout. `_writeList` is the
@@ -121,11 +123,12 @@
    * the viewer draws the block of the first row in view and the next one,
    * clamped to the item's end (1.6.4: one block at an item's top, and the
    * block the middle of the pane was in and the one before it elsewhere;
-   * ledger F42). So an item within two blocks is drawn whole whenever it is
-   * mounted, as a file is by the per-file renderer, and a longer one two
-   * blocks at a time. Only "fewer rows than one block" is certain from the
-   * rows a diff shows (the clamp counts the item's layout, not the rows a
-   * reveal adds before it is drawn): _displayWillDraw asks that.
+   * ledger F42). So an item whose layout lines (F43) are within two blocks
+   * is drawn whole whenever it is mounted, as a file is by the per-file
+   * renderer, and a longer one two blocks of its shown rows at a time.
+   * Only "fewer rows than one block" is certain from the rows a diff shows
+   * (the clamp counts the item's layout, not the rows a reveal adds before
+   * it is drawn): _displayWillDraw asks that.
    *
    * 3,334, the owner's choice of 2026-11-29 (ledger H169), measured on 1.7.2
    * against 5,000 and 2,500: every file whose layout is at most 6,668 lines
@@ -4252,13 +4255,13 @@
      *
      * "In the document" does not say so. The viewer keeps the card of every
      * annotation of a mounted file among the file element's children, and
-     * each is shown through a slot in the row under its line. A file longer
-     * than two blocks of rows (ROWS_PER_ITEM_WINDOW) has rows for a window of
-     * its lines only: the card of a line outside that window is in the document, has
-     * no slot and no box, and scrolling to it does nothing. The same holds
-     * for the card of a line the diff on screen does not have yet. So the question
-     * is asked of the slot, which is also right for a card that minimize
-     * mode hides (it has a slot and no box).
+     * each is shown through a slot in the row under its line. A file of more
+     * than two blocks (ROWS_PER_ITEM_WINDOW) of layout lines (ledger F43) has
+     * rows for a window of its lines only: the card of a line outside that
+     * window is in the document, has no slot and no box, and scrolling to it
+     * does nothing. The same holds for the card of a line the diff on screen
+     * does not have yet. So the question is asked of the slot, which is also
+     * right for a card that minimize mode hides (it has a slot and no box).
      *
      * An element that is not a child of a file's element (or inside one) is
      * drawn when it is in the document.
