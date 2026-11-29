@@ -90,7 +90,7 @@ for (const mode of MODES) {
       // after its last hunk: the diff of the two contents draws them (its
       // own lines of context, and what is left is too little to hide).
       expect(utils.separators).toHaveLength(1);
-      expect(utils.separators[0]).toMatch(/^\d+ unmodified lines/);
+      expect(utils.separators[0]).toMatch(/^[\d,]+ unmodified lines/);
       expect(utils.expandControls).toBeGreaterThan(0);
       // The separator sits between the two hunks: no row of the hidden range is on screen.
       const hidden = Number(/^(\d+)/.exec(utils.separators[0])[1]);
