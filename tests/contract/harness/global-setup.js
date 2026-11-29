@@ -6,13 +6,14 @@
  * The development flavour (tests/.cache, gitignored) is rebuilt on every run:
  * it takes about 100 ms and a stale one would validate the wrong vendor. The
  * production bundle under public/ is rebuilt only when its stamp does not
- * match, so a contract run never churns the file the app serves. The bundle
+ * match (the vendor version, or the hash of the build inputs: the entry,
+ * the build script, the injected files, the esbuild version), so a contract run never churns the file the app serves. The bundle
  * of vendor functions only this suite calls (vendor-extras.js) is rebuilt on
  * every run too.
  */
 
 const { execFileSync } = require('child_process');
-const { PATHS, readBundleStamp, installedVendorVersion } = require('./paths');
+const { PATHS, readBundleStamp, bundleStaleness, currentBuildInputs, installedVendorVersion } = require('./paths');
 const { buildTestExtras } = require('./vendor-extras');
 
 function build(args) {
@@ -20,21 +21,23 @@ function build(args) {
 }
 
 module.exports = async function globalSetup() {
-  const installed = installedVendorVersion();
+  const version = installedVendorVersion();
+  const inputs = currentBuildInputs();
 
   build(['--dev']);
   await buildTestExtras();
-  const dev = readBundleStamp(PATHS.devBundle);
-  if (!dev || dev.version !== installed || dev.mode !== 'development') {
-    throw new Error(`Contract suite: development bundle is not @pierre/diffs ${installed} (stamp: ${JSON.stringify(dev)})`);
+  const dev = bundleStaleness(readBundleStamp(PATHS.devBundle), { version, mode: 'development', inputs });
+  if (dev.length > 0) {
+    throw new Error(`Contract suite: the development bundle is stale after its build: ${dev.join('; ')}`);
   }
 
-  const prod = readBundleStamp(PATHS.prodBundle);
-  if (!prod || prod.version !== installed || prod.mode !== 'production') {
+  // The bundle the app serves is rebuilt when the installed vendor or a
+  // build input (the entry, the build script) changed since it was built.
+  if (bundleStaleness(readBundleStamp(PATHS.prodBundle), { version, mode: 'production', inputs }).length > 0) {
     build([]);
-    const rebuilt = readBundleStamp(PATHS.prodBundle);
-    if (!rebuilt || rebuilt.version !== installed || rebuilt.mode !== 'production') {
-      throw new Error(`Contract suite: production bundle is not @pierre/diffs ${installed} (stamp: ${JSON.stringify(rebuilt)})`);
+    const rebuilt = bundleStaleness(readBundleStamp(PATHS.prodBundle), { version, mode: 'production', inputs });
+    if (rebuilt.length > 0) {
+      throw new Error(`Contract suite: the production bundle is stale after its build: ${rebuilt.join('; ')}`);
     }
   }
 };
