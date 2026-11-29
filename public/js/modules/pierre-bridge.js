@@ -1648,7 +1648,7 @@
         // a target now. (_captureView found no anchor either, every box being
         // 0 x 0: the reader's place is not kept through such a write. The
         // viewer keeps it only when the pane is shown and the list written in
-        // one task, as renderDiff does; ledger H195, section 15 row 23.)
+        // one task, as renderDiff does; ledger H195, section 15 row 22.)
       } else if (view.atTop) {
         // The pane stays at its top, whatever is the first file now.
         if (this.root.scrollTop !== 0) this.root.scrollTop = 0;
