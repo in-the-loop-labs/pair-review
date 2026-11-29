@@ -7,8 +7,9 @@
  * ROWS_PER_ITEM_WINDOW rows at a time, from the block of the first row in
  * view, clamped to the file's end. A file of up to two blocks is drawn whole;
  * in a longer one the rows of a line selection, an open comment form and the
- * lines a gap's expand control opens can be on both sides of the last row
- * drawn. The block size is read from the production module
+ * lines a gap's expand control opens can be on both sides of a block edge or
+ * of the last row drawn. (Whole or not is decided by the item's lines,
+ * collapsed ones included: ledger F43.) The block size is read from the production module
  * (tests/contract/harness/constants.js), so these tests move with it.
  *
  * Landing on a far line or card, cards in a block not drawn and the end of
@@ -20,7 +21,7 @@
  * ..."), all sized by the same constant.
  */
 
-import { test, expect, openBridge, clickExpandControl } from './bridge-test.js';
+import { test, expect, openBridge } from './bridge-test.js';
 import { ROWS_PER_ITEM_WINDOW as BLOCK } from '../harness/constants.js';
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -44,7 +45,8 @@ test(`a line selection across the last row drawn at a long file's top (line ${2 
       .map((cell) => Number(cell.getAttribute('data-column-number'))).sort((x, y) => x - y);
     const start = 2 * B - 5;
     const end = 2 * B + 5;
-    const out = {};
+    // A window that holds neither the selection nor the form needs two more blocks after them: the file must be longer than 4B + 5 rows.
+    const out = { lines: b.files.get(id).metadata.hunks.reduce((n, hunk) => n + hunk.additionCount, 0) };
     b.scrollToItem(id);
     await H.settle(300);
     out.top = drawn();
@@ -74,6 +76,7 @@ test(`a line selection across the last row drawn at a long file's top (line ${2 
     return out;
   }, BLOCK);
 
+  expect(result.lines, 'the file is long enough for a window past the selection (more than 4B + 5 rows)').toBeGreaterThan(4 * BLOCK + 5);
   expect(result.top).toEqual({ first: 1, last: 2 * BLOCK });
   expect(result.selection).toMatchObject({ start: 2 * BLOCK - 5, end: 2 * BLOCK + 5, side: 'RIGHT' });
   // Only the drawn rows can carry the mark at the top...
@@ -95,13 +98,19 @@ test(`a line selection across the last row drawn at a long file's top (line ${2 
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test(`the expand controls of a gap whose separator follows the last row drawn at a long file's top (line ${2 * BLOCK - 3}) open the lines clicked, drawn where the data has them`, async ({ harness }) => {
+test(`the expand controls of a gap at the end of a long file's first block (after line ${BLOCK - 3}), clicked while the window still starts at the file's first row, open the lines clicked and push the rows after them out of the two blocks drawn`, async ({ harness }) => {
   test.setTimeout(120000);
   const CONTEXT = 'ctx/block-edge.js';
-  // Shown: 1 to 2B - 3 and 2B + 120 to 11,000 (a coloured context file has at most 12,000 lines).
-  // The gap between them, 2B - 2 to 2B + 119, is expand index 1.
-  const ranges = [{ startLine: 1, endLine: 2 * BLOCK - 3 }, { startLine: 2 * BLOCK + 120, endLine: 11000 }];
-  const gap = [2 * BLOCK - 2, 2 * BLOCK + 119];
+  // Shown: 1 to B - 3 and B + 120 to 11,000 (a coloured context file has at
+  // most 12,000 lines), more than two blocks of rows. The gap between them,
+  // B - 2 to B + 119, is expand index 1; its separator is three rows before
+  // the first block's end, so with the separator in view the first row in
+  // view is in the first block and the window is the file's first two blocks
+  // of rows (the shown lines up to B + 120 + (B + 2), for each line opened
+  // one fewer).
+  const ranges = [{ startLine: 1, endLine: BLOCK - 3 }, { startLine: BLOCK + 120, endLine: 11000 }];
+  const gap = [BLOCK - 2, BLOCK + 119];
+  const lastDrawn = (opened) => BLOCK + 120 + (BLOCK + 2) - opened;
   const page = await openBridge(harness);
   await page.evaluate(async ({ CONTEXT, ranges }) => {
     const { H, BH } = window;
@@ -112,40 +121,61 @@ test(`the expand controls of a gap whose separator follows the last row drawn at
     await H.settle(400);
   }, { CONTEXT, ranges });
 
-  /** Around the gap: the lines the data shows, the lines drawn, and whether the drawn ones are all of them. */
+  /** Around the gap: the lines the data shows, the lines drawn, the window, and the line at the top of the pane. */
   const around = () => page.evaluate(({ CONTEXT, from, to }) => {
     const { H, BH } = window;
     const b = BH.bridge;
     const shown = [];
     for (let n = from; n <= to; n++) if (b.isLineVisible(CONTEXT, n, 'RIGHT')) shown.push(n);
-    const drawnAll = [...H.host(CONTEXT).shadowRoot.querySelectorAll('[data-content] > [data-line]')].map((row) => Number(row.getAttribute('data-line')));
-    const drawn = drawnAll.filter((n) => n >= from && n <= to);
-    return { shown, drawn, windowFirst: Math.min(...drawnAll), windowLast: Math.max(...drawnAll), unclean: H.heightAudit().filter((a) => a.dH !== 0 || a.dTop !== 0).length };
+    const rows = [...H.host(CONTEXT).shadowRoot.querySelectorAll('[data-content] > [data-line]')];
+    const drawnAll = rows.map((row) => Number(row.getAttribute('data-line')));
+    const pane = H.root.getBoundingClientRect();
+    const topRow = rows.find((row) => { const box = row.getBoundingClientRect(); return box.bottom > pane.top + 1; });
+    return {
+      shown,
+      drawn: drawnAll.filter((n) => n >= from && n <= to),
+      window: { rows: drawnAll.length, first: drawnAll[0], last: drawnAll[drawnAll.length - 1] },
+      topLine: topRow ? Number(topRow.getAttribute('data-line')) : null,
+      unclean: H.heightAudit().filter((a) => a.dH !== 0 || a.dTop !== 0).length,
+    };
   }, { CONTEXT, from: gap[0] - 10, to: gap[1] + 10 });
 
-  const before = await around();
-  // Nothing of the gap is shown before a click.
-  expect(before.shown).toEqual([...range(gap[0] - 10, gap[0] - 1), ...range(gap[1] + 1, gap[1] + 10)]);
+  /** The separator in view, the pane not moved further, then a real click on its control. */
+  const click = async (kind) => {
+    await page.evaluate(([file]) => window.BH.bringSeparator(file, 1), [CONTEXT]);
+    const box = await page.evaluate(([file, k]) => window.BH.controlBox(file, 1, k), [CONTEXT, kind]);
+    expect(box && box.visible, JSON.stringify(box)).toBe(true);
+    const before = await around();
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.evaluate(() => window.H.settle(400));
+    return before;
+  };
+  const step = await page.evaluate(() => window.PierreBridge.EXPANSION_LINE_COUNT);
 
   // "down": the lines before the hunk below the gap.
-  const down = await clickExpandControl(page, CONTEXT, 1, 'down');
-  expect(down && down.visible, JSON.stringify(down)).toBe(true);
-  await page.evaluate(() => window.H.settle(300));
+  const beforeDown = await click('down');
+  // The click is made while the window is the file's first two blocks: the reader is in the first block.
+  expect(beforeDown.topLine).toBeLessThan(BLOCK);
+  expect(beforeDown.window).toEqual({ rows: 2 * BLOCK, first: 1, last: lastDrawn(0) });
+  expect(beforeDown.shown).toEqual([...range(gap[0] - 10, gap[0] - 1), ...range(gap[1] + 1, gap[1] + 10)]);
   const afterDown = await around();
-  const step = await page.evaluate(() => window.PierreBridge.EXPANSION_LINE_COUNT);
   expect(afterDown.shown).toEqual([...range(gap[0] - 10, gap[0] - 1), ...range(gap[1] - step + 1, gap[1] + 10)]);
-  // Drawn where the pane is: the window holds the gap, and holds every line the data shows there.
-  expect(afterDown.windowFirst).toBeLessThanOrEqual(gap[0] - 10);
-  expect(afterDown.windowLast).toBeGreaterThanOrEqual(gap[1] + 10);
+  // Still the first two blocks: the lines opened are drawn, and as many rows at the window's end are no longer.
+  expect(afterDown.topLine).toBeLessThan(BLOCK);
+  expect(afterDown.window).toEqual({ rows: 2 * BLOCK, first: 1, last: lastDrawn(step) });
   expect(afterDown.drawn).toEqual(afterDown.shown);
   expect(afterDown.unclean).toBe(0);
 
-  // "up": the lines after the hunk above it, which ends two rows before the end of the top window.
-  const up = await clickExpandControl(page, CONTEXT, 1, 'up');
-  expect(up && up.visible, JSON.stringify(up)).toBe(true);
-  await page.evaluate(() => window.H.settle(300));
+  // "up": the lines after the hunk above it, which ends three rows before the first block's end; they cross it.
+  const beforeUp = await click('up');
+  expect(beforeUp.topLine).toBeLessThan(BLOCK);
+  expect(beforeUp.window).toEqual({ rows: 2 * BLOCK, first: 1, last: lastDrawn(step) });
   const afterUp = await around();
   expect(afterUp.shown).toEqual([...range(gap[0] - 10, gap[0] + step - 1), ...range(gap[1] - step + 1, gap[1] + 10)]);
+  expect(afterUp.topLine).toBeLessThan(BLOCK);
+  expect(afterUp.window).toEqual({ rows: 2 * BLOCK, first: 1, last: lastDrawn(2 * step) });
   expect(afterUp.drawn).toEqual(afterUp.shown);
   expect(afterUp.unclean).toBe(0);
   expect(await page.evaluate(() => window.BH.sound())).toEqual({ orphans: 0, clean: true });

@@ -426,6 +426,115 @@ test(`the row window of 1.7 with the bridge's hunkLineCount of ${BLOCK}: the blo
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
+/**
+ * Runs in the page. A modified file of `lines` lines whose diff, hydrated with
+ * both contents, shows only the given ranges (each a hunk of context with its
+ * first line changed), as the only item: the shape of a context file or of a
+ * changed file whose contents are loaded. Its shown rows are fewer than its
+ * lines.
+ */
+const PART_ITEM = `
+  window.partItem = async ({ lines, shown, itemMetrics }) => {
+    const { H } = window;
+    const oldLines = Array.from({ length: lines }, (_, i) => 'line ' + (i + 1));
+    const newLines = oldLines.slice();
+    for (const [a] of shown) newLines[a - 1] = 'changed ' + a;
+    const body = [];
+    for (const [a, b] of shown) {
+      body.push('@@ -' + a + ',' + (b - a + 1) + ' +' + a + ',' + (b - a + 1) + ' @@');
+      for (let n = a; n <= b; n++) {
+        if (n === a) { body.push('-' + oldLines[n - 1]); body.push('+' + newLines[n - 1]); } else body.push(' ' + newLines[n - 1]);
+      }
+    }
+    const patch = 'diff --git a/part.txt b/part.txt\\n--- a/part.txt\\n+++ b/part.txt\\n' + body.join('\\n') + '\\n';
+    const partial = window.PierreDiffs.parsePatchFiles(patch).flatMap((p) => p.files)[0];
+    const contents = (list) => ({ name: 'part.txt', contents: list.join('\\n') + '\\n' });
+    const fileDiff = window.VendorTestExtras.hydratePartialDiff('clone', partial, { oldFile: contents(oldLines), newFile: contents(newLines) });
+    H.loadWorkload();
+    H.items = [{ id: 'part.txt', type: 'diff', fileDiff, annotations: [], version: 0 }];
+    H.create({ ...H.APP_OPTIONS, itemMetrics: { diffHeaderHeight: 40, ...itemMetrics } }, H.APP_CALLBACKS);
+    H.cv.setItems(H.items);
+    await H.settle(300, 20000);
+    const rowsOf = () => [...H.host('part.txt').shadowRoot.querySelectorAll('[data-content] > [data-line]')];
+    const api = { shownRows: fileDiff.hunks.reduce((sum, hunk) => sum + hunk.unifiedLineCount, 0), lineCount: fileDiff.additionLines.length };
+    // The count the viewer's window is clamped by (a vendor internal, read for the record): every line of the
+    // layout, collapsed ones included, with the deleted lines' rows.
+    api.layoutLines = () => H.rec('part.txt').instance.getLayoutLineCount(H.rec('part.txt').instance.getLayoutDiff(), 'unified');
+    api.drawn = () => {
+      const all = rowsOf();
+      const audit = H.heightAudit()[0];
+      return { rows: all.length, first: Number(all[0].getAttribute('data-line')), last: Number(all[all.length - 1].getAttribute('data-line')), dH: audit.dH, dTop: audit.dTop };
+    };
+    api.atLine = async (line) => {
+      H.cv.scrollTo({ type: 'line', id: 'part.txt', lineNumber: line, side: 'additions', align: 'start', behavior: 'instant' });
+      await H.settle(400);
+      return api.drawn();
+    };
+    return api;
+  };
+`;
+
+// Fact F43 (ledger): what 1.7 draws of an item longer than two blocks, pinned
+// at the bridge's block and at 5,000 (the block before 2026-11-29).
+for (const block of [...new Set([BLOCK, 5000])]) {
+  test(`F43 (a), blocks of ${block}: whole or in windows is decided by the item's lines, collapsed lines included, not by the rows it shows: more than two blocks of lines with fewer rows shown is windowed, and with the first row in view in the second block only the rows from that block on are drawn`, async ({ harness }) => {
+    test.setTimeout(120000);
+    // Shown: lines 1 to block + 600 (one row more for the changed first line's deletion), between one and two blocks of rows.
+    const shown = [[1, block + 600]];
+    const measure = async (lines) => {
+      const page = await harness.open();
+      await page.addScriptTag({ content: PART_ITEM });
+      const result = await page.evaluate(async ({ lines, shown, block }) => {
+        const w = await window.partItem({ lines, shown, itemMetrics: { hunkLineCount: block } });
+        return { shownRows: w.shownRows, lineCount: w.lineCount, layoutLines: w.layoutLines(), top: w.drawn(), pastFirstBlock: await w.atLine(block + 550) };
+      }, { lines, shown, block });
+      expect(harness.validatorErrors(page)).toEqual([]);
+      await page.close();
+      return result;
+    };
+    // More than two blocks of lines.
+    const long = await measure(3 * block + 1000);
+    expect(long.shownRows).toBe(block + 601);
+    expect(long.lineCount).toBe(3 * block + 1000);
+    // The file's lines and the changed line's deleted row.
+    expect(long.layoutLines).toBe(3 * block + 1001);
+    // At its top every shown row is in the first two blocks: all drawn.
+    expect(long.top).toMatchObject({ rows: block + 601, first: 1, last: block + 600, dH: 0, dTop: 0 });
+    // The first row in view in the second block (row index `block`, line `block`): rows from there on only.
+    expect(long.pastFirstBlock).toEqual({ rows: 601, first: block, last: block + 600, dH: 0, dTop: 0 });
+    // The same rows shown, two blocks of layout lines (the file's lines and
+    // the deleted row): whole wherever the pane is. One line more and it is
+    // windowed as above.
+    const short = await measure(2 * block - 1);
+    expect(short.shownRows).toBe(block + 601);
+    expect(short.layoutLines).toBe(2 * block);
+    expect(short.pastFirstBlock).toEqual({ rows: block + 601, first: 1, last: block + 600, dH: 0, dTop: 0 });
+  });
+
+  test(`F43 (b), blocks of ${block}: at the end of an item of more than two blocks the window is its rows less (ceil(rows / block) - 2) blocks, between one block and a row and two blocks`, async ({ harness }) => {
+    test.setTimeout(180000);
+    const sizes = [...new Set([2 * block + 1, 2 * block + Math.floor(block / 2), 3 * block, 3 * block + 1, 10003])];
+    const out = [];
+    for (const rows of sizes) {
+      const page = await openLongItem(harness);
+      const atEnd = await page.evaluate(async ({ rows, block }) => {
+        const { H } = window;
+        const w = await window.longItem({ rows, itemMetrics: { hunkLineCount: block } });
+        return w.at(H.root.scrollHeight);
+      }, { rows, block });
+      expect(harness.validatorErrors(page)).toEqual([]);
+      await page.close();
+      out.push({ rows, atEnd });
+    }
+    for (const { rows, atEnd } of out) {
+      const expected = rows - (Math.ceil(rows / block) - 2) * block;
+      expect(expected).toBeGreaterThanOrEqual(block + 1);
+      expect(expected).toBeLessThanOrEqual(2 * block);
+      expect(atEnd, `${rows} rows`).toEqual({ rows: expected, first: rows - expected + 1, last: rows, dH: 0, dTop: 0 });
+    }
+  });
+}
+
 test(`F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole (or in blocks of 8,000) is not the height the viewer computes; drawn in the bridge's blocks of ${BLOCK} rows it is`, async ({ harness }) => {
   // Depends on it: the bridge's row window is ROWS_PER_ITEM_WINDOW rows and
   // not "every row", nor a block so large that two of them pass 2^18 px. The application's lines are 12 px
