@@ -61,6 +61,19 @@ class RecordingViewer {
 RecordingViewer.instances = [];
 
 /**
+ * A pane-sized box for an element of jsdom, which lays nothing out: what
+ * the bridge needs to see before it sends a scroll target to the viewer
+ * (PierreBridge._rootHasBox). A test of the pane without a box takes it
+ * away again (`element.getBoundingClientRect = ...`).
+ * @param {Element} element
+ * @returns {Element}
+ */
+function giveBox(element) {
+  element.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0 });
+  return element;
+}
+
+/**
  * Load the bridge and its modules into a fresh jsdom window, or into the
  * window a test already has (a file that runs in vitest's jsdom environment
  * and keeps its own `window` and `document`).
@@ -76,6 +89,9 @@ function loadCodeViewBridge(vendor, { into = null } = {}) {
   if (!into) {
     const { JSDOM } = require('jsdom');
     dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost/', pretendToBeVisual: true });
+    // jsdom lays nothing out. The pane is a box on the page, which the bridge
+    // asks before it sends a scroll target (PierreBridge._rootHasBox).
+    giveBox(dom.window.document.getElementById('root'));
     const globals = {
       window: dom.window,
       document: dom.window.document,
@@ -92,6 +108,13 @@ function loadCodeViewBridge(vendor, { into = null } = {}) {
   const parseCalls = [];
   win.PierreDiffs = {
     CodeView: RecordingViewer,
+    // The row renderer class whose cut the bridge switches off
+    // (PierreBridge.drawLongLinesWhole). A stand-in of its own per load: the
+    // installed package's class must not be changed for the other test files
+    // of the process.
+    DiffHunksRenderer: class DiffHunksRenderer {
+      getLineCutLength() { return 1000; }
+    },
     parsePatchFiles: (...args) => { parseCalls.push(args); return vendor.parsePatchFiles(...args); },
     parseDiffFromFile: vendor.parseDiffFromFile,
   };
@@ -254,7 +277,7 @@ function patchShowing(name, hunks) {
 function createBridgeHarness(vi, vendor, { files = [], collaborators = pageCollaborators } = {}) {
   const env = loadCodeViewBridge(vendor, { into: window });
   const bridge = new env.PierreBridge({
-    root: document.createElement('div'),
+    root: giveBox(document.createElement('div')),
     theme: 'light',
     useWorkerPool: false,
     itemMetrics: { diffHeaderHeight: 45, lineHeight: 17 },
@@ -295,6 +318,7 @@ function restoreBridgeHarnesses() {
 }
 
 module.exports = {
+  giveBox,
   loadCodeViewBridge, createBridgeHarness, restoreBridgeHarnesses, hunk, RecordingViewer, numberedLines, changedFileFixture,
   viewerSelectionCallback, selectionGesture,
 };

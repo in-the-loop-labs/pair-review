@@ -148,6 +148,14 @@
    * blocks of this many rows stay within 174,000 px of the pane.
    */
   const ROWS_PER_ITEM_WINDOW = 5000;
+  /**
+   * A line longer than this is drawn uncoloured (the highlighter's
+   * `tokenizeMaxLineLength`). Lines are always drawn whole: see
+   * drawLongLinesWhole.
+   */
+  const TOKENIZE_MAX_LINE_LENGTH = 1000;
+  /** What the function drawLongLinesWhole installs is marked with. */
+  const DRAWS_LONG_LINES_WHOLE = 'pairReviewDrawsLongLinesWhole';
   const FALLBACK_HEADER_HEIGHT = 53;
 
   // The end of the pane after a reader's scroll (_followEndAfterReaderScroll).
@@ -277,6 +285,11 @@
       } else if (!modulesLoaded) {
         console.warn('[PierreBridge] pierre-context.js, pierre-styles.js, pierre-annotations.js and pierre-gutter.js must be loaded first.');
       }
+      if (vendorLoaded && !PierreBridge.drawLongLinesWhole(window.PierreDiffs.DiffHunksRenderer)) {
+        // The viewer works; a line longer than TOKENIZE_MAX_LINE_LENGTH is
+        // drawn cut, with the vendor's "Show full line" button (vendor fact F34).
+        console.warn('[PierreBridge] window.PierreDiffs.DiffHunksRenderer has no getLineCutLength: lines longer than ' + TOKENIZE_MAX_LINE_LENGTH + ' characters are drawn cut.');
+      }
       this.theme = options.theme || PierreBridge.detectTheme();
       this.diffStyle = PierreBridge.isValidDiffStyle(options.diffStyle) ? options.diffStyle : 'unified';
       this.root = options.root || null;
@@ -296,6 +309,12 @@
       this._keyPrefix = 'review';
       this._metrics = null;
       this._viewerOptions = null;
+
+      // A scroll target asked for while the root had no box (_scrollTo),
+      // sent when the root has one again (_sendHeldScroll), and the observer
+      // that tells when.
+      this._heldScroll = null;
+      this._rootBoxObserver = null;
 
       // Publish and flush state.
       this._batchDepth = 0;
@@ -495,6 +514,43 @@
     }
 
     /**
+     * Make the viewer draw every line whole, however long, as the
+     * application always has (main and @pierre/diffs 1.6.4: a line longer
+     * than the highlighter's limit is drawn whole and uncoloured).
+     *
+     * From 1.7 the one option `tokenizeMaxLineLength` is both the
+     * highlighter's limit and a cut: a longer line is drawn as its first
+     * that many characters and a "Show full line" button (vendor fact F34).
+     * Switching the option off (0) draws lines whole but has the highlighter
+     * tokenize them all: a minified line of 20,000 characters keeps a worker
+     * busy for about 60 s, one of 200,000 for more than 90 s (contract
+     * harness, ledger H191), while the application highlights a patch of up
+     * to 300 KB. So the limit stays 1000 and the cut alone is switched off:
+     * the row renderer's `getLineCutLength`, which the cut asks for its
+     * length (at layout and at render), answers Infinity, as it does itself
+     * while an edit session is active.
+     *
+     * This replaces a method of a vendor class that is not part of its
+     * documented options: `DiffHunksRenderer.prototype.getLineCutLength`.
+     * Pinned by tests/contract/vendor/lines.spec.js (F34) and
+     * tests/contract/bridge/view.spec.js (a long line through the bridge).
+     *
+     * @param {Function} DiffHunksRenderer - the vendor's class
+     * @returns {boolean} false when the class or the method is not there
+     *   (another version of the vendor): nothing was changed
+     */
+    static drawLongLinesWhole(DiffHunksRenderer) {
+      const prototype = DiffHunksRenderer?.prototype;
+      const cutLength = prototype?.getLineCutLength;
+      if (typeof cutLength !== 'function') return false;
+      if (cutLength[DRAWS_LONG_LINES_WHOLE]) return true;
+      const whole = function getLineCutLength() { return Infinity; };
+      whole[DRAWS_LONG_LINES_WHOLE] = true;
+      prototype.getLineCutLength = whole;
+      return true;
+    }
+
+    /**
      * The language a context file is tokenized as: nothing (the vendor infers
      * it from the name) unless the file is too large to colour or is not
      * text, in which case 'text' (drawn uncoloured; everything else works).
@@ -542,6 +598,38 @@
       this.root.addEventListener('pointerdown', this._onReaderScrollInput, { capture: true, passive: true });
       document.addEventListener('keydown', this._onReaderScrollInput, { capture: true, passive: true });
       document.addEventListener('keydown', this._onReaderAction, { capture: true, passive: true });
+      // The root has no box while the page hides it (a PR refresh in flight,
+      // an error, before the first render): a held scroll target goes out
+      // when it has one again.
+      if (typeof ResizeObserver === 'function') {
+        this._rootBoxObserver = new ResizeObserver(() => this._sendHeldScroll());
+        this._rootBoxObserver.observe(this.root);
+      }
+    }
+
+    /**
+     * Whether the root has a box: what the viewer needs to take a scroll
+     * target. From @pierre/diffs 1.7 `CodeView.requestScroll` drops a
+     * target while the root measures 0 x 0 and logs a console.error, in the
+     * production bundle too (ledger F38).
+     * @private
+     */
+    _rootHasBox() {
+      const box = this.root?.getBoundingClientRect?.();
+      return !!box && (box.width > 0 || box.height > 0);
+    }
+
+    /**
+     * Send the scroll target held while the root had no box, once it has
+     * one. It goes through _scrollTo again, so a target whose file or line
+     * the list no longer has is dropped there.
+     * @private
+     */
+    _sendHeldScroll() {
+      const target = this._heldScroll;
+      if (!target || this._destroyed || !this._rootHasBox()) return;
+      this._heldScroll = null;
+      this._scrollTo(target);
     }
 
     /** @private */
@@ -571,7 +659,7 @@
         useTokenTransformer: false,
         lineDiffType: 'word',
         maxLineDiffLength: 1000,
-        tokenizeMaxLineLength: 1000,
+        tokenizeMaxLineLength: TOKENIZE_MAX_LINE_LENGTH,
       };
     }
 
@@ -1549,7 +1637,13 @@
       this._ownScrollUntil = performance.now() + 250;
       this._endFollow = null;
       this._readerScroll = null;
-      if (view.atTop) {
+      if (!this._rootHasBox()) {
+        // A list written while the page hides the pane: the viewer would drop
+        // a target now. (_captureView found no anchor either, every box being
+        // 0 x 0: the reader's place is not kept through such a write. The
+        // viewer keeps it only when the pane is shown and the list written in
+        // one task, as renderDiff does; ledger H195, section 15 row 23.)
+      } else if (view.atTop) {
         // The pane stays at its top, whatever is the first file now.
         if (this.root.scrollTop !== 0) this.root.scrollTop = 0;
       } else if (anchor && this._listed.has(anchor.id)) {
@@ -1800,7 +1894,10 @@
       record._instance = context?.instance || instance || record._instance;
       this._dropRetiredExpansions(record);
       this._stampHost(record, host);
-      // The rows are new: a flash in progress goes on the new row.
+      // The rows are new after a draw of another diff, and kept after an
+      // update of the annotations alone (from @pierre/diffs 1.7, fact F16):
+      // a flash in progress is put on the row either way, and continues from
+      // where it was (_applyFlash sets the animation's delay).
       if (record._flash) this._applyFlash(record);
       this._queueSplitLayout(record);
       this._queueHoverRestore(id);
@@ -1934,8 +2031,10 @@
       record._splitLayoutQueued = true;
       schedule(() => {
         record._splitLayoutQueued = false;
-        // Every update of an item replaces its rows, and with them the
-        // classes and variables this pass puts on them.
+        // An update to another diff replaces the item's rows, and with them
+        // the classes and variables this pass puts on them; an update of the
+        // annotations alone keeps them (from 1.7, fact F16), and the pass
+        // puts the same classes on them again (it is idempotent).
         window.PierreAnnotations.applySplitAnnotationLayout(record._element?.shadowRoot || null, this.diffStyle);
       });
     }
@@ -1983,9 +2082,10 @@
       const target = typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
       // Not the viewer's own rows, which are in its shadow tree. Lines and
       // line numbers work on pointer events. Its expand controls work on
-      // `click` and lose one to a draw exactly as they do with one viewer
-      // per file, where every draw re-creates the rows too: nothing is
-      // added for them here.
+      // `click` and lose one to a draw of another diff exactly as they do
+      // with one viewer per file, where every draw re-creates the rows:
+      // nothing is added for them here. (From 1.7 a draw of the file's
+      // annotations alone keeps its rows, and such a click arrives: H143.)
       if (!target || target.nodeType !== 1 || target.getRootNode() !== target.ownerDocument) return;
       const host = target.closest('diffs-container');
       if (!host) return;
@@ -2179,6 +2279,10 @@
     _noteReaderScrollInput(event) {
       const root = this.root;
       if (!root || this._destroyed) return;
+      // The reader's own scroll cancels a held target, as it cancels the
+      // viewer's pending one (a wheel, a touch or a press on the pane, a key
+      // pressed on it).
+      if (this._heldScroll && (event.type !== 'keydown' || root.contains(event.target))) this._heldScroll = null;
       let towardEnd = false;
       if (event.type === 'keydown') {
         const target = event.target;
@@ -2553,9 +2657,11 @@
 
     /**
      * Whether the reader is typing in a file: the keyboard focus is in a
-     * text field of one of its cards or forms. Every update of a file's diff
-     * re-creates its rows and takes the focus away from what is slotted into
-     * it (the text is kept), so a background update asks this first.
+     * text field of one of its cards or forms. Every update of a file to
+     * another diff (its contents arriving, a reveal) re-creates its rows and
+     * takes the focus away from what is slotted into it (the text is kept),
+     * so a background update asks this first. (From @pierre/diffs 1.7 an
+     * update of the file's annotations alone keeps the rows, fact F16.)
      * @param {string} fileName
      * @returns {boolean}
      */
@@ -2567,9 +2673,12 @@
     }
 
     /**
-     * After an item is drawn again its rows are new: the hovered-row mark and
-     * the gutter buttons are gone until the pointer moves. When the pointer
-     * rests on the item, tell the viewer where it is.
+     * After an item is drawn with another diff its rows are new: the
+     * hovered-row mark and the gutter buttons are gone until the pointer
+     * moves. When the pointer rests on the item, tell the viewer where it
+     * is. (From @pierre/diffs 1.7 an update of the annotations alone keeps
+     * the rows and the hover; the restore then changes nothing, one row
+     * stays hovered: fact F12.)
      * @private
      */
     _queueHoverRestore(id) {
@@ -3074,7 +3183,7 @@
      * @private
      */
     _drawnExpansionMap(record, drawn) {
-      const map = record._instance?.hunksRenderer?.expandedHunks || null;
+      const map = this._viewerExpansionMap(record._instance);
       if (record._expansionsOf && record._expansionsOf !== drawn) return null;
       return map;
     }
@@ -3193,7 +3302,7 @@
       this.batch(() => {
         this._publish(record.id);
         if (headerOffset !== null) {
-          this._scrollTo({ type: 'item', id: record.id, align: 'start', offset: headerOffset, behavior: 'instant' });
+          this._scrollTo({ type: 'item', id: record.id, align: 'start', offset: headerOffset, behavior: 'instant' }, { whileHidden: 'drop' });
         }
       });
       if (expandAt !== null && this.root && this.root.scrollTop !== expandAt) this.root.scrollTop = expandAt;
@@ -3519,7 +3628,22 @@
      */
     _expansionMap(record) {
       if (record._expansionsOf) return null;
-      return record._instance?.hunksRenderer?.expandedHunks || null;
+      return this._viewerExpansionMap(record._instance);
+    }
+
+    /**
+     * The viewer's record of what the reader expanded by hand in an
+     * instance, as its next layout will draw it. From @pierre/diffs 1.7 a
+     * click on an expand control does not change the row renderer's map: it
+     * makes a copy of it with the click (`instance.pendingExpandedHunks`),
+     * which the instance's next layout puts in the map's place. Until then
+     * the copy is the record; read without it, a click made in the same task
+     * as a reveal would not be folded, and the copy would then be applied,
+     * by hunk index, to the new diff (vendor fact F39).
+     * @private
+     */
+    _viewerExpansionMap(instance) {
+      return instance?.pendingExpandedHunks || instance?.hunksRenderer?.expandedHunks || null;
     }
 
     /**
@@ -3544,7 +3668,7 @@
      * @private
      */
     _retireExpansions(record) {
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (!map || !map.size) return;
       if (record._expansionsOf) return; // already retired, for a diff still on screen
       const drawn = this._drawnDiff(record);
@@ -3595,11 +3719,20 @@
       const hook = (...args) => {
         const staged = renderer.pendingHighlightResult?.diff;
         // A result for the diff that is on screen (its theme changed, say)
-        // leaves the map with it.
-        if (record._instance === instance && record._expansionsOf && staged !== record._expansionsOf) {
+        // leaves the map with it. A call with nothing staged leaves it too,
+        // unless the renderer's next draw is the new diff: from 1.7 the
+        // renderer also calls back when the pool falls back to the main
+        // thread, after a collapsed draw and when a local theme has loaded
+        // (vendor fact F40). After a collapsed draw or a theme the diff on
+        // screen still needs the map; when every worker has failed the next
+        // draw is the new diff, made on the main thread, and the map goes.
+        const nextIsNew = staged == null && record.metadata != null
+          && typeof renderer.getDiffForNextRender === 'function'
+          && renderer.getDiffForNextRender(record.metadata) === record.metadata;
+        if (record._instance === instance && record._expansionsOf && ((staged != null && staged !== record._expansionsOf) || nextIsNew)) {
           this._unwatchNextDiff(record);
           record._expansionsOf = null;
-          const map = renderer.expandedHunks;
+          const map = this._viewerExpansionMap(instance);
           if (map && map.size) this._clearExpansionMap(record, map);
         } else if (record._instance !== instance || !record._expansionsOf) {
           // Nothing left to watch for on this renderer.
@@ -3652,7 +3785,7 @@
       if (drawn === of) return;
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (!map || !map.size) return;
       this._clearExpansionMap(record, map);
       this._publish(record.id);
@@ -3675,20 +3808,33 @@
       if (!record._expansionsOf) return;
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
-      const map = record._instance?.hunksRenderer?.expandedHunks;
+      const map = this._viewerExpansionMap(record._instance);
       if (map && map.size) this._clearExpansionMap(record, map);
     }
 
     /** @private */
     _clearExpansionMap(record, map) {
       map.clear();
-      // The viewer has the item's height cached with the expanded lines.
-      // A draw of another diff lays the item out again, a draw of the same
-      // diff does not (the fallback of _dropRetiredExpansions publishes the
-      // same diff), so the item is told to: the instance's public setMetrics,
-      // forced, with the metrics the viewer was given, drops its measured and
-      // estimated heights (tests/contract/vendor/internals.spec.js; on 1.6.4
-      // this was resetLayoutCache, which 1.7 removed).
+      // Both records of the viewer: the row renderer's map and a click's
+      // copy that the next layout would put in its place (_viewerExpansionMap).
+      const renderer = record._instance?.hunksRenderer;
+      if (renderer?.expandedHunks && renderer.expandedHunks !== map) renderer.expandedHunks.clear();
+      const pending = record._instance?.pendingExpandedHunks;
+      if (pending && pending !== map) pending.clear();
+      // The instance keeps what it measured (wrapped lines, card heights) by
+      // the row indexes of the diff the map was made on. Every time the map
+      // is emptied on a mounted item those measurements belong to rows that
+      // move, also when another diff is drawn next: left in place, the new
+      // diff is laid out with them, and everything above the change moves
+      // (800 px for a line above an expanded gap; the validator and the
+      // audit are silent, because layout and DOM agree with each other). The
+      // instance's public setMetrics, forced, with the metrics the viewer was
+      // given, drops its measured and estimated heights. Pinned through the
+      // bridge by tests/contract/bridge/retire-expansions-layout.spec.js (both
+      // ways the map is emptied before a new diff) and on the viewer alone by
+      // tests/contract/vendor/internals.spec.js (a publish of the same diff,
+      // the fallback of _dropRetiredExpansions). On 1.6.4 this was
+      // resetLayoutCache, which 1.7 removed.
       record._instance?.setMetrics?.(this._viewerOptions?.itemMetrics, true);
     }
 
@@ -4100,10 +4246,19 @@
      * cannot resolve).
      * @private
      */
-    _scrollTo(target) {
+    _scrollTo(target, { whileHidden = 'hold' } = {}) {
       this._onList(() => {
         if (!this._listed.has(target.id)) return;
         if (target.type === 'line' && !this._listShowsLine(target.id, target.lineNumber, target.side)) return;
+        // While the root has no box the viewer would drop the target (and
+        // log an error). A navigation is held, the latest one only, and sent
+        // when the root is back; a target that only keeps something where
+        // it is on screen ('drop') means nothing then.
+        if (!this._rootHasBox()) {
+          if (whileHidden === 'hold') this._heldScroll = target;
+          return;
+        }
+        this._heldScroll = null;
         // A target of the application's ends a follow of the pane's end.
         this._endFollow = null;
         this._readerScroll = null;
@@ -4130,10 +4285,12 @@
     /**
      * Flash lines of a file. The flash starts when the first of their rows
      * is in the DOM (the row of a line being scrolled to or revealed exists
-     * some frames later), and it survives the rows: every update of an item
-     * replaces all its rows, a revealed line is drawn plain first and again
-     * when it has been highlighted, so the flash is put back on the new
-     * rows, continuing from where it was (_onPostRender).
+     * some frames later), and it survives the rows: an update of an item to
+     * another diff replaces all its rows, a revealed line is drawn plain
+     * first and again when it has been highlighted, so the flash is put back
+     * on the new rows, continuing from where it was (_onPostRender). An
+     * update of the annotations alone keeps the rows (from 1.7, fact F16);
+     * the flash is put on them again and continues the same way.
      * @private
      */
     _flashLines(record, lines, side, { maxFrames = 120 } = {}) {
@@ -4527,6 +4684,9 @@
     destroy() {
       document.removeEventListener('keydown', this._onReaderScrollInput, { capture: true });
       document.removeEventListener('keydown', this._onReaderAction, { capture: true });
+      this._rootBoxObserver?.disconnect();
+      this._rootBoxObserver = null;
+      this._heldScroll = null;
       this._endFollow = null;
       this._readerScroll = null;
       document.removeEventListener('pointermove', this._onPointerMove);

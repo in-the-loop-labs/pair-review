@@ -122,36 +122,59 @@ test('parseDiffFromFile takes the number of context lines (`context`, passed on 
   expect(result.none).toEqual({ hunks: 1, additionStart: 20, additionCount: 1, collapsedBefore: 19, isPartial: false });
 });
 
-test('F34: from 1.7 a line longer than tokenizeMaxLineLength is cut, with a "Show full line" button; 0 draws it whole', async ({ harness }) => {
-  // Depends on it: the bridge passes tokenizeMaxLineLength 1000, as it did
-  // on 1.6.4, where the option only stopped the highlighting of a longer
-  // line (drawn whole). On 1.7 the same option cuts the line. Whether the
-  // application keeps the cut is the owner's decision (ledger H188); this
-  // pins both answers so that the decision has its numbers.
+test('F34: from 1.7 a line longer than tokenizeMaxLineLength is cut, with a "Show full line" button; with the row renderer\'s cut length Infinity it is drawn whole and uncoloured, as on 1.6.4; 0 draws it whole and coloured', async ({ harness }) => {
+  // Depends on it: PierreBridge.drawLongLinesWhole. On 1.6.4 the option only
+  // stopped the highlighting of a longer line, which was drawn whole. On 1.7
+  // the same option also cuts the line. The bridge keeps the limit (1000)
+  // and answers Infinity for `DiffHunksRenderer.prototype.getLineCutLength`;
+  // 0 would draw the line whole but tokenize every line however long (ledger
+  // H191: a worker busy for a minute on a minified line of 20,000
+  // characters). The line is the one of E2E diff-render.spec.js "a very long
+  // line wraps".
   const page = await harness.open();
   const result = await page.evaluate(async () => {
     const H = window.H;
-    const long = `const data = "${'x'.repeat(3000)}";`;
+    const long = `const after = '${'lorem ipsum dolor sit amet '.repeat(88)}';`;
     const patch = `diff --git a/long.js b/long.js\nnew file mode 100644\n--- /dev/null\n+++ b/long.js\n@@ -0,0 +1,3 @@\n+const a = 1;\n+${long}\n+const b = 2;\n`;
-    const draw = async (tokenizeMaxLineLength) => {
+    const prototype = window.PierreDiffs.DiffHunksRenderer.prototype;
+    const vendorCutLength = prototype.getLineCutLength;
+    const draw = async (tokenizeMaxLineLength, wholeLines) => {
+      prototype.getLineCutLength = wholeLines ? function () { return Infinity; } : vendorCutLength;
       H.loadWorkload();
+      document.getElementById('root').style.setProperty('--diffs-font-size', '12px');
+      document.getElementById('root').style.setProperty('--diffs-line-height', '1.45');
       H.items = [{ id: 'long.js', type: 'diff', fileDiff: window.PierreDiffs.parsePatchFiles(patch)[0].files[0], annotations: [], version: 0 }];
-      H.create({ ...H.APP_OPTIONS, tokenizeMaxLineLength }, H.APP_CALLBACKS);
+      H.create({ ...H.APP_OPTIONS, tokenizeMaxLineLength, itemMetrics: { diffHeaderHeight: 40, lineHeight: 17.390625 } }, H.APP_CALLBACKS);
       H.cv.setItems(H.items);
       await H.settle(300);
+      await H.until(() => (H.shape('long.js')?.tokens ?? 0) > 0, 10000);
       const row = H.findRow('long.js', 2, 'additions');
       const button = row.querySelector('[data-expand-line]');
-      const out = { text: row.textContent.length, button: !!button, label: button ? button.getAttribute('aria-label') : null, clean: H.auditClean() };
+      const out = {
+        text: row.textContent.length,
+        button: !!button,
+        label: button ? button.getAttribute('aria-label') : null,
+        coloured: row.querySelectorAll('span[style*="--diffs-token"]').length > 0,
+        otherLinesColoured: H.findRow('long.js', 1, 'additions').querySelectorAll('span[style*="--diffs-token"]').length > 0,
+        height: Math.round(row.getBoundingClientRect().height),
+        clean: H.auditClean(),
+      };
       if (button) {
         button.click();
         await H.settle(300);
         out.afterClick = { text: H.findRow('long.js', 2, 'additions').textContent.length, clean: H.auditClean() };
       }
       H.cv.cleanUp();
+      prototype.getLineCutLength = vendorCutLength;
       return out;
     };
-    return { cut: await draw(1000), whole: await draw(0), long: long.length };
+    return { long: long.length, cut: await draw(1000, false), whole: await draw(1000, true), off: await draw(0, false) };
   });
-  expect(result.cut).toEqual({ text: 1000, button: true, label: 'Show full line', clean: true, afterClick: { text: result.long, clean: true } });
-  expect(result.whole).toEqual({ text: result.long, button: false, label: null, clean: true });
+  // The vendor's default with the bridge's limit: cut, the rest behind the button.
+  expect(result.cut).toMatchObject({ text: 1000, button: true, label: 'Show full line', coloured: false, otherLinesColoured: true, clean: true, afterClick: { text: result.long, clean: true } });
+  // What the bridge draws: the whole line, wrapped, uncoloured; the other lines coloured.
+  expect(result.whole).toMatchObject({ text: result.long, button: false, label: null, coloured: false, otherLinesColoured: true, clean: true });
+  expect(result.whole.height).toBeGreaterThan(result.cut.height * 2);
+  // The option switched off: whole, and the long line coloured too.
+  expect(result.off).toMatchObject({ text: result.long, button: false, coloured: true, otherLinesColoured: true, clean: true, height: result.whole.height });
 });
