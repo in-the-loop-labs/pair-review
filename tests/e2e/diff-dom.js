@@ -50,6 +50,8 @@ const { expect, test } = require('@playwright/test');
 const viewerHalf = require('./diff-dom-codeview.js');
 // The file navigator's order, from the application (expectedPaneOrder).
 const FileOrderUtils = require('../../public/js/utils/file-order.js');
+// How many rows of a file the viewer draws at a time (PierreBridge.ROWS_PER_ITEM_WINDOW, read from the production module).
+const { ROWS_PER_ITEM_WINDOW } = require('../utils/bridge-constants.js');
 
 const ROW = '[data-line]';
 const NUMBER_CELL = '[data-column-number]';
@@ -2402,6 +2404,8 @@ const viewerAdapter = viewerHalf.createCodeViewAdapter(
 );
 
 module.exports = {
+  // the viewer's row block: a file of more than two blocks is drawn in windows of its rows
+  ROWS_PER_ITEM_WINDOW,
   // what a development-bundle run needs (tests/e2e/fixtures.js)
   layoutValidator: viewerHalf.layoutValidator,
   // the standing check of every test: problems with the pane's hosts when a

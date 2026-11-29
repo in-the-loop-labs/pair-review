@@ -50,4 +50,12 @@ function appStylesheets() {
   return pr;
 }
 
-module.exports = { ROWLESS_FIX, ROWLESS_SCRIPTS, MARK_ROWLESS, ROWLESS_FIX_FIRST_DRAFT, appStylesheets };
+/**
+ * The bridge's row block: how many rows of an item the viewer draws at a time
+ * (`itemMetrics.hunkLineCount`, PierreBridge.ROWS_PER_ITEM_WINDOW), read from
+ * the production module. A spec that sizes a file by the block, or pins what
+ * the viewer does with the bridge's block, uses this value.
+ */
+const { ROWS_PER_ITEM_WINDOW } = require('../../utils/bridge-constants.js');
+
+module.exports = { ROWLESS_FIX, ROWLESS_SCRIPTS, MARK_ROWLESS, ROWLESS_FIX_FIRST_DRAFT, appStylesheets, ROWS_PER_ITEM_WINDOW };

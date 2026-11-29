@@ -6,6 +6,7 @@
  */
 
 import { test, expect, openBridge } from './bridge-test.js';
+import { ROWS_PER_ITEM_WINDOW as BLOCK } from '../harness/constants.js';
 
 /** Bring up a few files and return a line of the first one that is on screen. */
 async function up(page, options = {}) {
@@ -219,7 +220,7 @@ test('a card on a row the viewer does not draw is in the document and not drawn;
   const page = await openBridge(harness);
   const result = await page.evaluate(async () => {
     const { H, BH } = window;
-    // An added file of 20,000 lines: the viewer draws it in blocks of 5,000 rows, two at a time.
+    // An added file of 20,000 lines: the viewer draws it in blocks of ROWS_PER_ITEM_WINDOW rows, two at a time.
     const id = H.workload.roles.hugeAdded;
     await BH.up({ entries: [BH.diffEntry(H.workload.roles.small), BH.diffEntry(id)] });
     const b = BH.bridge;
@@ -273,7 +274,7 @@ test('a card on a row the viewer does not draw is in the document and not drawn;
   });
   expect(result.total).toBe(20000);
   // In the document, without a row to be shown in.
-  expect(result.atTop.rows).toEqual({ count: 10000, first: 1, last: 10000 });
+  expect(result.atTop.rows).toEqual({ count: 2 * BLOCK, first: 1, last: 2 * BLOCK });
   expect(result.atTop.near).toEqual({ connected: true, drawn: true, height: 30, inPane: expect.any(Boolean) });
   expect(result.atTop.far).toEqual({ connected: true, drawn: false, height: 0, inPane: false });
   expect(result.farWithoutScroll).toBe(true);
@@ -361,7 +362,7 @@ test('a card on a line that was just revealed: its file\'s display draws it wher
   expect(result.short.after).toEqual({ connected: true, drawn: true, hasBox: true });
   expect(result.short.inPaneAfterTheScroll).toBe(true);
   // Drawn in windows: the pane is taken to the line, and the card is waited for until it is drawn there.
-  expect(result.longRows).toBe(10000);
+  expect(result.longRows).toBe(2 * BLOCK);
   expect(result.long.pending).toBe(true);
   expect(result.long.whilePending).toEqual({ connected: true, drawn: false, hasBox: false });
   expect(result.long).toMatchObject({ sent: true, resolved: true, resolvedWhilePending: false, paneMoved: true });
@@ -594,12 +595,14 @@ test('a suggestion whose status changed while its card was untouched shows it at
  * the card unless the viewer draws it already, the card is waited for with
  * the default time, and then the browser scrolls to it.
  */
+// Sized by the bridge's block (B): a file drawn whole shows up to two blocks
+// (2B rows); 2B - 5 shown and 11 revealed is six rows past the second block.
 const REVEAL_NAVIGATIONS = [
-  { name: 'a file drawn whole that the reveal takes past 10,000 rows, first of thirty-one files', position: 'first', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
-  { name: 'the same file in the middle of the pane', position: 'middle', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
-  { name: 'the same file as the last of the pane, the card among the six rows after the block boundary', position: 'last', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
-  { name: 'the same file as the only one', position: 'only', shown: 9995, reveal: [11495, 11505], line: 11500, rows: 10006 },
-  { name: 'a file that was drawn in windows already, a line revealed near its end', position: 'middle', shown: 10010, reveal: [11495, 11505], line: 11500, rows: 10021 },
+  { name: `a file drawn whole that the reveal takes past two blocks (${2 * BLOCK} rows), first of thirty-one files`, position: 'first', shown: 2 * BLOCK - 5, reveal: [11495, 11505], line: 11500, rows: 2 * BLOCK + 6 },
+  { name: 'the same file in the middle of the pane', position: 'middle', shown: 2 * BLOCK - 5, reveal: [11495, 11505], line: 11500, rows: 2 * BLOCK + 6 },
+  { name: 'the same file as the last of the pane, the card among the six rows after the block boundary', position: 'last', shown: 2 * BLOCK - 5, reveal: [11495, 11505], line: 11500, rows: 2 * BLOCK + 6 },
+  { name: 'the same file as the only one', position: 'only', shown: 2 * BLOCK - 5, reveal: [11495, 11505], line: 11500, rows: 2 * BLOCK + 6 },
+  { name: 'a file that was drawn in windows already, a line revealed near its end', position: 'middle', shown: 2 * BLOCK + 10, reveal: [11495, 11505], line: 11500, rows: 2 * BLOCK + 21 },
   // The pane cannot be scrolled beyond its present height: where the file ends the pane, the first target stops at the old diff's end.
   { name: 'a reveal of 8,400 lines at once in the only file, the card far below what the pane\'s height reaches until the new diff is displayed', position: 'only', shown: 3000, reveal: [3001, 11400], line: 11300, rows: 11400, sentAgain: true },
   { name: 'the same reveal in the last of thirty-one files', position: 'last', shown: 3000, reveal: [3001, 11400], line: 11300, rows: 11400, sentAgain: true },
@@ -662,7 +665,7 @@ for (const v of REVEAL_NAVIGATIONS) {
       out.sound = BH.sound();
       return out;
     }, v);
-    expect(result.rowsBefore).toBe(Math.min(v.shown, 10000));
+    expect(result.rowsBefore).toBe(Math.min(v.shown, 2 * BLOCK));
     expect(result.pending).toBe(true);
     expect(result.pendingRows).toBe(v.rows);
     expect(result.sent).toBe(true);

@@ -427,15 +427,19 @@ because violating it produced a real, observed flake or measurable waste.
   is always seen) and assert that no frame lacked the rows (N5 "a range added
   to a file after the reader expanded a gap in it ...").
 - **"In the document" is not "on screen" on the virtualized viewer.** A file
-  of 5,000 rows or more has rows for a window of its lines, and the card of a
-  line outside it is connected with no box. A test that proves a navigation
-  arrived asserts `toBeInViewport()` on the card, never `toBeAttached()` or a
-  count; a test of such a file needs more than 10,000 rows (and lines) for
-  a target the reader's window does not cover at the file's top, and for a
-  file whose top is not drawn while the reader is at its end (since
-  @pierre/diffs 1.7 the window is the block of 5,000 rows the reader is in
-  and the next, clamped to the file's end; N11 "Navigation to a card far
-  down a file longer than the rows the viewer draws").
+  of more than two blocks of rows has rows for a window of its lines, and the
+  card of a line outside it is connected with no box. A block is
+  `ROWS_PER_ITEM_WINDOW` rows (3,334; `diff-dom.js` and
+  `tests/contract/harness/constants.js` export it from the production
+  module): since @pierre/diffs 1.7 the window is the block the reader is in
+  and the next, clamped to the file's end, so a file of up to 6,668 rows is
+  drawn whole. A test that proves a navigation arrived asserts
+  `toBeInViewport()` on the card, never `toBeAttached()` or a count; a test
+  of such a file needs more than two blocks of rows (and lines) for a target
+  the reader's window does not cover at the file's top, and for a file whose
+  top is not drawn while the reader is at its end (N11 "Navigation to a card
+  far down a file longer than the rows the viewer draws"). Size such a file
+  by `ROWS_PER_ITEM_WINDOW`, not by a number.
 - **A position written as "the end" is not the end a frame later.** The
   pane's height is an estimate for everything the viewer has not drawn: a
   file with wrapping lines, and the card of a line that has no row yet, have
