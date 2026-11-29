@@ -427,15 +427,16 @@ because violating it produced a real, observed flake or measurable waste.
   is always seen) and assert that no frame lacked the rows (N5 "a range added
   to a file after the reader expanded a gap in it ...").
 - **"In the document" is not "on screen" on the virtualized viewer.** A file
-  of more than two blocks of rows has rows for a window of its lines, and the
-  card of a line outside it is connected with no box. A block is
+  of more than two blocks of layout lines (its lines, collapsed ones
+  included, with the deleted rows; ledger F43) has rows for a window of its
+  lines, and the card of a line outside it is connected with no box. A block is
   `ROWS_PER_ITEM_WINDOW` rows (3,334; `diff-dom.js` and
   `tests/contract/harness/constants.js` export it from the production
   module): since @pierre/diffs 1.7 the window is the block the reader is in
-  and the next, clamped to the file's end, so a file whose layout lines (its
-  lines, collapsed ones included, with the deleted rows) are at most 6,668
-  is drawn whole (ledger F42, F43). A test that proves a navigation arrived asserts
-  `toBeInViewport()` on the card, never `toBeAttached()` or a count; a test
+  and the next, clamped to the file's end, so a file whose layout lines are
+  at most 6,668 is drawn whole (ledger F42, F43). A test that proves a
+  navigation arrived asserts `toBeInViewport()` on the card, never
+  `toBeAttached()` or a count; a test
   of such a file needs more than two blocks of rows (and lines) for a target
   the reader's window does not cover at the file's top, and for a file whose
   top is not drawn while the reader is at its end (N11 "Navigation to a card
