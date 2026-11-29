@@ -10,10 +10,12 @@ Editing a comment refuses to add a suggestion block to it when the comment is po
 
 The `(Ref Line N)` / `(Ref Lines a-b)` note now stands on its own line, followed by a blank line, for file-level comments too. Before, it shared a line with the start of the comment, which broke a comment that began with a suggestion block, list, heading, quote or table. Editing a posted comment sends the note in this format. An edit of a comment that was posted on `line_start` alone before this release adds the note.
 
-Diffs now pin git's default hunk settings (`--inter-hunk-context=0`, `--diff-algorithm=myers`, `--indent-heuristic`; git 2.11 or later). A user's `diff.interHunkContext`, `diff.algorithm` or `diff.indentHeuristic=false` setting can no longer fuse or shift hunks, which could make GitHub reject the whole review.
+Diffs now pin git's default hunk settings (`--unified=3`, `--inter-hunk-context=0`, `--diff-algorithm=myers`, `--indent-heuristic`, `--find-renames`; git 2.11 or later). A user's `diff.context`, `diff.interHunkContext`, `diff.algorithm` or `diff.indentHeuristic=false` setting can no longer widen, fuse or shift hunks, and `diff.renames=false` can no longer turn a renamed file into one all-added hunk; either could make GitHub reject the whole review. With `diff.renames=copies` (or `copy`), a copied file is now shown as an added file, as GitHub shows it. The annotated diff the AI reads (`git-diff-lines`, and its copy in the code-critic plugin) now uses the same settings, so the AI sees the hunks that its suggestions and tour stops are checked against; before, it ran plain `git diff` with your settings, and printed no diff at all under `color.diff=always`.
 
-If your git config sets `diff.algorithm`, `diff.interHunkContext` or `diff.indentHeuristic=false`, then after upgrading:
-- each existing Local review reports "changes detected" once, even though no file changed, because its stored digest was made with your settings;
-- hunk summaries and tour summaries regenerate once.
+If your git config sets `diff.algorithm`, `diff.interHunkContext`, `diff.indentHeuristic=false`, or `diff.renames` to `false`, `copies` or `copy`, then after upgrading:
+- an existing Local review whose staged or unstaged changes those settings shaped reports "changes detected" once, even though no file changed, because its stored digest was made with your settings (for `diff.renames`, only when those changes include a renamed or copied file);
+- hunk summaries and tour summaries of the hunks those settings shaped are generated again once.
+
+If your git config sets `diff.context`, an existing Local review whose scope includes staged or unstaged changes to tracked files reports "changes detected" once; no summary is generated again, because the stored diffs always named their context width.
 
 With git's default settings you see none of this.

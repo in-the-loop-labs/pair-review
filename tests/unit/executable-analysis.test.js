@@ -49,6 +49,8 @@ vi.mock('../../src/utils/line-validation', () => ({
 // These spies must be in place BEFORE requiring the source module, because
 // execPromise = promisify(exec) is bound at load time.
 const childProcess = require('child_process');
+// The production constant, to check where a provider's diff_args go.
+const { GIT_DIFF_FLAGS } = require('../../src/git/diff-flags');
 const mockExec = vi.spyOn(childProcess, 'exec');
 
 const fsModule = require('fs');
@@ -108,7 +110,7 @@ describe('generateDiffForExecutable', () => {
 
       const cmd = mockExec.mock.calls[0][0];
       expect(cmd).toContain('git -c core.quotePath=false diff');
-      expect(cmd).toContain('--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic');
+      expect(cmd).toContain('--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --find-renames');
       expect(cmd).toContain('abc123...def456');
     });
 
@@ -125,6 +127,10 @@ describe('generateDiffForExecutable', () => {
       const cmd = mockExec.mock.calls[0][0];
       expect(cmd).toContain('--ignore-all-space -M');
       expect(cmd).toContain('abc...def');
+      // After the shared flags, so the provider's own options win over them
+      // (git takes the last one): a -U<n> over --unified=3, --no-renames
+      // over --find-renames (PR #656 review, round 3, R2-N1).
+      expect(cmd).toContain(`${GIT_DIFF_FLAGS} --ignore-all-space -M`);
     });
 
     it('writes diff content to outputPath', async () => {
@@ -225,7 +231,7 @@ describe('generateDiffForExecutable', () => {
       );
 
       const cmd = mockExec.mock.calls[0][0];
-      expect(cmd).toBe('git -c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic');
+      expect(cmd).toBe('git -c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --find-renames');
     });
 
     it('appends diffArgs to fallback git diff', async () => {
@@ -240,6 +246,8 @@ describe('generateDiffForExecutable', () => {
 
       const cmd = mockExec.mock.calls[0][0];
       expect(cmd).toContain('-w --stat');
+      // After the shared flags, as in PR mode (R2-N1).
+      expect(cmd).toContain(`${GIT_DIFF_FLAGS} -w --stat`);
       // Should NOT contain baseSha...headSha
       expect(cmd).not.toContain('...');
     });

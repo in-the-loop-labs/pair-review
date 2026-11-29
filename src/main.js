@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { loadConfig, getConfigDir, showWelcomeMessage, resolveDbName, resolveRepoOptions, resolvePoolConfig, getRepoResetScript, getRepoSkipBulkFetch, getRepoFetchTimeout, resolveLoadSkills, buildCouncilProviderOverrides, resolveBindingRepositoryFromPR } = require('./config');
-const { initializeDatabase, run, queryOne, query, migrateExistingWorktrees, WorktreeRepository, ReviewRepository, RepoSettingsRepository, GitHubReviewRepository, WorktreePoolRepository, CouncilRepository, CommentRepository, AnalysisRunRepository, PRMetadataRepository } = require('./database');
+const { initializeDatabase, run, queryOne, query, migrateExistingWorktrees, WorktreeRepository, ReviewRepository, RepoSettingsRepository, GitHubReviewRepository, WorktreePoolRepository, CouncilRepository, CommentRepository, AnalysisRunRepository, PRMetadataRepository, canonicalCommentRow } = require('./database');
 const { PRArgumentParser } = require('./github/parser');
 const { GitHubClient } = require('./github/client');
 const { buildSubmitPrContext } = require('./github/submit-pr-context');
@@ -1384,7 +1384,9 @@ async function loadHeadlessSuggestions(db, reviewId) {
     ORDER BY file, line_start
   `, [reviewId]);
 
-  return rows.filter(suggestion => {
+  // Under the repository-relative path: a suggestion keeps the model's
+  // `./src/a.js`, which buildReviewComments would never find in the diff (#647).
+  return rows.map(canonicalCommentRow).filter(suggestion => {
     const hasValidPath = typeof suggestion.file === 'string' && suggestion.file.trim() !== '';
     const hasValidLine = suggestion.is_file_level === 1 || suggestion.line_start > 0;
     if (!hasValidPath || !hasValidLine) {

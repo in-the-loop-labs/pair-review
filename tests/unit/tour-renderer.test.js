@@ -678,6 +678,29 @@ describe('TourRenderer', () => {
       }
     });
 
+    // Fix round 2 (M1): whitespace is part of a file name. A stop on
+    // `src/new.js ` that ensureContextFile adds is the tour's own, even when
+    // the reader has a row on `src/new.js`.
+    it('tracks the id of the row it added for `src/new.js ` while the reader has `src/new.js`', async () => {
+      await buildDiff('src/other.js');
+      const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+      const saved = window.DiffRenderer;
+      window.DiffRenderer = DiffRenderer;
+      try {
+        const pm = {
+          ensureContextFile: vi.fn().mockResolvedValue({ type: 'context', contextFile: { id: 7, file: 'src/new.js ' } }),
+          ensureLinesVisible: vi.fn().mockResolvedValue(),
+          contextFiles: [{ id: 3, file: 'src/new.js', line_start: 1, line_end: 20 }],
+        };
+        const r = new TourRenderer(pm);
+        r.setStops([makeStop({ file_path: 'src/new.js ', line_start: 11 })]);
+        await r.prepareStop(0);
+        expect(r._autoAddedContextFileIds.has(7)).toBe(true);
+      } finally {
+        window.DiffRenderer = saved;
+      }
+    });
+
     it('swallows ensureContextFile errors and still attempts ensureLinesVisible', async () => {
       await buildDiff('src/other.js');
       const pm = {

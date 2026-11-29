@@ -5861,12 +5861,13 @@ class ChatPanel {
   async _handleFileLinkClick(linkEl) {
     // A model may write the path as `./src/a.js` or `/src/a.js`; the pane's
     // files and the review's context rows are keyed by the repository-relative
-    // path. The link's path is normalized (DiffRenderer.normalizeFilePath),
+    // path. The link's path is normalized (DiffRenderer.normalizeRepoPath:
+    // `./` and `/` go, whitespace stays, as for every stored row),
     // never matched by suffix: `lib/a.js` names a file of its own, not the
     // changed `src/lib/a.js`. Unnormalized, `./src/a.js` of a changed file
     // was added as a context file and drawn as a second copy of it (#647).
     const raw = linkEl.dataset.file;
-    const file = window.DiffRenderer?.normalizeFilePath?.(raw) || raw;
+    const file = window.DiffRenderer?.normalizeRepoPath?.(raw) || raw;
     const lineStart = linkEl.dataset.lineStart ? parseInt(linkEl.dataset.lineStart, 10) : null;
     const lineEnd = linkEl.dataset.lineEnd ? parseInt(linkEl.dataset.lineEnd, 10) : null;
 

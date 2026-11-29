@@ -178,7 +178,7 @@ class TourRenderer {
       // normalizes `./lib/a.js` to `lib/a.js`): a stop naming a context
       // file the reader added as `./lib/a.js` finds that row and must not
       // take it for its own (unmountAll would delete it).
-      const storedPath = window.DiffRenderer?.normalizeFilePath?.(filePath) || filePath;
+      const storedPath = window.DiffRenderer?.normalizeRepoPath?.(filePath) || filePath;
       const wasAlreadyContext = Array.isArray(this.prManager.contextFiles) &&
         this.prManager.contextFiles.some((cf) => cf.file === storedPath);
       try {

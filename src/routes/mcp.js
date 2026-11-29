@@ -13,7 +13,7 @@ const { GitWorktreeManager } = require('../git/worktree');
 const path = require('path');
 const { getCurrentBranch, generateScopedDiff, computeScopedDigest } = require('../local-review');
 const { reviewScope } = require('../local-scope');
-const { normalizeRepository } = require('../utils/paths');
+const { normalizeRepository, normalizeRepoPath } = require('../utils/paths');
 const logger = require('../utils/logger');
 const { broadcastReviewEvent } = require('../events/review-events');
 const {
@@ -253,8 +253,11 @@ function createMCPServer(db, options = {}) {
       const commentRepo = new CommentRepository(db);
       let comments = await commentRepo.getUserComments(review.id, { includeDismissed: false });
 
+      // Rows are read under the repository-relative path; the agent may name
+      // the file `./src/a.js` (#647).
       if (args.file) {
-        comments = comments.filter(c => c.file === args.file);
+        const wanted = normalizeRepoPath(args.file);
+        comments = comments.filter(c => c.file === wanted);
       }
 
       // Group by file for readability

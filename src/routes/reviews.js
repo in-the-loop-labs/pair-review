@@ -8,7 +8,7 @@
  */
 
 const express = require('express');
-const { query, queryOne, run, withTransaction, CommentRepository, ReviewRepository, AnalysisRunRepository, HunkSummaryRepository, TourRepository } = require('../database');
+const { query, queryOne, run, withTransaction, CommentRepository, ReviewRepository, AnalysisRunRepository, HunkSummaryRepository, TourRepository, canonicalCommentRow } = require('../database');
 const { calculateStats, getStatsQuery } = require('../utils/stats-calculator');
 const { activeAnalyses, reviewToAnalysisId } = require('./shared');
 const logger = require('../utils/logger');
@@ -19,7 +19,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const simpleGit = require('simple-git');
 const { GitWorktreeManager } = require('../git/worktree');
-const { normalizeRepository, normalizePath } = require('../utils/paths');
+const { normalizeRepository, normalizeRepoPath } = require('../utils/paths');
 const { resolveFormat, formatAdoptedComment: formatComment } = require('../utils/comment-formatter');
 const { safeParseJson } = require('../utils/safe-parse-json');
 const { getPRFileContentSpecs } = require('../utils/pr-file-blob-cache');
@@ -95,8 +95,9 @@ router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res
     // comment posted as `./src/a.js` (an agent through the chat API) was
     // stored so: drawn on a context copy of the changed file, listed as
     // `./src/a.js`, and posted file-level under a path GitHub does not
-    // know (#647).
-    const file = typeof rawFile === 'string' ? normalizePath(rawFile) : rawFile;
+    // know (#647). Whitespace stays: `sp.js ` is a file of its own
+    // (normalizeRepoPath; fix round 2, M1).
+    const file = typeof rawFile === 'string' ? normalizeRepoPath(rawFile) : rawFile;
 
     if (!file || !body) {
       return res.status(400).json({
@@ -595,7 +596,9 @@ router.get('/api/reviews/:reviewId/suggestions', validateReviewId, async (req, r
     const config = req.app.get('config') || {};
     const formatConfig = resolveFormat(config.comment_format);
 
-    const suggestions = rows.map(row => {
+    // Under the repository-relative path: a suggestion keeps the model's
+    // `./src/a.js` (#647).
+    const suggestions = rows.map(canonicalCommentRow).map(row => {
       const formattedBody = formatComment({
         body: row.body,
         suggestionText: row.suggestion_text,

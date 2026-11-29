@@ -70,6 +70,37 @@ function normalizePath(filePath) {
 }
 
 /**
+ * The repository-relative path of a file named by a stored row or by what is
+ * submitted: a comment's or suggestion's `file`, a context-file row, a file
+ * filter. It loses a leading `./` (repeated), a leading `/` and doubled
+ * slashes, and nothing else.
+ *
+ * Unlike normalizePath it never trims: whitespace is part of a file name,
+ * and git allows `sp.js ` next to `sp.js`. Trimmed, a comment on the first
+ * was read, stored and submitted as the second (PR #656 review, M1). It does
+ * not resolve git rename syntax either. normalizePath stays for comparing
+ * free text a model wrote against the diff's paths (suggestion validation).
+ * Browser twin: `DiffRenderer.normalizeRepoPath`
+ * (`public/js/modules/diff-renderer.js`); tests/unit/repo-path.test.js holds
+ * both to one table.
+ *
+ * @param {string} filePath
+ * @returns {string} the path, or '' for a non-string or a path that is
+ *   nothing once normalized (`./`, `/`)
+ */
+function normalizeRepoPath(filePath) {
+  if (typeof filePath !== 'string') return '';
+  let result = filePath.replace(/\/+/g, '/');
+  let previous;
+  do {
+    previous = result;
+    while (result.startsWith('./')) result = result.slice(2);
+    if (result.startsWith('/')) result = result.slice(1);
+  } while (result !== previous);
+  return result;
+}
+
+/**
  * Check if two paths are equivalent after normalization
  *
  * @param {string} path1 - First path to compare
@@ -181,6 +212,7 @@ function resolveRenamedFile(fileName) {
 
 module.exports = {
   normalizePath,
+  normalizeRepoPath,
   pathsEqual,
   pathExistsInList,
   pathExistsInSet,

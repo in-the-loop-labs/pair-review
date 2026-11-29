@@ -1097,7 +1097,13 @@ async function openLineCommentForm(page, { file, line, side = 'additions', lineI
 /**
  * Select a range of lines with a real pointer drag down the line-number
  * column: press on the first line's number, drag to the last line's number,
- * release. Resolves once the application reports that selection.
+ * release. Resolves once the application reports that selection: `start`
+ * to `end` named on the pressed `side`, one side only (no `endSide`).
+ * Anything else, such as the range named in the other column or as a
+ * two-sided range, is a miss: the form would open on other rows than the
+ * highlighted ones, the split-layout bug class this helper exists to catch
+ * (PR #656 review F-D). A test that means a two-sided range drags with
+ * dragLineNumbers (`side` and `toSide`) and asserts the selection it gets.
  *
  * The press lands on the LEFT part of the number cell. The gutter-button
  * container is positioned over the right part of the hovered cell, and a
@@ -1153,8 +1159,8 @@ async function selectLineRange(page, { file, start, end, side = 'additions', wai
     }
     if (miss) return { miss };
     const selection = await lineSelection(page, file);
-    if (!selection || selection.start !== first || selection.end !== last) {
-      return { miss: { what: `wanted ${first}-${last}, the application reports ${JSON.stringify(selection)}`, before: to, after: await measureAgain(endCell), selection } };
+    if (!selection || selection.start !== first || selection.end !== last || selection.side !== pressedSide || selection.endSide) {
+      return { miss: { what: `wanted ${first}-${last} (${pressedSide}), the application reports ${JSON.stringify(selection)}`, before: to, after: await measureAgain(endCell), selection } };
     }
     return { value: selection };
   });
@@ -1267,7 +1273,9 @@ async function steadyBox(page, locator, { timeout = 5000 } = {}) {
  * to another, and report what the application selected. Unlike
  * selectLineRange, whatever the application makes of the drag is the
  * answer: a drag across lines the diff does not show stops at them (ledger
- * H184).
+ * H184). Only the press is checked here; the caller asserts `released` (and
+ * `held`) whole, with `toEqual`, so a range named on another side, or with
+ * an `endSide` the caller did not write, fails there.
  *
  * The press must land on `from`. Rows can move under a resting pointer (a
  * file's contents or cards arriving, the pane settling after a scroll: seen
@@ -1581,6 +1589,38 @@ async function scrollDiffUnderPointer(page) {
  */
 async function lineSelection(page, file) {
   return page.evaluate((f) => window.prManager.pierreBridge.getLineSelection(f) || null, file);
+}
+
+/**
+ * For the self-test of selectLineRange's release check only: after each
+ * pointer release (until the next press), the application's line selection
+ * of `file` is reported with `patch` merged in, e.g. `{side: 'LEFT'}` or
+ * `{endSide: 'LEFT'}`. Returns an async function that undoes it; call it in
+ * a `finally`.
+ */
+async function misreportReleasedSelection(page, file, patch) {
+  await page.evaluate(({ f, p }) => {
+    const bridge = window.prManager.pierreBridge;
+    const own = Object.prototype.hasOwnProperty.call(bridge, 'getLineSelection');
+    const real = bridge.getLineSelection;
+    let released = false;
+    const onDown = () => { released = false; };
+    const onUp = () => { released = true; };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointerup', onUp, true);
+    bridge.getLineSelection = function (fileName, ...rest) {
+      const selection = real.call(this, fileName, ...rest);
+      return released && selection && fileName === f ? { ...selection, ...p } : selection;
+    };
+    window.__undoMisreportedSelection = () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointerup', onUp, true);
+      if (own) bridge.getLineSelection = real;
+      else delete bridge.getLineSelection;
+      delete window.__undoMisreportedSelection;
+    };
+  }, { f: file, p: patch });
+  return () => page.evaluate(() => window.__undoMisreportedSelection && window.__undoMisreportedSelection());
 }
 
 /**
@@ -2398,6 +2438,7 @@ module.exports = {
   selectedRowsWatched,
   gutterButtonsLine,
   lineSelection,
+  misreportReleasedSelection,
   hasCommentForm,
   markFileRecord,
   waitForFileRebuilt,

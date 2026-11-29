@@ -1,6 +1,6 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 const { getDiffFileList } = require('./diff-file-list');
-const { normalizePath } = require('./paths');
+const { normalizeRepoPath } = require('./paths');
 const { ContextFileRepository } = require('../database');
 const logger = require('./logger');
 
@@ -25,7 +25,7 @@ async function ensureContextFileForComment(db, review, { file: rawFile, line_sta
     // Compared and stored as the repository-relative path, as the
     // context-files route does: `./src/a.js` of a changed file is that file
     // (#647).
-    const file = normalizePath(rawFile);
+    const file = normalizeRepoPath(rawFile);
     if (!file) return { created: false, expanded: false };
 
     // 1. If the file is already in the diff, nothing to do
@@ -55,7 +55,7 @@ async function ensureContextFileForComment(db, review, { file: rawFile, line_sta
     // joined by a second row.
     const contextFileRepo = new ContextFileRepository(db);
     const existing = (await contextFileRepo.getByReviewId(review.id))
-      .filter(row => normalizePath(row.file) === file);
+      .filter(row => normalizeRepoPath(row.file) === file);
 
     if (existing.length > 0) {
       // 5. Check if ANY existing entry already covers the desired range

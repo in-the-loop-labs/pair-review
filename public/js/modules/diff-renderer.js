@@ -96,6 +96,30 @@ class DiffRenderer {
   }
 
   /**
+   * The repository-relative path of a file named by a stored row (a context
+   * file, a comment): a leading `./` (repeated), a leading `/` and doubled
+   * slashes go, nothing else. Whitespace is part of a file name and rename
+   * syntax is not resolved, unlike normalizeFilePath, which stays for
+   * matching free text against the diff's files. Browser twin of
+   * `normalizeRepoPath` in `src/utils/paths.js`;
+   * tests/unit/repo-path.test.js holds both to one table.
+   *
+   * @param {string} filePath
+   * @returns {string} the path, or '' for a non-string or nothing left
+   */
+  static normalizeRepoPath(filePath) {
+    if (typeof filePath !== 'string') return '';
+    let result = filePath.replace(/\/+/g, '/');
+    let previous;
+    do {
+      previous = result;
+      while (result.startsWith('./')) result = result.slice(2);
+      if (result.startsWith('/')) result = result.slice(1);
+    } while (result !== previous);
+    return result;
+  }
+
+  /**
    * Check whether two file paths should be treated as the same DOM target.
    * @param {string} left - First file path
    * @param {string} right - Second file path

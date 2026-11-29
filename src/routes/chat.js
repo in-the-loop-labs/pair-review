@@ -12,7 +12,7 @@
  */
 
 const express = require('express');
-const { queryOne, query, AnalysisRunRepository, RepoSettingsRepository } = require('../database');
+const { queryOne, query, AnalysisRunRepository, RepoSettingsRepository, canonicalCommentRow } = require('../database');
 const { buildChatPrompt, buildInitialContext } = require('../chat/prompt-builder');
 const { renderApiDocs, buildApiCheatSheet } = require('../chat/api-reference');
 const { GitWorktreeManager } = require('../git/worktree');
@@ -369,8 +369,9 @@ router.post('/api/chat/session', async (req, res) => {
       finalSystemPrompt = buildChatPrompt({ review, prData, chatInstructions, commentFormatTemplate: formatConfig.template });
 
       if (!skipAnalysisContext) {
-        // Fetch all AI suggestions from the latest analysis run
-        suggestions = await query(db, `
+        // Fetch all AI suggestions from the latest analysis run, under the
+        // repository-relative path (a suggestion keeps the model's `./src/a.js`, #647)
+        suggestions = (await query(db, `
           SELECT
             id, ai_run_id, ai_level, ai_confidence,
             file, line_start, line_end, type, title, body,
@@ -390,7 +391,7 @@ router.post('/api/chat/session', async (req, res) => {
               LIMIT 1
             )
           ORDER BY file, line_start
-        `, [reviewId, reviewId]);
+        `, [reviewId, reviewId])).map(canonicalCommentRow);
 
         // Fetch the analysis run record for metadata and summary
         if (suggestions && suggestions.length > 0 && suggestions[0].ai_run_id) {
@@ -771,8 +772,9 @@ router.get('/api/chat/analysis-context/:runId', async (req, res) => {
 
     const db = req.app.get('db');
 
-    // Fetch AI suggestions for this specific run (top-level only: ai_level IS NULL)
-    const suggestions = await query(db, `
+    // Fetch AI suggestions for this specific run (top-level only: ai_level IS NULL),
+    // under the repository-relative path (#647)
+    const suggestions = (await query(db, `
       SELECT
         id, ai_run_id, ai_level, ai_confidence,
         file, line_start, line_end, type, title, body,
@@ -784,7 +786,7 @@ router.get('/api/chat/analysis-context/:runId', async (req, res) => {
         AND (is_raw = 0 OR is_raw IS NULL)
         AND ai_run_id = ?
       ORDER BY file, line_start
-    `, [reviewId, runId]);
+    `, [reviewId, runId])).map(canonicalCommentRow);
 
     // Fetch the analysis run record for metadata
     const analysisRunRepo = new AnalysisRunRepository(db);

@@ -226,11 +226,14 @@ for (const mode of MODES) {
       await expect(inlineSuggestion(page, id)).toBeInViewport();
     });
 
-    test('an AI-panel click on a finding that names its file in another form expands the collapsed file completely', async ({ page }) => {
-      // The server keeps a finding's path as the model wrote it and accepts
-      // './<path>' for <path>. Such a finding has no card in the diff; its
-      // click still opens the file, and must open all of it: the code, and
-      // the state behind the header's chevron.
+    test('an AI-panel click on a finding stored with its file in another form (read by the server canonical) expands the collapsed file completely', async ({ page }) => {
+      // The server stores a finding's path as the model wrote it and accepts
+      // './<path>' for <path>; since PR #656's review (F-A, ledger H207) it
+      // reads the row back as <path>, so the finding also has a card in the
+      // file. Its click opens the file, and must open all of it: the code,
+      // and the state behind the header's chevron. The browser's own alias
+      // resolution is driven end to end by an external thread in
+      // path-aliases.spec.js.
       const line = changedLines(MANY, middle).additions[0];
       const [id] = await seedSuggestions(page, mode.reviewId, [
         { file: `./${middle}`, line_start: line, title: 'Finding that names its file with a leading dot', body: 'Body.' }
@@ -251,8 +254,8 @@ for (const mode of MODES) {
 
       await expandReviewPanel(page);
       await page.locator(`.finding-item[data-id="${id}"]`).click();
-      // The finding has no card, so nothing scrolls to the file: it is opened
-      // where it is, 30 files below. What follows needs its element.
+      // What follows needs the file's element, wherever the click left the
+      // pane.
       await expect.poll(() => page.evaluate((f) => window.prManager.isFileCollapsed(f), middle)).toBe(false);
       await ensureMounted(page, middle);
       await expect(fileWrapper(page, middle)).not.toHaveClass(/collapsed/);

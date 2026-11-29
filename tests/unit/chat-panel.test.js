@@ -8142,6 +8142,14 @@ describe('ChatPanel', () => {
         expect(global.fetch).not.toHaveBeenCalled();
       });
 
+      // Fix round 2 (M1): whitespace is part of a file name.
+      it('`sp.js ` is not the changed `sp.js`: it is posted as `sp.js `', async () => {
+        const mgr = createMockPRManager({ diffFiles: [{ file: 'sp.js' }], currentPR: { id: 99 } });
+        global.fetch.mockResolvedValue({ status: 201 });
+        await mgr.ensureContextFile('./sp.js ', 10, 20);
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ file: 'sp.js ', line_start: 10, line_end: 20 });
+      });
+
       it('a new file is posted under its canonical path', async () => {
         const mgr = createMockPRManager({ currentPR: { id: 99 } });
         global.fetch.mockResolvedValue({ status: 201 });
@@ -8531,6 +8539,13 @@ describe('ChatPanel', () => {
       await chatPanel._handleFileLinkClick(link('./lib/new.js', 3));
       expect(global.window.prManager.ensureContextFile).toHaveBeenCalledWith('lib/new.js', 3, null);
       expect(global.window.prManager.scrollToContextFile).toHaveBeenCalledWith('lib/new.js', 3, 11);
+    });
+
+    // Fix round 2 (M1): whitespace is part of a file name.
+    it('a link to `src/app.js ` (trailing space) is not the changed `src/app.js`', async () => {
+      await chatPanel._handleFileLinkClick(link('./src/app.js ', 3));
+      expect(chatPanel._scrollToLine).not.toHaveBeenCalled();
+      expect(global.window.prManager.ensureContextFile).toHaveBeenCalledWith('src/app.js ', 3, null);
     });
 
     it('no suffix matching: a path that ends a changed file\'s path is a file of its own', async () => {

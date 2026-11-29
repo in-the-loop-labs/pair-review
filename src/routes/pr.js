@@ -64,7 +64,7 @@ const { validateCouncilConfig, normalizeCouncilConfig } = require('./councils');
 const { resolveReviewConfig } = require('../review-config');
 const { TIERS, TIER_ALIASES, VALID_TIERS, resolveTier } = require('../ai/prompts/config');
 const { getProviderClass, createProvider } = require('../ai/provider');
-const { CommentRepository } = require('../database');
+const { CommentRepository, canonicalCommentRow } = require('../database');
 const { runExecutableAnalysis } = require('./executable-analysis');
 const analysesRouter = require('./analyses');
 const { worktreeLock } = require('../git/worktree-lock');
@@ -1579,8 +1579,11 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
     const reviewRepo = new ReviewRepository(db);
     const { review } = await reviewRepo.getOrCreate({ prNumber, repository });
 
-    // Get all active user comments for this PR using review.id
-    const comments = await query(db, `
+    // Get all active user comments for this PR using review.id, under the
+    // repository-relative path: a row stored as `./src/a.js` before paths
+    // were normalized must map onto the diff and reach GitHub as `src/a.js`
+    // (#647).
+    const comments = (await query(db, `
       SELECT
         id,
         file,
@@ -1594,7 +1597,7 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
       FROM comments
       WHERE review_id = ? AND source = 'user' AND ${CommentRepository.pendingCommentSql('comments')}
       ORDER BY file, line_start
-    `, [review.id]);
+    `, [review.id])).map(canonicalCommentRow);
 
     // Get worktree path and generate diff for position calculation
     const worktreeManager = new GitWorktreeManager(db);
@@ -2806,7 +2809,7 @@ router.get('/api/pr/:owner/:repo/:number/share', async (req, res) => {
           ORDER BY file, line_start
         `, [review.id, targetRun.id]);
 
-        payload.suggestions = rows.map(row => ({
+        payload.suggestions = rows.map(canonicalCommentRow).map(row => ({
           id: row.id,
           file: row.file,
           lineStart: row.line_start,

@@ -347,6 +347,20 @@ describe('ensureContextFileForComment', () => {
       expect(mockAdd).not.toHaveBeenCalled();
     });
 
+    // PR #656 review, fix round 3 (R2-S1b): whitespace is part of a name.
+    // An unchanged `sp.js ` gets its own row; the reader's `sp.js` row is
+    // another file and is neither reused nor extended.
+    it('a comment on an unchanged `sp.js ` adds its own row and leaves the `sp.js` row alone', async () => {
+      mockGetDiffFileList.mockResolvedValue([]);
+      mockGetByReviewId.mockResolvedValue([
+        { file: 'sp.js', id: 5, line_start: 1, line_end: 25 }
+      ]);
+      const result = await ensureContextFileForComment(db, review, { file: 'sp.js ', line_start: 30, line_end: 30 });
+      expect(mockUpdateRange).not.toHaveBeenCalled();
+      expect(mockAdd).toHaveBeenCalledWith(42, 'sp.js ', 20, 40, 'Auto-added for comment');
+      expect(result.created).toBe(true);
+    });
+
     it('a path that is nothing once normalized does nothing', async () => {
       const result = await ensureContextFileForComment(db, review, { file: './', line_start: 1 });
       expect(result).toEqual({ created: false, expanded: false });
