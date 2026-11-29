@@ -297,7 +297,7 @@ test('a card on a line that was just revealed: its file\'s display draws it wher
     const SHORT = 'ctx/short.js';
     const LONG = 'ctx/long.js';
     // Two coloured context files (under 400 KB and 12,000 lines each, so short lines in the long one). The long one shows 11,000 of
-    // its 11,999 lines, more than two blocks of the viewer's rows: it is drawn in windows of its rows.
+    // its 11,999 lines, more than two blocks of the viewer's rows: the viewer draws it in windows of its rows even at its top.
     const shortLines = (count) => `${Array.from({ length: count }, (_, i) => `const a${i + 1} = ${i + 1};`).join('\n')}\n`;
     await BH.up({ entries: [
       BH.contextEntry(SHORT, { contents: BH.numberedLines(400), ranges: [{ startLine: 100, endLine: 120 }] }),
@@ -609,8 +609,10 @@ for (const v of REVEAL_NAVIGATIONS) {
   test(`navigating to a card on a line that was just revealed in a long file: ${v.name}`, async ({ harness }) => {
     // Hazard H155. Three things have to hold together: the card is not taken
     // as "about to be drawn" when the diff that awaits display is drawn in
-    // windows (PierreBridge.drawnRowCount: more than two blocks of the
-    // viewer's rows), the rows after a block boundary are drawn when the
+    // windows (PierreBridge._displayWillDraw: a diff of one block of the
+    // viewer's rows or more, ROWS_PER_ITEM_WINDOW, counted by drawnRowCount;
+    // the files here have more lines than two blocks, so the viewer draws
+    // them in windows too), the rows after a block boundary are drawn when the
     // pane is there (vendor fact F30, fixed in 1.7), and a target sent while
     // the old diff was on screen is sent again once the new one is
     // (whenAnnotationRendered). The file has short lines: a coloured context

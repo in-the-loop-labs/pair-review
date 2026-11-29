@@ -1441,6 +1441,132 @@ describe('scroll targets, selection, code text', () => {
     expect(viewer().calls.some((c) => c.name === 'scrollTo' && c.args[0].type === 'position')).toBe(false);
   });
 
+  describe('a scroll target asked for while the pane has no box (ledger F38)', () => {
+    const noBox = () => { bridge.root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }); };
+    const box = () => { bridge.root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800 }); };
+    beforeEach(() => {
+      bridge.renderAll([diffEntry(A), diffEntry(B)]);
+    });
+
+    it('is held, the latest one only, and sent when the pane has a box again', () => {
+      noBox();
+      viewer().calls.length = 0;
+      expect(bridge.scrollToItem('src/a.js')).toBe(true);
+      expect(bridge.scrollToLine('src/a.js', 120, 'RIGHT', { flash: false })).toBe(true);
+      // Nothing reaches the viewer, which would drop it and log an error.
+      expect(viewer().count('scrollTo')).toBe(0);
+      // Still no box: nothing.
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+      expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: 'src/a.js', lineNumber: 120, side: 'additions', align: 'center', behavior: 'smooth' });
+      // Once.
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+    });
+
+    it('is cancelled by the reader\'s own scroll on the pane and by destroy, and replaced by a target sent with a box', () => {
+      noBox();
+      viewer().calls.length = 0;
+      bridge.scrollToItem('src/a.js');
+      bridge.root.dispatchEvent(new env.window.WheelEvent('wheel', { deltaY: 100, bubbles: true }));
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      // A key pressed elsewhere on the page does not cancel it.
+      env.window.document.body.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+      box();
+      bridge.scrollToItem('src/b.js');
+      expect(viewer().count('scrollTo')).toBe(1);
+      expect(viewer().last('scrollTo').args[0].id).toBe('src/b.js');
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(1);
+
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      const v = viewer();
+      bridge.destroy();
+      box();
+      bridge._sendHeldScroll();
+      expect(v.count('scrollTo')).toBe(1);
+    });
+
+    it('a press on the pane both commits the selection (the line-selection change) and cancels a held target, and after destroy neither listens; a new bridge on the same root listens once', () => {
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      expect(bridge._heldScroll).not.toBeNull();
+      const order = [];
+      const commit = bridge._commitSelection.bind(bridge);
+      bridge._commitSelection = () => { order.push('commit'); commit(); };
+      const note = bridge._noteReaderScrollInput.bind(bridge);
+      bridge._noteReaderScrollInput = (event) => { order.push(`scroll-input:${event.type}`); note(event); };
+      const root = bridge.root;
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      // Both listeners run (passive, neither stops the event): the source is committed first, then the held target goes.
+      expect(order).toEqual(['commit', 'scroll-input:pointerdown']);
+      expect(bridge._heldScroll).toBeNull();
+      // A key on the pane: the same two (on the document, the held target's
+      // listener was added first). (A navigation commits too: reset after it.)
+      bridge.scrollToItem('src/a.js');
+      order.length = 0;
+      const inPane = env.window.document.createElement('textarea');
+      root.appendChild(inPane);
+      inPane.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(order).toEqual(['scroll-input:keydown', 'commit']);
+      expect(bridge._heldScroll).toBeNull();
+      // Destroyed: nothing listens any more.
+      bridge.scrollToItem('src/a.js');
+      const held = bridge._heldScroll;
+      bridge.destroy();
+      order.length = 0;
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      inPane.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(order).toEqual([]);
+      expect(held).not.toBeNull();
+      expect(bridge._heldScroll).toBeNull();
+      // A new bridge on the same root: one listener of each.
+      create({ root });
+      bridge.renderAll([diffEntry(A)]);
+      const commits = vi.spyOn(bridge, '_commitSelection');
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      expect(commits).toHaveBeenCalledTimes(1);
+      inPane.remove();
+    });
+
+    it('a target whose file the list no longer has by the time the pane is back is dropped', () => {
+      noBox();
+      viewer().calls.length = 0;
+      bridge.scrollToItem('src/b.js');
+      bridge.renderAll([diffEntry(A)]);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().calls.filter((c) => c.name === 'scrollTo' && c.args[0].id === 'src/b.js')).toHaveLength(0);
+    });
+
+    it('the collapse landing is not held: it only keeps a header where it is on screen', () => {
+      noBox();
+      bridge._stuckHeaderOffset = () => 12;
+      viewer().calls.length = 0;
+      expect(bridge.setCollapsed('src/a.js', true)).toBe(true);
+      box();
+      bridge._sendHeldScroll();
+      expect(viewer().count('scrollTo')).toBe(0);
+    });
+
+    it('a list written while the pane has no box sends no view-restoring target: the viewer keeps the place itself', () => {
+      noBox();
+      bridge._captureView = () => ({ atTop: false, anchor: { id: 'src/a.js', itemTop: 5, line: null }, scrollTop: 300, selection: null, focus: null });
+      viewer().calls.length = 0;
+      bridge.renderAll([diffEntry(A), diffEntry(B)]);
+      expect(viewer().count('scrollTo')).toBe(0);
+    });
+  });
+
   it('scrollToLine answers false, and scrolls nowhere, for a line the data does not show', () => {
     expect(bridge.scrollToLine('src/a.js', 10, 'RIGHT')).toBe(false);
     expect(bridge.scrollToLine('nope.js', 120, 'RIGHT')).toBe(false);
@@ -2101,6 +2227,17 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     expect(instance.setMetrics).not.toHaveBeenCalled();
   });
 
+  it('a click recorded for the next layout (1.7: instance.pendingExpandedHunks) is folded by a reveal and emptied with the map', () => {
+    // The file is not drawing the diff the click was made on: the map goes at once.
+    record._element = null;
+    instance.pendingExpandedHunks = new Map([...instance.hunksRenderer.expandedHunks.entries(), [0, { fromStart: 0, fromEnd: 4 }]]);
+    const pending = instance.pendingExpandedHunks;
+    bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+    expect(pending.size).toBe(0);
+    expect(instance.hunksRenderer.expandedHunks.size).toBe(0);
+    expect(instance.setMetrics).toHaveBeenCalledTimes(1);
+  });
+
   describe('the row renderer\'s callback, taken over while a record waits for the next diff', () => {
     let original;
     beforeEach(() => {
@@ -2127,6 +2264,34 @@ describe('what the reader expanded by hand, while the file still draws the diff 
       expect(sizeAtCall).toBe(0);
       expect(instance.setMetrics).toHaveBeenCalledTimes(1);
       expect(record._expansionsOf).toBeNull();
+      expect(instance.hunksRenderer.onRenderUpdate).toBe(original);
+    });
+
+    it('a call with nothing staged (from 1.7: the pool\'s fallback, a collapsed draw, a local theme) is called through and keeps the record and its map', () => {
+      const map = instance.hunksRenderer.expandedHunks;
+      bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+      const hook = instance.hunksRenderer.onRenderUpdate;
+      instance.hunksRenderer.pendingHighlightResult = undefined;
+      hook();
+      expect(original).toHaveBeenCalledTimes(1);
+      expect(map.size).toBe(1);
+      expect(record._expansionsOf).toBe(drawn);
+      expect(instance.hunksRenderer.onRenderUpdate).toBe(hook);
+      expect(instance.setMetrics).not.toHaveBeenCalled();
+    });
+
+    it('a call with nothing staged whose next draw is the new diff (every worker failed) drops the record and its map', () => {
+      const map = instance.hunksRenderer.expandedHunks;
+      bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+      const hook = instance.hunksRenderer.onRenderUpdate;
+      instance.hunksRenderer.pendingHighlightResult = undefined;
+      instance.hunksRenderer.getDiffForNextRender = (diff) => diff;
+      let sizeAtCall = null;
+      original.mockImplementation(() => { sizeAtCall = map.size; });
+      hook();
+      expect(sizeAtCall).toBe(0);
+      expect(record._expansionsOf).toBeNull();
+      expect(instance.setMetrics).toHaveBeenCalledTimes(1);
       expect(instance.hunksRenderer.onRenderUpdate).toBe(original);
     });
 
@@ -2286,6 +2451,46 @@ describe('side helpers', () => {
     expect(PierreBridge.toPierreSide(undefined)).toBe('additions');
     expect(PierreBridge.toPairReviewSide('deletions')).toBe('LEFT');
     expect(PierreBridge.toPairReviewSide('additions')).toBe('RIGHT');
+  });
+});
+
+describe('every line is drawn whole, however long (vendor fact F34)', () => {
+  it('drawLongLinesWhole makes the row renderer\'s cut length Infinity, once, however often it is called and from however many loads of the bridge', () => {
+    class DiffHunksRenderer {
+      getLineCutLength() { return 1000; }
+    }
+    expect(PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    const installed = DiffHunksRenderer.prototype.getLineCutLength;
+    expect(new DiffHunksRenderer().getLineCutLength({ tokenizeMaxLineLength: 1000 })).toBe(Infinity);
+    expect(installed.pairReviewDrawsLongLinesWhole).toBe(true);
+    expect(PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    const again = loadCodeViewBridge(vendor, { into: env.window });
+    expect(again.PierreBridge.drawLongLinesWhole(DiffHunksRenderer)).toBe(true);
+    expect(DiffHunksRenderer.prototype.getLineCutLength).toBe(installed);
+  });
+
+  it('constructing a bridge installs it on the vendor\'s class; without the class or its method the bridge says so and works', () => {
+    create();
+    const installed = env.window.PierreDiffs.DiffHunksRenderer.prototype.getLineCutLength;
+    expect(installed.pairReviewDrawsLongLinesWhole).toBe(true);
+    create();
+    expect(env.window.PierreDiffs.DiffHunksRenderer.prototype.getLineCutLength).toBe(installed);
+
+    expect(PierreBridge.drawLongLinesWhole(undefined)).toBe(false);
+    expect(PierreBridge.drawLongLinesWhole(class {})).toBe(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    env.window.PierreDiffs.DiffHunksRenderer = class {};
+    create();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('getLineCutLength'));
+    warn.mockRestore();
+    expect(bridge.available).toBe(true);
+    expect(bridge.renderAll([diffEntry(A)])).toBe(true);
+  });
+
+  it('the highlighter\'s limit stays 1000: a longer line is drawn uncoloured, as on main', () => {
+    create();
+    expect(bridge._getWorkerRenderOptions().tokenizeMaxLineLength).toBe(1000);
   });
 });
 
