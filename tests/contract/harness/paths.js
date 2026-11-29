@@ -62,7 +62,7 @@ function bundleStaleness(stamp, expected) {
   const problems = [];
   if (stamp.version !== expected.version) problems.push(`built from @pierre/diffs ${stamp.version}, ${expected.version} is installed`);
   if (stamp.mode !== expected.mode) problems.push(`built in ${stamp.mode} mode, ${expected.mode} expected`);
-  if (stamp.inputs !== expected.inputs) problems.push(`built from other build inputs (${stamp.inputs || 'no hash'}, the entry and build script on disk are ${expected.inputs})`);
+  if (stamp.inputs !== expected.inputs) problems.push(`built from other build inputs (${stamp.inputs || 'no hash'}, the build inputs on disk are ${expected.inputs})`);
   return problems;
 }
 
