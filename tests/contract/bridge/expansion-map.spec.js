@@ -107,3 +107,67 @@ test('a call of the row renderer\'s callback with nothing staged (the pool\'s fa
   expect(result.sound).toEqual({ orphans: 0, clean: true });
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+
+test('every worker slot failing while a reveal awaits display: the renderer\'s call with nothing staged whose next draw is the new diff retires the map, and the new diff is drawn once without it', async ({ harness }) => {
+  // The other side of F40. When the pool gives up, the renderer calls back
+  // once with nothing staged and its next draw is the new diff, made on the
+  // main thread (getDiffForNextRender answers the record's metadata). The
+  // map must go in that call: kept, the new diff is drawn once with the old
+  // map and the fallback of _dropRetiredExpansions draws it again in the
+  // same task, which the development validator reports (the phase-1d
+  // verifier: 4 of 4). The expanded lines stay on screen through the wait.
+  test.setTimeout(120000);
+  const page = await openBridge(harness);
+  // The pool's own reports of the slots this test fails on purpose.
+  harness.allowErrors(page, /WorkerPoolManager: (all \d+ worker slots failed|worker failed)|contract: slot failed/);
+  await page.evaluate(async ({ CONTEXT }) => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    // A large context file, so the worker takes a while with the new diff.
+    await BH.up({ entries: [BH.diffEntry(roles.small), BH.contextEntry(CONTEXT, { contents: BH.numberedLines(6000), ranges: [{ startLine: 100, endLine: 120 }, { startLine: 300, endLine: 310 }] }), BH.diffEntry(roles.medium)] });
+    BH.bridge.scrollToItem(CONTEXT);
+    await H.settle(200);
+    await H.until(() => (H.shape(CONTEXT)?.tokens ?? 0) > 0, 30000);
+    await H.settle(200);
+  }, { CONTEXT });
+  const box = await clickExpandControl(page, CONTEXT, 1, 'up');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  const result = await page.evaluate(async ({ CONTEXT }) => {
+    const { H, BH } = window;
+    const b = BH.bridge;
+    const record = b.files.get(CONTEXT);
+    const rowOf = (n) => !!H.host(CONTEXT)?.shadowRoot.querySelector(`[data-content] > [data-line="${n}"]`);
+    await H.until(() => rowOf(121) && rowOf(140));
+    b.addContextRanges(CONTEXT, [{ startLine: 200, endLine: 205 }]);
+    const waiting = { retired: !!record._expansionsOf, displayed: b.isDiffDisplayed(CONTEXT) };
+    const wm = b.workerManager;
+    for (const slot of [...wm.workerSlots]) wm.failWorkerSlot(slot, new Error('contract: slot failed'));
+    let frames = 0;
+    let framesWithoutExpanded = 0;
+    for (let i = 0; i < 400 && !b.isDiffDisplayed(CONTEXT); i++) {
+      await H.raf(1);
+      frames++;
+      if (H.host(CONTEXT) && !(rowOf(121) && rowOf(140))) framesWithoutExpanded++;
+    }
+    await BH.displayed(CONTEXT, 15000);
+    await H.settle(600);
+    const after = {
+      displayed: b.isDiffDisplayed(CONTEXT),
+      retired: !!record._expansionsOf,
+      watch: !!record._expansionWatch,
+      map: record._instance?.hunksRenderer?.expandedHunks?.size ?? null,
+      rows: [121, 140, 200, 205].map(rowOf),
+    };
+    H.root.scrollTop += 40;
+    await H.settle(200);
+    H.root.scrollTop -= 40;
+    await H.settle(300);
+    return { waiting, framesWithoutExpanded, after, failed: wm.getStats().workersFailed, sound: BH.sound() };
+  }, { CONTEXT });
+  expect(result.waiting).toEqual({ retired: true, displayed: false });
+  expect(result.failed).toBe(true);
+  expect(result.framesWithoutExpanded).toBe(0);
+  expect(result.after).toEqual({ displayed: true, retired: false, watch: false, map: 0, rows: [true, true, true, true] });
+  expect(result.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
