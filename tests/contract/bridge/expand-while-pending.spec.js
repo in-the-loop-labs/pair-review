@@ -24,17 +24,20 @@ const CONTEXT = 'src/mod01/shared-helpers.js';
 const RANGES = [{ startLine: 1, endLine: 10 }, { startLine: 100, endLine: 110 }, { startLine: 200, endLine: 210 }];
 
 /** A page of its own for each measurement: nothing the reader expanded in one is in the next. */
-async function openWithContext(harness, ranges = RANGES) {
+async function openWithContext(harness, ranges = RANGES, { large = false } = {}) {
   const page = await openBridge(harness);
-  await page.evaluate(async ({ CONTEXT, ranges }) => {
+  await page.evaluate(async ({ CONTEXT, ranges, large }) => {
     const { H, BH } = window;
     const { roles } = H.workload;
-    await BH.up({ entries: [BH.diffEntry(roles.small), BH.contextEntry(CONTEXT, { contents: BH.numberedLines(400), ranges }), BH.diffEntry(roles.medium)] });
+    const entries = [BH.diffEntry(roles.small), BH.contextEntry(CONTEXT, { contents: BH.numberedLines(400), ranges }), BH.diffEntry(roles.medium)];
+    // A long file below, far enough to scroll the context file out of the mounted window.
+    if (large) entries.push(BH.diffEntry(roles.large));
+    await BH.up({ entries });
     BH.bridge.scrollToItem(CONTEXT);
     await H.settle(200);
     await H.until(() => (H.shape(CONTEXT)?.tokens ?? 0) > 0, 30000);
     await H.settle(200);
-  }, { CONTEXT, ranges });
+  }, { CONTEXT, ranges, large });
   return page;
 }
 
@@ -238,6 +241,267 @@ test('an expand click while a reveal awaits display, then a list write before th
   await page.evaluate(() => window.__hold.release());
   const after = await settledState(page, CONTEXT);
   const expected = union(clickedAlone, [[50, 55]]);
+  expect(after.runs).toEqual(expected);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
+  expect(after.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+// ─── Each way the wait ends, and what a click in it leaves ──────────────
+//
+// A retired map goes in one of three places: the row renderer's callback
+// when the new diff's highlight result is staged (the tests above), the
+// fallback in _onPostRender when the viewer drew another diff without that
+// callback (_dropRetiredExpansions), and the unmount of the file
+// (_dropExpansionsOfUnmounted). Each of them carries a click of the wait by
+// line, and each is pinned here.
+
+const reveal = (page, ranges) => page.evaluate(({ CONTEXT, ranges }) => window.BH.bridge.addContextRanges(CONTEXT, ranges), { CONTEXT, ranges });
+const displayedNow = (page) => page.evaluate((CONTEXT) => window.BH.bridge.isDiffDisplayed(CONTEXT), CONTEXT);
+
+/** Lines a click opened: the runs of `clicked` that are not one of `ranges`. */
+function openedBy(clicked, ranges = RANGES) {
+  return clicked.filter(([a, b]) => !ranges.some((r) => r.startLine === a && r.endLine === b));
+}
+
+/** The viewer's answer to one click with nothing pending, on a page of its own. */
+async function clickedWithNothingPending(harness, index, kind, options = {}) {
+  const page = await openWithContext(harness, RANGES, options);
+  const box = await clickExpandControl(page, CONTEXT, index, kind);
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  const runs = (await settledState(page, CONTEXT)).runs;
+  expect(openedBy(runs).length, JSON.stringify(runs)).toBeGreaterThan(0);
+  await page.close();
+  return runs;
+}
+
+test('an expand click while a reveal awaits display, on a file that leaves the mounted window before the display, opens the gap that was clicked when the file returns (H146, unmounted)', async ({ harness }) => {
+  test.setTimeout(150000);
+  const clickedAlone = await clickedWithNothingPending(harness, 2, 'down', { large: true });
+
+  const page = await openWithContext(harness, RANGES, { large: true });
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 50, endLine: 55 }]);
+  const box = await clickExpandControl(page, CONTEXT, 2, 'down');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  expect(await displayedNow(page), 'the click was made while the new diff awaited display').toBe(false);
+  // The reader scrolls on to the long file below before the new diff is
+  // shown: the context file is unmounted while its map is retired, and the
+  // result the row renderer's callback waits for is never staged for it.
+  const away = await page.evaluate(async (CONTEXT) => {
+    const { H, BH } = window;
+    const record = BH.bridge.files.get(CONTEXT);
+    const retiredBefore = !!record._expansionsOf;
+    const from = BH.lifecycle.length;
+    const unmounted = () => BH.lifecycle.slice(from).some((e) => e.id === CONTEXT && e.phase === 'unmount');
+    BH.bridge.scrollToItem(H.workload.roles.large);
+    await H.settle(200);
+    for (let i = 0; i < 40 && !unmounted(); i++) {
+      H.root.scrollTop += 2000;
+      await H.settle(120);
+    }
+    return { retiredBefore, unmounted: unmounted(), element: !!BH.bridge.findFileElement(CONTEXT), retired: !!record._expansionsOf };
+  }, CONTEXT);
+  expect(away).toEqual({ retiredBefore: true, unmounted: true, element: false, retired: false });
+  await page.evaluate(() => window.__hold.release());
+  await page.evaluate(async (CONTEXT) => {
+    const { H, BH } = window;
+    BH.bridge.scrollToItem(CONTEXT);
+    await H.settle(200);
+  }, CONTEXT);
+  const after = await settledState(page, CONTEXT);
+  const expected = union(clickedAlone, [[50, 55]]);
+  expect(after.runs).toEqual(expected);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
+  expect({ retired: after.retired, watch: after.watch }).toEqual({ retired: false, watch: false });
+  expect(after.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('an expand click while a reveal awaits display, then the file collapsed and expanded before the display, opens the gap that was clicked (H146, the fallback of the callback)', async ({ harness }) => {
+  test.setTimeout(150000);
+  const clickedAlone = await clickedWithNothingPending(harness, 2, 'down');
+
+  const page = await openWithContext(harness);
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 50, endLine: 55 }]);
+  const box = await clickExpandControl(page, CONTEXT, 2, 'down');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  expect(await displayedNow(page)).toBe(false);
+  // Collapsed and expanded again with every highlight result still held:
+  // the viewer draws the record's new diff without the row renderer's
+  // callback, and the map goes in _onPostRender (_dropRetiredExpansions).
+  const folded = await page.evaluate(async (CONTEXT) => {
+    const { H, BH } = window;
+    const b = BH.bridge;
+    const record = b.files.get(CONTEXT);
+    const retiredBefore = !!record._expansionsOf;
+    b.setCollapsed(CONTEXT, true);
+    await H.settle(200);
+    b.setCollapsed(CONTEXT, false);
+    await H.settle(200);
+    const back = await H.until(() => !!b.findFileElement(CONTEXT), 10000);
+    return { retiredBefore, back: back.ok, retired: !!record._expansionsOf, watch: !!record._expansionWatch };
+  }, CONTEXT);
+  expect(folded).toEqual({ retiredBefore: true, back: true, retired: false, watch: false });
+  await page.evaluate(() => window.__hold.release());
+  const after = await settledState(page, CONTEXT);
+  const expected = union(clickedAlone, [[50, 55]]);
+  expect(after.runs).toEqual(expected);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
+  expect(after.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('an expand click while a reveal awaits display, then other contents for the file before the display: nothing is carried; a later reveal carries a click again (H146)', async ({ harness }) => {
+  test.setTimeout(180000);
+  // The gap after line 110 (111-199), "down", with nothing pending.
+  const opened = openedBy(await clickedWithNothingPending(harness, 2, 'down'));
+
+  const page = await openWithContext(harness);
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 50, endLine: 55 }]);
+  const box = await clickExpandControl(page, CONTEXT, 2, 'down');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  // On top of the pending reveal, the server gives the file other contents
+  // (_applyContextEntry): the map is already retired, and what it shows of
+  // the old lines must not be given to the new ones.
+  const changed = await page.evaluate((CONTEXT) => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    const ranges = [{ startLine: 1, endLine: 10 }, { startLine: 50, endLine: 55 }, { startLine: 100, endLine: 110 }, { startLine: 200, endLine: 210 }];
+    BH.bridge.reconcile([BH.diffEntry(roles.small), BH.contextEntry(CONTEXT, { contents: BH.numberedLines(400, 'other'), contentsSeq: 2, ranges }), BH.diffEntry(roles.medium)]);
+    return { displayed: BH.bridge.isDiffDisplayed(CONTEXT), retired: !!BH.bridge.files.get(CONTEXT)._expansionsOf };
+  }, CONTEXT);
+  expect(changed).toEqual({ displayed: false, retired: true });
+  await page.evaluate(() => window.__hold.release());
+  const entryRuns = [[1, 10], [50, 55], [100, 110], [200, 210]];
+  const after = await settledState(page, CONTEXT);
+  expect(after.runs).toEqual(entryRuns);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(entryRuns);
+  expect(await page.evaluate((CONTEXT) => window.BH.rows(CONTEXT).find((r) => r.line === 100)?.text ?? null, CONTEXT)).toContain('other100');
+
+  // A wait that may not carry leaves nothing behind: the next reveal, with
+  // a click in its wait, carries the click (the gap after line 110 is index
+  // 3 of the diff on screen now, and index 4 of the next).
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 30, endLine: 35 }]);
+  const again = await clickExpandControl(page, CONTEXT, 3, 'down');
+  expect(again && again.visible, JSON.stringify(again)).toBe(true);
+  expect(await displayedNow(page)).toBe(false);
+  await page.evaluate(() => window.__hold.release());
+  const later = await settledState(page, CONTEXT);
+  const expected = union(entryRuns, [[30, 35]], opened);
+  expect(later.runs).toEqual(expected);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
+  expect(later.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('an expand click whose own task delivers the new diff\'s highlight result opens the gap that was clicked (H146, the click\'s copy of the map)', async ({ harness }) => {
+  test.setTimeout(150000);
+  const clickedAlone = await clickedWithNothingPending(harness, 2, 'down');
+
+  const page = await openWithContext(harness);
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 50, endLine: 55 }]);
+  // The held results are delivered from a click listener on the window,
+  // after the viewer's own (on the file's <pre>) has recorded the click: the
+  // click lives in the instance's copy of the map (pendingExpandedHunks)
+  // until the viewer's next layout, and the map is carried before that.
+  await page.evaluate((CONTEXT) => {
+    const b = window.BH.bridge;
+    const original = b._carryExpansions;
+    window.__carries = [];
+    b._carryExpansions = function carry(record, of) {
+      if (record.id === CONTEXT) window.__carries.push({ clickCopy: (record._instance?.pendingExpandedHunks?.size ?? 0) > 0 });
+      return original.call(this, record, of);
+    };
+    window.addEventListener('click', () => window.__hold.release(), { once: true });
+  }, CONTEXT);
+  const box = await clickExpandControl(page, CONTEXT, 2, 'down');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  const after = await settledState(page, CONTEXT);
+  expect(await page.evaluate(() => window.__carries)).toEqual([{ clickCopy: true }]);
+  const expected = union(clickedAlone, [[50, 55]]);
+  expect(after.runs).toEqual(expected);
+  expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
+  expect({ retired: after.retired, watch: after.watch }).toEqual({ retired: false, watch: false });
+  expect(after.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('an expand click while a reveal awaits display whose lines land in gaps the new diff paints in full gives the viewer no map entry, and a later list write derives nothing (H146)', async ({ harness }) => {
+  test.setTimeout(150000);
+  const opened = openedBy(await clickedWithNothingPending(harness, 2, 'down'));
+  // "down" on the gap 111-199 opens its last lines (180-199, drawn as one
+  // run with the hunk below); the reveal below leaves 111-115 and 195-199
+  // as gaps of 5 lines, which the viewer paints in full
+  // (COLLAPSED_CONTEXT_THRESHOLD), and the click's lines cover 195-199.
+  expect(opened.length === 1 && opened[0][0] > 115 && opened[0][0] <= 195, JSON.stringify(opened)).toBe(true);
+
+  const page = await openWithContext(harness);
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 116, endLine: 194 }]);
+  const box = await clickExpandControl(page, CONTEXT, 2, 'down');
+  expect(box && box.visible, JSON.stringify(box)).toBe(true);
+  expect(await displayedNow(page)).toBe(false);
+  await page.evaluate(() => window.__hold.release());
+  const after = await settledState(page, CONTEXT);
+  expect(after.runs).toEqual([[1, 10], [100, 210]]);
+  expect(await visibleRuns(page, CONTEXT)).toEqual([[1, 10], [100, 210]]);
+  const rest = await page.evaluate(async (CONTEXT) => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    const b = BH.bridge;
+    const record = b.files.get(CONTEXT);
+    const map = [...(b._viewerExpansionMap(record._instance)?.entries() ?? [])];
+    // A context file added below: the list is written again, and a file
+    // whose map holds something has it folded into its ranges and derived.
+    const before = record.metadata;
+    const writes = BH.spyOnSetItems();
+    const entry = BH.contextEntry(CONTEXT, { contents: BH.numberedLines(400), ranges: [{ startLine: 1, endLine: 10 }, { startLine: 100, endLine: 110 }, { startLine: 200, endLine: 210 }] });
+    b.reconcile([BH.diffEntry(roles.small), entry, BH.diffEntry(roles.medium), BH.contextEntry('src/mod09/added.js', { contents: BH.numberedLines(40), ranges: [{ startLine: 1, endLine: 5 }] })]);
+    const written = await H.until(() => writes.length > 0, 10000);
+    writes.restore();
+    return { map, written: written.ok, sameDiff: b.files.get(CONTEXT).metadata === before };
+  }, CONTEXT);
+  expect(rest).toEqual({ map: [], written: true, sameDiff: true });
+  const relisted = await settledState(page, CONTEXT);
+  expect(relisted.runs).toEqual([[1, 10], [100, 210]]);
+  expect(relisted.sound).toEqual({ orphans: 0, clean: true });
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('a list write while a reveal awaits display, on a file the reader had expanded by hand and with no click in the wait, derives nothing again (H146)', async ({ harness }) => {
+  test.setTimeout(150000);
+  const page = await openWithContext(harness);
+  const first = await clickExpandControl(page, CONTEXT, 1, 'down');
+  expect(first && first.visible, JSON.stringify(first)).toBe(true);
+  const afterFirst = (await settledState(page, CONTEXT)).runs;
+  expect(openedBy(afterFirst).length, JSON.stringify(afterFirst)).toBeGreaterThan(0);
+  await holdWorkerResults(page);
+  await reveal(page, [{ startLine: 50, endLine: 55 }]);
+  const written = await page.evaluate(async ({ CONTEXT, RANGES }) => {
+    const { H, BH } = window;
+    const { roles } = H.workload;
+    const b = BH.bridge;
+    const record = b.files.get(CONTEXT);
+    // The hand expansion was folded at the reveal; its map is retired for the diff on screen.
+    const retired = !!record._expansionsOf;
+    const before = record.metadata;
+    const writes = BH.spyOnSetItems();
+    b.reconcile([BH.diffEntry(roles.small), BH.contextEntry(CONTEXT, { contents: BH.numberedLines(400), ranges: RANGES }), BH.diffEntry(roles.medium), BH.contextEntry('src/mod09/added.js', { contents: BH.numberedLines(40), ranges: [{ startLine: 1, endLine: 5 }] })]);
+    const done = await H.until(() => writes.length > 0, 10000);
+    writes.restore();
+    return { retired, written: done.ok, sameDiff: b.files.get(CONTEXT).metadata === before };
+  }, { CONTEXT, RANGES });
+  // The diff the reveal published is the one the new instances draw:
+  // nothing was clicked in the wait, so nothing is folded or derived again.
+  expect(written).toEqual({ retired: true, written: true, sameDiff: true });
+  await page.evaluate(() => window.__hold.release());
+  const after = await settledState(page, CONTEXT);
+  const expected = union(afterFirst, [[50, 55]]);
   expect(after.runs).toEqual(expected);
   expect(await visibleRuns(page, CONTEXT)).toEqual(expected);
   expect(after.sound).toEqual({ orphans: 0, clean: true });

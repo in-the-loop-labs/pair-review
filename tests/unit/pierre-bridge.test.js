@@ -2227,7 +2227,17 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     draw();
     expect(map.size).toBe(0);
     expect(bridge.isLineVisible('src/a.js', 130, 'RIGHT')).toBe(false);
+    // Nothing of it is left for the next wait: the next retirement sets
+    // whether to carry, and a click in that wait is carried. (The gap of
+    // lines 125-144 is index 2 of the diff on screen now, and of the next.)
+    bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);
+    expect(record._expansionsOf).toBe(drawn);
     expect(record._expansionsCarry).toBe(true);
+    map.set(2, { fromStart: 20, fromEnd: 0 });
+    drawn = record.metadata;
+    draw();
+    expect(record._expansionsOf).toBeNull();
+    expect([125, 144, 145].map((line) => bridge.isLineVisible('src/a.js', line, 'RIGHT'))).toEqual([true, true, false]);
   });
 
   it('a list write in the wait folds a click of the wait by the old diff\'s lines, and nothing when the lines changed (H146)', () => {

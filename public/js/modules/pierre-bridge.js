@@ -1102,7 +1102,9 @@
         // were folded into ranges: that diff (see _retireExpansions).
         _expansionsOf: null,
         // False while that diff's map must not be carried over by line to
-        // the next (the file's lines changed: _retireExpansions).
+        // the next (the file's lines changed: _retireExpansions). Read only
+        // while _expansionsOf is set, and set by every retirement: what it
+        // holds between two retirements is never read.
         _expansionsCarry: true,
         // The row renderer callback taken over meanwhile (_watchForNextDiff).
         _expansionWatch: null,
@@ -3707,7 +3709,8 @@
      * than by hunk index (H146). Lines the reader expanded before the
      * derive are ranges of the record by now and inside the new hunks, so
      * what is carried is what was clicked during the wait. Nothing is
-     * carried when the record's lines changed (`_expansionsCarry` false).
+     * carried when the record's lines changed (`_expansionsCarry` false;
+     * the next retirement sets it again).
      * @param {Object} record
      * @param {Object} of - the diff the map was made on
      * @returns {boolean} whether the new diff got a map entry
@@ -3715,7 +3718,6 @@
      */
     _carryExpansions(record, of) {
       const carry = record._expansionsCarry !== false;
-      record._expansionsCarry = true;
       const map = this._viewerExpansionMap(record._instance);
       if (!map || !map.size) return false;
       const context = window.PierreContext;
@@ -3727,14 +3729,13 @@
       if (!lines.length) return false;
       const next = context.expansionMapFromRanges(record.metadata, lines, options);
       if (!next.size) return false;
-      // The map the instance's next layout draws with, and the renderer's
-      // own when that is another (a click's copy, F39).
+      // The map the instance's next layout draws with: a click's copy when
+      // there is one (F39), which that layout puts in place of the row
+      // renderer's map (setExpandedHunksMap) before it draws a row, so the
+      // renderer's own map is not written as well.
       const target = this._viewerExpansionMap(record._instance);
-      const renderer = record._instance?.hunksRenderer;
-      for (const each of new Set([target, renderer?.expandedHunks])) {
-        if (!each) continue;
-        for (const [index, region] of next) each.set(index, { ...region });
-      }
+      if (!target) return false;
+      for (const [index, region] of next) target.set(index, { ...region });
       return true;
     }
 
@@ -3823,7 +3824,6 @@
       this._unwatchNextDiff(record);
       record._instance = null;
       record._expansionsOf = null;
-      record._expansionsCarry = true;
     }
 
     /**
