@@ -128,10 +128,17 @@
    * reveal adds before it is drawn): _displayWillDraw asks that.
    *
    * 3,334, the owner's choice of 2026-11-29 (ledger H169), measured on 1.7.2
-   * against 5,000 and 2,500: every file of up to 6,668 lines is drawn whole
-   * (main and 1.6.4: up to 5,000), a scroll through a long file in split
-   * layout keeps main's frame time, and the first rows of a long file come
-   * sooner than with 5,000 (which draws 10,000 rows at a file's top on 1.7).
+   * against 5,000 and 2,500: every file whose layout is at most 6,668 lines
+   * (the vendor's count: all lines of the file, collapsed ones included,
+   * plus the rows of deleted lines; ledger F43) is drawn whole (main and
+   * 1.6.4: up to 5,000 rows), a scroll through a long file in split layout
+   * keeps main's frame time, and the first rows of a long file come sooner
+   * than with 5,000 (which draws 10,000 rows at a file's top on 1.7). What
+   * it gives up: a longer file has two blocks from the first row in view,
+   * so as few as one block and a row at its end, and a long file showing
+   * between one and two blocks of rows has only the rows after the first
+   * block once the reader is past it (F43; find-in-page and a text
+   * selection reach fewer lines there).
    *
    * Why not smaller. The viewer's default (1) keeps a window of rows around
    * the viewport and moves it a row at a time as the pane scrolls. Since 1.7
