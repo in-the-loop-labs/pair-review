@@ -9,8 +9,10 @@
  * `CodeView.requestScroll` drops a scroll target while the root measures
  * 0 x 0 and logs a console.error (production bundle too). The bridge holds
  * the latest navigation and sends it when the root has a box again
- * (PierreBridge._scrollTo, _sendHeldScroll); a list written while the root
- * is hidden leaves the reader's place to the viewer, which keeps it. Every
+ * (PierreBridge._scrollTo, _sendHeldScroll). The viewer keeps the reader's
+ * place when the root is shown and the list written in the same task (what
+ * renderDiff does; the second test). A list written while the root is still
+ * hidden does not keep it (pre-existing: ledger section 15 row 23). Every
  * console.error fails a test of this suite, so "nothing logged" is asserted
  * by the harness.
  */
