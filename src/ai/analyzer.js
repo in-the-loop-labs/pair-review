@@ -23,7 +23,7 @@ const {
 } = require('./prompts/line-number-guidance');
 const { resolveTier } = require('./prompts/config');
 const { registerProcess, isAnalysisCancelled, CancellationError } = require('../routes/shared');
-const { AnalysisRunRepository, CommentRepository } = require('../database');
+const { AnalysisRunRepository, CommentRepository, query, canonicalCommentRow } = require('../database');
 const { mergeInstructions } = require('../utils/instructions');
 const { GitWorktreeManager } = require('../git/worktree');
 const { buildSparseCheckoutGuidance } = require('./prompts/sparse-checkout-guidance');
@@ -2146,8 +2146,6 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
    * @returns {Promise<Array>} Array of AI suggestion comments
    */
   async getSuggestions(reviewId, runId = null) {
-    const { query } = require('../database');
-
     let sql = `
       SELECT * FROM comments
       WHERE review_id = ? AND source = 'ai'
@@ -2161,7 +2159,8 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
 
     sql += ' ORDER BY file, line_start';
 
-    return await query(this.db, sql, params);
+    // Under the repository-relative path, like every comment read (#647).
+    return (await query(this.db, sql, params)).map(canonicalCommentRow);
   }
 
 

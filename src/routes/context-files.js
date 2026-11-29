@@ -15,7 +15,7 @@ const { ContextFileRepository, WorktreeRepository } = require('../database');
 const logger = require('../utils/logger');
 const { broadcastReviewEvent } = require('../events/review-events');
 const { getDiffFileList } = require('../utils/diff-file-list');
-const { normalizePath } = require('../utils/paths');
+const { normalizeRepoPath } = require('../utils/paths');
 const validateReviewId = require('./middleware/validate-review-id');
 
 const router = express.Router();
@@ -68,8 +68,9 @@ router.post('/api/reviews/:reviewId/context-files', validateReviewId, async (req
     // The repository-relative path the diff and every stored row use:
     // `./src/a.js` (or `src//a.js`) is `src/a.js`. Stored as written, it
     // dodged the "already part of the diff" check below and the pane drew a
-    // context copy of a changed file (#647).
-    const filePath = normalizePath(file);
+    // context copy of a changed file (#647). Whitespace stays: `sp.js ` is a
+    // file of its own (normalizeRepoPath; fix round 2, M1).
+    const filePath = normalizeRepoPath(file);
     if (!filePath) {
       return res.status(400).json({ error: 'file is required and must be a non-empty string' });
     }

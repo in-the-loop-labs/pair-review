@@ -84,8 +84,15 @@ GIT_CMD=(git)
 if [[ -n "$GIT_CWD" ]]; then
   GIT_CMD+=(-C "$GIT_CWD")
 fi
-# Print non-ASCII paths verbatim instead of octal-escaped and quoted
-GIT_CMD+=(-c core.quotePath=false diff --no-ext-diff)
+# Print non-ASCII paths verbatim instead of octal-escaped and quoted. The
+# flags after `diff` are pair-review's shared diff flags (GIT_DIFF_FLAGS_ARRAY
+# in src/git/diff-flags.js, spelled out because this script runs without the
+# server; tests/unit/git-diff-lines-hunk-shape.test.js keeps them equal):
+# git-default hunks, a/ b/ prefixes and no color whatever the user's git
+# config says (diff.context, diff.algorithm, diff.interHunkContext,
+# diff.renames, color.diff, diff.noprefix, ...). Needs git 2.11 or later.
+# The caller's own options come last, so they still win (a -U<n> too).
+GIT_CMD+=(-c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --no-relative --full-index --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --find-renames)
 # Guard: expanding an empty array with set -u fails in Bash < 4.4
 if [[ ${#GIT_ARGS[@]} -gt 0 ]]; then
   GIT_CMD+=("${GIT_ARGS[@]}")

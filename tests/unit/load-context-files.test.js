@@ -564,6 +564,20 @@ describe('context rows stored under a path that is not in its canonical form', (
     expect(global.fetch.mock.calls.filter(([, options]) => options && options.method === 'POST')).toEqual([]);
   });
 
+  // Fix round 2 (M1): whitespace is part of a file name.
+  it('a `sp.js ` row and a `sp.js` row are two items, each under its own name', async () => {
+    server.rows = [row(1, 'sp.js ', 5, 15), row(2, 'sp.js', 40, 50), row(3, './sp.js ', 60, 70)];
+    server.contents['sp.js '] = numberedLines(80);
+    server.contents['sp.js'] = numberedLines(80);
+
+    await manager.loadContextFiles();
+
+    expect(paneIds().slice().sort()).toEqual(['sp.js', 'sp.js ', 'src/main.js', 'src/utils.js']);
+    expect(bridge.files.get('sp.js ').storedRanges).toEqual([{ startLine: 5, endLine: 15 }, { startLine: 60, endLine: 70 }]);
+    expect(bridge.files.get('sp.js').storedRanges).toEqual([{ startLine: 40, endLine: 50 }]);
+    expect(manager.contextFiles.map((r) => [r.id, r.file])).toEqual([[1, 'sp.js '], [2, 'sp.js'], [3, 'sp.js ']]);
+  });
+
   it('dismissing the item removes every row it shows, whichever way each was stored', async () => {
     server.rows = [row(1, './lib/a.js', 5, 15), row(2, 'lib/a.js', 40, 50)];
     server.contents['lib/a.js'] = numberedLines(80);

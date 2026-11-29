@@ -33,6 +33,7 @@ const { defaultFixture, fileContentsFor, fileLinesFor } = require('./fixtures/di
 // `backgroundWorkStarted()` and fails if a comment save no longer comes
 // through the wrapper.
 const autoContext = require('../../src/utils/auto-context');
+const { canonicalCommentRow } = require('../../src/database');
 const backgroundWork = new Set();
 let backgroundWorkCount = 0;
 if (!autoContext.ensureContextFileForComment.e2eTracked) {
@@ -676,7 +677,9 @@ async function startTestServer(port) {
         ORDER BY is_file_level DESC, file, line_start
       `).all(parseInt(reviewId));
 
-      const suggestions = rows.map(row => ({
+      // Under the repository-relative path, as the production route reads
+      // every comment row (canonicalCommentRow, ledger H207).
+      const suggestions = rows.map(canonicalCommentRow).map(row => ({
         ...row,
         reasoning: row.reasoning ? JSON.parse(row.reasoning) : null
       }));

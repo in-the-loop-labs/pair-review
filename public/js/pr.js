@@ -4379,8 +4379,12 @@ class PRManager {
       // comparison of a row's path (the pane's items and the diff check of
       // _buildPaneEntries, ensureContextFile, ChatPanel's link click,
       // TourRenderer, the sidebar, _dismissContextFile) then agrees, and a
-      // `./lib/a.js` row and a `lib/a.js` row are one item (#647).
-      const normalize = window.DiffRenderer?.normalizeFilePath;
+      // `./lib/a.js` row and a `lib/a.js` row are one item (#647). Comment
+      // and suggestion rows stored so arrive already normalized: the server
+      // reads every comment row through canonicalCommentRow (src/database.js).
+      // Only `./`, `/` and doubled slashes go (normalizeRepoPath): whitespace
+      // is part of a name, `sp.js ` and `sp.js` are two files (fix round 2, M1).
+      const normalize = window.DiffRenderer?.normalizeRepoPath;
       const rows = (data.contextFiles || []).map((row) => {
         const file = typeof normalize === 'function' && typeof row.file === 'string' ? normalize(row.file) : row.file;
         return file && file !== row.file ? { ...row, file } : row;
@@ -8846,7 +8850,7 @@ class PRManager {
     if (!this.currentPR?.id) return null;
     // The repository-relative path every later step compares and stores:
     // `./src/a.js` of a changed file is that file, not a new context file.
-    file = (typeof window !== 'undefined' && window.DiffRenderer?.normalizeFilePath?.(file)) || file;
+    file = (typeof window !== 'undefined' && window.DiffRenderer?.normalizeRepoPath?.(file)) || file;
 
     // 2. Check diff files
     if (this.diffFiles?.some(f => f.file === file)) {

@@ -14,7 +14,7 @@ import {
 } from './helpers.js';
 import { allCorpora, changedLines, routeDiff } from './fixtures/diffs.js';
 import {
-  fileWrapper, openLineCommentForm, selectLineRange, lineSelection, inlineComment, expectAnnotationInColumn,
+  fileWrapper, openLineCommentForm, selectLineRange, lineSelection, misreportReleasedSelection, inlineComment, expectAnnotationInColumn,
   scrollFileIntoView, waitForContentUpgrade, waitForFileRendered, SUGGESTION_BLOCK_HAS_EMPTY_LINE, waitForHighlightedDisplay
 } from './diff-dom.js';
 
@@ -137,6 +137,30 @@ for (const mode of MODES) {
       expect(comment).toMatchObject({ file: UTILS, line_start: 4, line_end: 6, side: 'RIGHT' });
       // The selection is spent.
       expect(await lineSelection(page, UTILS)).toBeNull();
+    });
+
+    // Self-test of the helper (PR #656 review F-D): a release the
+    // application names in the other column, or as a two-sided range, would
+    // open the form on other rows than the highlighted ones. selectLineRange
+    // fails it, as it fails other lines.
+    test('selectLineRange fails a release named on the other side, or on two sides', async ({ page }) => {
+      await setDiffView(page, 'split');
+      await waitForHighlightedDisplay(page, UTILS);
+      for (const patch of [{ side: 'LEFT' }, { endSide: 'LEFT' }]) {
+        const undo = await misreportReleasedSelection(page, UTILS, patch);
+        try {
+          const error = await selectLineRange(page, { file: UTILS, start: 4, end: 6, side: 'additions' }).then(() => null, (e) => e);
+          const name = JSON.stringify(patch);
+          expect(error, name).not.toBeNull();
+          expect(error.message, name).toContain('wanted 4-6 (RIGHT), the application reports');
+          expect(error.message, name).toContain(name.slice(1, -1));
+        } finally {
+          await undo();
+        }
+      }
+      // Reported as made, the same drag passes.
+      await selectLineRange(page, { file: UTILS, start: 4, end: 6, side: 'additions' });
+      expect(await lineSelection(page, UTILS)).toEqual({ start: 4, end: 6, side: 'RIGHT' });
     });
   });
 

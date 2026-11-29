@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const { getConfigDir } = require('./config');
+const { normalizeRepoPath } = require('./utils/paths');
 
 let dbPath = null;
 
@@ -3905,6 +3906,39 @@ function shapePublication(row) {
   } };
 }
 
+/**
+ * A comment row (user comment or AI suggestion) with its `file` under the
+ * repository-relative path the diff, the pane and GitHub use.
+ *
+ * The comment route and auto-context normalize a path when a comment is
+ * created, but no migration rewrites the rows stored before (#647): a user
+ * comment an agent posted as `./src/a.js`, and every AI suggestion, which
+ * keeps the path the model wrote. Read raw, such a row names no file of the
+ * diff pane and is submitted file-level under a path GitHub does not know.
+ * So every read of comment rows that leaves the database layer goes through
+ * this: the CommentRepository reads and the raw `SELECT ... FROM comments`
+ * sites that feed the browser, the submit paths (web and headless), MCP, the
+ * CLI JSON, chat context and the share payload. The stored column is not
+ * rewritten; a query BY file compares normalized paths (see
+ * getFinalSuggestionsByRunId), never the column against the argument.
+ *
+ * The path loses only a leading `./` or `/` and doubled slashes
+ * (normalizeRepoPath): never whitespace, which is part of a file name
+ * (`sp.js ` and `sp.js` are two files; fix round 2, M1).
+ *
+ * Returns the row itself when its path is already canonical, a shallow copy
+ * otherwise (the input is never changed). A row without a string path, or
+ * whose path is nothing once normalized (`./`), is returned unchanged.
+ *
+ * @param {Object|null|undefined} row
+ * @returns {Object|null|undefined}
+ */
+function canonicalCommentRow(row) {
+  if (!row || typeof row.file !== 'string') return row;
+  const file = normalizeRepoPath(row.file);
+  return file && file !== row.file ? { ...row, file } : row;
+}
+
 class CommentRepository {
   // Mirrored by isPendingComment in posted-comment.js; pinned by parity tests.
   static pendingCommentSql(alias = 'c') {
@@ -4058,7 +4092,8 @@ class CommentRepository {
     }
 
 
-    // Create user comment preserving metadata from the suggestion
+    // Create user comment preserving metadata from the suggestion, under
+    // the repository-relative path (a suggestion keeps the model's `./src/a.js`).
     const result = await run(this.db, `
       INSERT INTO comments (
         review_id, source, author, file, line_start, line_end,
@@ -4069,7 +4104,7 @@ class CommentRepository {
       suggestion.review_id,
       'user',
       'Current User',
-      suggestion.file,
+      canonicalCommentRow(suggestion).file,
       suggestion.line_start,
       suggestion.line_end,
       suggestion.diff_position,
@@ -4149,7 +4184,7 @@ class CommentRepository {
       params.push(source);
     }
 
-    return shapePublication(await queryOne(this.db, sql, params));
+    return canonicalCommentRow(shapePublication(await queryOne(this.db, sql, params)));
   }
 
   /**
@@ -4277,7 +4312,7 @@ class CommentRepository {
       WHERE c.review_id = ? AND c.source = 'user' AND ${statusFilter}
       ORDER BY c.file, c.line_start, c.created_at
     `, [reviewId]);
-    return rows.map(shapePublication);
+    return rows.map(row => canonicalCommentRow(shapePublication(row)));
   }
 
   /**
@@ -4316,12 +4351,7 @@ class CommentRepository {
     conditions.push(`status IN (${placeholders})`);
     params.push(...statuses);
 
-    if (file) {
-      conditions.push('file = ?');
-      params.push(file);
-    }
-
-    return await query(this.db, `
+    const rows = (await query(this.db, `
       SELECT
         id, ai_run_id, ai_level, ai_confidence,
         file, line_start, line_end, type, title, body,
@@ -4329,7 +4359,13 @@ class CommentRepository {
       FROM comments
       WHERE ${conditions.join('\n          AND ')}
       ORDER BY file, line_start
-    `, params);
+    `, params)).map(canonicalCommentRow);
+
+    // By file: compared normalized on both sides, so a row stored as
+    // `./src/a.js` is found by `src/a.js` and the other way round (#647).
+    if (!file) return rows;
+    const wanted = normalizeRepoPath(file);
+    return rows.filter(row => row.file === wanted);
   }
 
   /**
@@ -6719,6 +6755,7 @@ class TourRepository {
 }
 
 module.exports = {
+  canonicalCommentRow,
   initializeDatabase,
   closeDatabase,
   query,

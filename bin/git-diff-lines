@@ -17,7 +17,7 @@
 
 const { spawn } = require('child_process');
 const { annotateDiff } = require('../src/utils/diff-annotator');
-const { GIT_PATH_CONFIG_ARRAY } = require('../src/git/diff-flags');
+const { GIT_DIFF_FLAGS_ARRAY, GIT_PATH_CONFIG_ARRAY } = require('../src/git/diff-flags');
 
 /**
  * Print help text and exit
@@ -69,7 +69,12 @@ function executeGitDiff(args, cwd = null) {
     if (cwd) {
       spawnOptions.cwd = cwd;
     }
-    const gitProcess = spawn('git', [...GIT_PATH_CONFIG_ARRAY, 'diff', '--no-ext-diff', ...args], spawnOptions);
+    // The shared diff flags (src/git/diff-flags.js) give the AI the hunks of
+    // the diff the app stores and submits from, whatever the user's git
+    // config says (diff.context, diff.algorithm, diff.interHunkContext,
+    // diff.renames, color.diff, diff.noprefix, ...). The caller's own
+    // options come last, so they still win (a -U<n> too).
+    const gitProcess = spawn('git', [...GIT_PATH_CONFIG_ARRAY, 'diff', ...GIT_DIFF_FLAGS_ARRAY, ...args], spawnOptions);
 
     let stdout = '';
     let stderr = '';

@@ -313,6 +313,29 @@ describe('Chat Routes', () => {
       expect(res.body.data.context.configType).toBe('advanced');
     });
 
+    // #647: a suggestion keeps the path the model wrote; the agent is told
+    // the repository-relative one.
+    it('should name a suggestion stored under ./ by its repository-relative path in initialContext', async () => {
+      const runId = 'test-run-dot';
+      db.prepare(`
+        INSERT INTO analysis_runs (id, review_id, provider, model, status, config_type)
+        VALUES (?, 1, 'claude', 'opus', 'completed', 'single')
+      `).run(runId);
+      db.prepare(`
+        INSERT INTO comments (id, review_id, source, ai_run_id, ai_level, file, line_start, line_end, type, title, body, status, is_file_level, is_raw)
+        VALUES (20, 1, 'ai', ?, NULL, './src/dotted.js', 3, 3, 'bug', 'A finding', 'Body', 'active', 0, 0)
+      `).run(runId);
+
+      const res = await request(server)
+        .post('/api/chat/session')
+        .send({ provider: 'pi', reviewId: 1 });
+
+      expect(res.status).toBe(200);
+      const { initialContext } = mockManager.createSession.mock.calls[0][0];
+      expect(initialContext).toContain('"src/dotted.js"');
+      expect(initialContext).not.toContain('./src/dotted.js');
+    });
+
     it('should not include context metadata when no AI suggestions exist (port is in initialContext but not in response)', async () => {
       const res = await request(server)
         .post('/api/chat/session')
