@@ -448,9 +448,13 @@ for (const theme of ['light', 'dark']) {
 test('G9 (why lineHeight is passed): with the vendor\'s default 20 px row estimate the app\'s 17.39 px rows drift', async ({ harness }, testInfo) => {
   // The same viewer with itemMetrics.lineHeight left at the vendor default.
   // The vendor then estimates unmounted rows at 20 px while pr.css renders
-  // them at 17.39 px; its own validator reports the difference and items end
-  // up away from where the vendor thinks they are. This is the measurement
-  // that says the bridge must pass a measured lineHeight.
+  // them at 17.39 px, and items end up away from where the vendor thinks
+  // they are. This is the measurement that says the bridge must pass a
+  // measured lineHeight. On 1.6.4 the development validator reported it too
+  // (5 sticky-height mismatches in this walk, 2 reports). On 1.7 it checks
+  // every pass of the walk (41 sticky-height and 63 item-height validations,
+  // none skipped: ledger F36) and finds none of the mismatches it checks;
+  // the drift is in what the audit compares.
   testInfo.setTimeout(120000);
   const page = await harness.open({ styles: APP_STYLES, scripts: APP_SCRIPTS });
   harness.allowErrors(page, VALIDATOR_PATTERN);
@@ -459,5 +463,5 @@ test('G9 (why lineHeight is passed): with the vendor\'s default 20 px row estima
   expect(setup.lineHeight).toBe(20);
   expect(setup.renderedRowHeight).toBeLessThan(18);
   expect(walk.unclean).toBeGreaterThan(0);
-  expect(harness.validatorErrors(page).length).toBeGreaterThan(0);
+  expect(harness.validatorErrors(page)).toEqual([]);
 });

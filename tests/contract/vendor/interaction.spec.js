@@ -4,9 +4,11 @@
  * selection. Real pointer input.
  *
  * Facts (plans/codeview-virtualized-diff.md, "Vendor facts"):
- *   F12  after updateItem on the hovered item the hover and the gutter utility
- *        disappear until the pointer moves; a synthetic pointermove restores
- *        them; with pointerEventsOnScroll: true hover goes stale after a scroll
+ *   F12  after an updateItem that draws the hovered item with another diff
+ *        the hover and the gutter utility disappear until the pointer moves
+ *        (on 1.6.4 after every updateItem; from 1.7 an update of annotations
+ *        keeps them); a synthetic pointermove restores them; with
+ *        pointerEventsOnScroll: true hover goes stale after a scroll
  *   F13  with the default pointerEventsOnScroll: false, item content does not
  *        receive pointer input right after a scroll
  */
@@ -47,16 +49,27 @@ async function hoverARow(page, options) {
   return info;
 }
 
-test('F12: updateItem on the hovered item drops the hover; a synthetic pointermove restores it', async ({ harness }) => {
+test('F12: updateItem of the hovered item\'s annotations keeps the hover; an update to another diff drops it, and a synthetic pointermove restores it', async ({ harness }) => {
   // Depends on it: the bridge records the last pointer position over the root
   // and, after onPostRender('update') for the item under the pointer,
   // dispatches a pointermove on shadowRoot.elementFromPoint(x, y)
-  // (main's _restoreHoverAfterRender).
+  // (main's _restoreHoverAfterRender; PierreBridge._queueHoverRestore). On
+  // 1.6.4 every update dropped the hover; from 1.7 only one that replaces the
+  // rows does (a reveal, the contents of a file, a list write), and the
+  // restore on a kept hover changes nothing (one row is hovered).
   const page = await harness.open();
   const { id, x, y } = await hoverARow(page, { pointerEventsOnScroll: true });
+  const hovered = { vendorHoveredLine: 12, vendorHoveredSide: 'additions', domHoveredLine: 12, utilityVisible: true };
+  const synthetic = () => page.evaluate(async ({ id, x, y }) => {
+    const H = window.H;
+    const el = H.host(id).shadowRoot.elementFromPoint(x, y);
+    if (!el) return null;
+    el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, composed: true, clientX: x, clientY: y, pointerType: 'mouse' }));
+    await H.raf(2);
+    return { tag: el.tagName, hoveredRows: H.host(id).shadowRoot.querySelectorAll('[data-content] > [data-hovered]').length };
+  }, { id, x, y });
 
-  const before = await hoverState(page, id);
-  expect(before).toEqual({ vendorHoveredLine: 12, vendorHoveredSide: 'additions', domHoveredLine: 12, utilityVisible: true });
+  expect(await hoverState(page, id)).toEqual(hovered);
 
   await page.evaluate(async (id) => {
     const H = window.H;
@@ -64,23 +77,22 @@ test('F12: updateItem on the hovered item drops the hover; a synthetic pointermo
     H.cv.render(true);
     await H.raf(3);
   }, id);
-  const afterUpdate = await hoverState(page, id);
+  expect(await hoverState(page, id)).toEqual(hovered);
+  expect(await synthetic()).toMatchObject({ hoveredRows: 1 });
+  expect(await hoverState(page, id)).toEqual(hovered);
+
+  await page.evaluate(async (id) => {
+    const H = window.H;
+    const fileDiff = H.cv.getItem(id).fileDiff;
+    H.update(id, { fileDiff: { ...fileDiff, cacheKey: `${fileDiff.cacheKey || id}:other` } });
+    H.cv.render(true);
+    await H.settle(300);
+  }, id);
   // The rows were replaced: the attribute and the utility are gone and do not
   // come back by themselves, although the vendor still reports the line.
-  expect(afterUpdate.domHoveredLine).toBeNull();
-  expect(afterUpdate.utilityVisible).toBe(false);
-
-  const dispatchedOn = await page.evaluate(async ({ id, x, y }) => {
-    const H = window.H;
-    const el = H.host(id).shadowRoot.elementFromPoint(x, y);
-    if (!el) return null;
-    el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, composed: true, clientX: x, clientY: y, pointerType: 'mouse' }));
-    await H.raf(2);
-    return el.tagName;
-  }, { id, x, y });
-  expect(dispatchedOn).not.toBeNull();
-  const afterSynthetic = await hoverState(page, id);
-  expect(afterSynthetic).toEqual({ vendorHoveredLine: 12, vendorHoveredSide: 'additions', domHoveredLine: 12, utilityVisible: true });
+  expect(await hoverState(page, id)).toEqual({ ...hovered, domHoveredLine: null, utilityVisible: false });
+  expect(await synthetic()).toMatchObject({ hoveredRows: 1 });
+  expect(await hoverState(page, id)).toEqual(hovered);
 });
 
 test('F12: with pointerEventsOnScroll: true the hover goes stale after a scroll with a parked pointer', async ({ harness }) => {

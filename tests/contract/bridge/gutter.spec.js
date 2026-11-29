@@ -328,24 +328,40 @@ test('the hover and the buttons come back by themselves after the hovered file i
   const page = await openBridge(harness);
   const { id, lines } = await up(page);
   await hover(page, lines[3]);
-  const result = await page.evaluate(async ({ id, lines }) => {
+  const point = await page.evaluate((line) => window.T.point(line), lines[3]);
+  const result = await page.evaluate(async ({ id, lines, point }) => {
     const { H, BH, T } = window;
     const b = BH.bridge;
     const before = { hovered: T.hoveredDom(), gutter: T.gutter().shown };
-    // An annotation publish re-creates every row of the file.
+    // An annotation publish keeps the rows of the file (fact F16, from 1.7),
+    // and the hover with them.
     b.addAnnotation(id, { lineNumber: lines[8], side: 'RIGHT', type: 'card', data: { text: 'below' }, id: 'card-below' });
+    const annotated = { hovered: T.hoveredDom(), gutter: T.gutter().shown };
+    await H.raf(4);
+    const annotatedAfter = { hovered: T.hoveredDom(), gutter: T.gutter().shown, hoveredRows: H.host(id).shadowRoot.querySelectorAll('[data-content] > [data-hovered]').length };
+    // The file's contents arrive: another diff, drawn with new rows.
+    const { oldFile, newFile } = H.contentsOf(id);
+    b.upgradeFileContents(id, oldFile, newFile);
+    await BH.displayed(id);
     const sameTask = { hovered: T.hoveredDom(), gutter: T.gutter().shown };
     await H.raf(4);
     const after = { hovered: T.hoveredDom(), gutter: T.gutter().shown, row: b.getHoveredRow(id) };
+    // The rows moved under the resting pointer (the contents add lines above it): the line now under it.
+    const under = H.host(id).shadowRoot.elementFromPoint(point.x, point.y)?.closest('[data-line]');
+    const underPointer = under ? Number(under.getAttribute('data-line')) : null;
     // The pointer is over the file: the gates a background upgrade asks.
     const gates = { pointer: b.isPointerOverFile(id), otherPointer: b.isPointerOverFile(H.workload.roles.large), focus: b.hasFocusInside(id), unknown: [b.isPointerOverFile('nope.js'), b.hasFocusInside('nope.js')] };
-    return { before, sameTask, after, gates };
-  }, { id, lines });
+    return { before, annotated, annotatedAfter, sameTask, after, underPointer, gates };
+  }, { id, lines, point });
   expect(result.before).toEqual({ hovered: lines[3], gutter: true });
+  expect(result.annotated).toEqual({ hovered: lines[3], gutter: true });
+  // The bridge's restore on a kept hover changes nothing: one row is hovered.
+  expect(result.annotatedAfter).toEqual({ hovered: lines[3], gutter: true, hoveredRows: 1 });
   // The vendor drops both when the rows are replaced ...
   expect(result.sameTask.hovered).toBeNull();
   // ... and the bridge tells it where the pointer is.
-  expect(result.after).toEqual({ hovered: lines[3], gutter: true, row: { lineNumber: lines[3], side: 'RIGHT' } });
+  expect(result.underPointer).not.toBeNull();
+  expect(result.after).toEqual({ hovered: result.underPointer, gutter: true, row: { lineNumber: result.underPointer, side: 'RIGHT' } });
   expect(result.gates).toEqual({ pointer: true, otherPointer: false, focus: false, unknown: [false, false] });
 });
 
@@ -452,7 +468,7 @@ test('a click whose press and release straddle a draw of the file still reaches 
   expect(setup.sound).toEqual({ orphans: 0, clean: true });
 
   const press = async (target, drawBetween) => {
-    await page.evaluate(() => { window.__clicks = []; });
+    await page.evaluate(() => { window.__clicks = []; window.__clickSenders = []; });
     await page.mouse.move(setup.at[target].x, setup.at[target].y);
     await page.mouse.down();
     if (drawBetween) await page.evaluate((id) => { window.BH.bridge._publish(id); }, setup.id);
@@ -484,8 +500,12 @@ test('a click whose press and release straddle a draw of the file still reaches 
   const plain = await drag('header', 'restamped', false);
   expect(plain).toEqual(['any:div']);
   expect(await drag('header', 'restamped', true)).toEqual(plain);
-  // A press on a line of code is the viewer's (pointer events): the bridge clicks nothing there.
-  expect(await press('row', true)).toEqual([]);
+  // A press on a line of code is the viewer's (pointer events): the bridge
+  // clicks nothing there. From @pierre/diffs 1.7 a publish of the file's
+  // annotations keeps its rows (fact F16), so the browser delivers its own
+  // click to the row; on 1.6.4 the row was gone and there was no click.
+  expect(await press('row', true)).toEqual(['any:div']);
+  expect(await page.evaluate(() => window.__clickSenders)).toEqual(['browser']);
   expect(await page.evaluate(() => window.BH.sound())).toEqual({ orphans: 0, clean: true });
 });
 

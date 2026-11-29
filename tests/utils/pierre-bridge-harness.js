@@ -92,13 +92,6 @@ function loadCodeViewBridge(vendor, { into = null } = {}) {
   const parseCalls = [];
   win.PierreDiffs = {
     CodeView: RecordingViewer,
-    // The class whose row-window method the bridge wraps
-    // (PierreBridge.coverPaneWithRowWindow). A stand-in of its own per load:
-    // the recording viewer draws nothing, and the installed package's class
-    // must not be changed for the other test files of the process.
-    VirtualizedFileDiff: class VirtualizedFileDiff {
-      computeRenderRangeFromWindow() { return { startingLine: 0, totalLines: 0, bufferBefore: 0, bufferAfter: 0 }; }
-    },
     parsePatchFiles: (...args) => { parseCalls.push(args); return vendor.parsePatchFiles(...args); },
     parseDiffFromFile: vendor.parseDiffFromFile,
   };
