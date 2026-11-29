@@ -34,7 +34,7 @@ import { allCorpora, changedLines, customCorpus, hunkHashes, routeDiff } from '.
 import {
   fileWrapper, inlineComment, inlineSuggestion, lineCards, fileSelector, inAnnotationGroup, scrollFileIntoView, scrollFileOutOfView,
   waitForFileRendered, waitForFileSettled, isLineVisible, revealOffHunkLine, lineNumberCell, assertNoOrphanHosts, expectLineCardsInPane,
-  openLineCommentForm, hasRenderedBody, waitForDiffSettled, scrollDiffToEdge, scrollState, scrollDiffTo
+  openLineCommentForm, hasRenderedBody, waitForDiffSettled, scrollDiffToEdge, scrollState, scrollDiffTo, ROWS_PER_ITEM_WINDOW
 } from './diff-dom.js';
 
 const { eviction: EVICTION, edge: EDGE } = allCorpora();
@@ -52,10 +52,11 @@ const HIDDEN_LINE = Math.floor((TARGET_LINES.hunks[0].newStart + TARGET_LINES.hu
 
 /**
  * A small changed file and an added file of 12,000 lines. The virtualized
- * viewer draws a file of 5,000 rows or more in windows of its rows (since
- * @pierre/diffs 1.7 the block of 5,000 the reader is in and the next,
- * clamped to the file's end: 1 to 10,000 at the top, 5,001 to 12,000 at the
- * end; pinned on the real viewer in tests/contract/vendor/row-window.spec.js
+ * viewer draws a file of more than two blocks of rows in windows of its rows
+ * (ROWS_PER_ITEM_WINDOW, 3,334; since @pierre/diffs 1.7 the block the reader
+ * is in and the next, clamped to the file's end: 1 to 6,668 at the top,
+ * 6,669 to 12,000 at the end; with blocks of 5,000, 1 to 10,000 and 5,001 to
+ * 12,000; pinned on the real viewer in tests/contract/vendor/row-window.spec.js
  * and tests/contract/bridge/annotations.spec.js). With the
  * reader at the top of the long file a card on line 11,000 belongs to a
  * file that is mounted and to a row that is not drawn; with the reader on
@@ -82,11 +83,13 @@ const LONG = (() => {
 })();
 
 /**
- * The same shape with an added file of 5,006 lines as the last file: six rows
- * more than one block of the rows the viewer draws (the bridge's
- * ROWS_PER_ITEM_WINDOW), ending the pane. On @pierre/diffs 1.6.4 the viewer
- * alone never drew those six rows (vendor fact F30); since 1.7 it draws such
- * a file whole (two blocks, clamped to its end).
+ * The same shape with an added file six rows longer than two blocks of the
+ * rows the viewer draws (the bridge's ROWS_PER_ITEM_WINDOW) as the last
+ * file, ending the pane. On @pierre/diffs 1.6.4 the viewer alone never drew
+ * the six rows after a block boundary at the end of the pane (vendor fact
+ * F30; there the file had 5,006 lines, one block and six rows, which 1.7
+ * draws whole). On 1.7 the boundary at the pane's end is the second one: at
+ * the end the viewer draws the second block and the six rows after it.
  */
 const LONG_TAIL = (() => {
   const small = 'aa/small.js';
@@ -96,7 +99,8 @@ const LONG_TAIL = (() => {
   after[9] = 'const v10 = 100;';
   const context = (from, to) => before.slice(from, to).map((line) => ` ${line}`).join('\n');
   const smallHunk = `@@ -7,7 +7,7 @@\n${context(6, 9)}\n-${before[9]}\n+${after[9]}\n${context(10, 13)}\n`;
-  const lines = Array.from({ length: 5006 }, (_, i) => `export const row${i + 1} = compute(${i + 1}); // line ${i + 1}`);
+  const count = 2 * ROWS_PER_ITEM_WINDOW + 6;
+  const lines = Array.from({ length: count }, (_, i) => `export const row${i + 1} = compute(${i + 1}); // line ${i + 1}`);
   const diff = `diff --git a/${small} b/${small}\nindex 1111111..2222222 100644\n--- a/${small}\n+++ b/${small}\n${smallHunk}`
     + `diff --git a/${long} b/${long}\nnew file mode 100644\nindex 0000000..4444444\n--- /dev/null\n+++ b/${long}\n@@ -0,0 +1,${lines.length} @@\n`
     + `${lines.map((line) => `+${line}`).join('\n')}\n`;
@@ -104,7 +108,7 @@ const LONG_TAIL = (() => {
     [small]: { old: `${before.join('\n')}\n`, new: `${after.join('\n')}\n` },
     [long]: { old: null, new: `${lines.join('\n')}\n` },
   } });
-  return { corpus, small, long, lastLine: 5006, tailLine: 5004, blockEnd: 5000 };
+  return { corpus, small, long, lastLine: count, tailLine: count - 2, blockEnd: 2 * ROWS_PER_ITEM_WINDOW };
 })();
 
 const api = (page, method, url, body) => page.evaluate(async (r) => {
@@ -839,7 +843,7 @@ for (const mode of MODES) {
     });
   });
 
-  test.describe(`The last rows of a file a few rows longer than one block of the viewer's rows, at the end of the pane (${mode.name})`, () => {
+  test.describe(`The last rows of a file a few rows longer than two blocks of the viewer's rows, at the end of the pane (${mode.name})`, () => {
     test.beforeEach(async ({ page }) => {
       await routeDiff(page, LONG_TAIL.corpus);
       await page.goto(mode.path);

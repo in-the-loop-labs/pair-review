@@ -6,6 +6,7 @@
  */
 
 import { test, expect, openBridge, VALIDATOR_PATTERN } from './bridge-test.js';
+import { ROWS_PER_ITEM_WINDOW as BLOCK } from '../harness/constants.js';
 
 test('the file-comment zone costs 0 px when empty, and the extent follows it when it grows and shrinks', async ({ harness }) => {
   const page = await openBridge(harness);
@@ -276,8 +277,8 @@ test('what is drawn of a mounted file does not change with the scroll position: 
   // row drops what follows that row, the separator after a file's last hunk
   // or a line's card, and does not draw it again when it grows (vendor fact
   // F26, tests/contract/vendor/row-window.spec.js). The bridge gives every
-  // item a window of 5000 rows (itemMetrics.hunkLineCount), so a mounted
-  // file that shows fewer is always drawn whole. Walked a row at a time,
+  // item a window of ROWS_PER_ITEM_WINDOW rows (itemMetrics.hunkLineCount),
+  // so a mounted file that shows fewer is always drawn whole. Walked a row at a time,
   // which with the default window meets every window end.
   const page = await openBridge(harness);
   const result = await page.evaluate(async () => {
@@ -351,7 +352,7 @@ test('what is drawn of a mounted file does not change with the scroll position: 
 
 test('a file drawn in row windows keeps the card of the row a window ended at when the window covers that row again, with nothing redrawn by the bridge (F26, fixed in 1.7)', async ({ harness }) => {
     // Hazard H119. A file that shows more rows than two blocks of the
-    // bridge's row window (5000) is drawn in windows, which move a block at a
+    // bridge's row window (ROWS_PER_ITEM_WINDOW) is drawn in windows, which move a block at a
     // time as the pane scrolls. On 1.6.4 the viewer updated the rows in place
     // and the annotation row of the last row it kept went with the rows it
     // removed; the bridge drew such a file again (_restoreTrimmedCards,
@@ -359,13 +360,14 @@ test('a file drawn in row windows keeps the card of the row a window ended at wh
     // the block boundaries are there after every move, with no redraw.
     test.setTimeout(120000);
     const page = await openBridge(harness);
-    const result = await page.evaluate(async (withGuard) => {
+    const result = await page.evaluate(async (B) => {
       const { H, BH } = window;
       const { roles } = H.workload;
       const id = roles.hugeAdded;
       await BH.up({ entries: [BH.diffEntry(id)] });
       const b = BH.bridge;
-      const lines = [5000, 9999, 10000, 10001];
+      // The last row of the first block and the rows around the second block's end.
+      const lines = [B, 2 * B - 1, 2 * B, 2 * B + 1];
       for (const lineNumber of lines) b.addAnnotation(id, { lineNumber, side: 'RIGHT', type: 'card', data: { text: `card ${lineNumber}.`, height: 30 } });
       await H.settle(300);
       const row = H.rec(id).instance.metrics.lineHeight;
@@ -392,22 +394,25 @@ test('a file drawn in row windows keeps the card of the row a window ended at wh
       const seen = [];
       // On screen with the rows after it: the line is not the end of what is drawn.
       const look = (label, line) => seen.push({ label, line, onScreen: rowOnScreen(line) && rowOnScreen(line + 1), card: drawn(line) });
-      for (const line of [10000, 5000]) {
+      // Far enough to take the first row in view into the next block, and
+      // less than a block (2,600 rows of blocks of 5,000).
+      const away = Math.round(0.52 * B);
+      for (const line of [2 * B, B]) {
         b.scrollToLine(id, line, 'RIGHT', { align: 'start', behavior: 'instant' });
         await H.settle(400);
         look('reached', line);
-        await awayAndBack(2600);
-        look('after 2600 rows down and back', line);
-        await awayAndBack(-2600);
-        look('after 2600 rows up and back', line);
+        await awayAndBack(away);
+        look(`after ${away} rows down and back`, line);
+        await awayAndBack(-away);
+        look(`after ${away} rows up and back`, line);
       }
-      b.scrollToLine(id, 9999, 'RIGHT', { align: 'start', behavior: 'instant' });
+      b.scrollToLine(id, 2 * B - 1, 'RIGHT', { align: 'start', behavior: 'instant' });
       await H.settle(400);
-      look('reached again, with its neighbours', 10000);
-      look('the line before it', 9999);
-      look('the line after it', 10001);
+      look('reached again, with its neighbours', 2 * B);
+      look('the line before it', 2 * B - 1);
+      look('the line after it', 2 * B + 1);
       return { rows: H.shape(id).rows, seen, annotations: b.getAnnotations(id, 'card').length, sound: BH.sound() };
-    });
+    }, BLOCK);
 
     // Every look was at a row that is on screen, and the bridge holds every card throughout.
     expect(result.seen.every((entry) => entry.onScreen), JSON.stringify(result.seen)).toBe(true);
@@ -635,9 +640,9 @@ const LONG_FILE = `
   };
 `;
 
-test('a file of more than 5,000 rows is drawn where the pane is at every position across its block boundaries: the rows after a boundary are there as soon as the pane reaches them', async ({ harness }) => {
+test(`a file of more than two blocks (${2 * BLOCK} rows) is drawn where the pane is at every position across its block boundaries: the rows after a boundary are there as soon as the pane reaches them`, async ({ harness }) => {
   // Vendor fact F30 (tests/contract/vendor/row-window.spec.js): on 1.6.4 the
-  // viewer left the rows after every 5,000th undrawn until the middle of the
+  // viewer left the rows after every block boundary (5,000th row) undrawn until the middle of the
   // pane had passed, and the bridge asked it a second time
   // (coverPaneWithRowWindow, deleted with the 1.7 upgrade). On 1.7 the
   // window starts at the block of the first row in view; this pins the pane
@@ -645,7 +650,7 @@ test('a file of more than 5,000 rows is drawn where the pane is at every positio
   test.setTimeout(180000);
   const page = await openBridge(harness);
   await page.addScriptTag({ content: LONG_FILE });
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (B) => {
     const { H } = window;
     const w = await window.longFile({ lines: 12000, position: 'middle' });
     const paneHeight = H.root.clientHeight;
@@ -660,23 +665,30 @@ test('a file of more than 5,000 rows is drawn where the pane is at every positio
       const top = w.topOf(line);
       steps.push({ label, line, lineTopInPane: top === null ? null : Math.round(top - H.root.scrollTop), expected: Math.round(paneHeight * fraction), ...w.shows() });
     };
-    await at('first boundary entering the pane', 5001, 0.95);
-    await at('first boundary three quarters down', 5001, 0.75);
-    await at('first boundary in the middle', 5001, 0.5);
-    await at('first boundary a quarter down', 5001, 0.25);
-    await at('first boundary leaving the pane', 5001, 0.02);
-    await at('back to three quarters down', 5001, 0.75);
-    await at('second boundary three quarters down', 10001, 0.75);
-    await at('second boundary a quarter down', 10001, 0.25);
+    // The first line of each block after the first: B + 1, 2B + 1, ... up to the file's end.
+    const boundaries = [];
+    for (let line = B + 1; line <= 12000; line += B) boundaries.push(line);
+    await at('first boundary entering the pane', B + 1, 0.95);
+    await at('first boundary three quarters down', B + 1, 0.75);
+    await at('first boundary in the middle', B + 1, 0.5);
+    await at('first boundary a quarter down', B + 1, 0.25);
+    await at('first boundary leaving the pane', B + 1, 0.02);
+    await at('back to three quarters down', B + 1, 0.75);
+    for (const line of boundaries.slice(1)) {
+      await at(`boundary at line ${line} three quarters down`, line, 0.75);
+      await at(`boundary at line ${line} a quarter down`, line, 0.25);
+    }
     await at('the last line at the bottom of the pane', 12000, 0.9);
-    await at('second boundary again, upward', 10001, 0.75);
-    await at('first boundary again, upward', 5001, 0.75);
+    for (const line of boundaries.slice(1).reverse()) await at(`boundary at line ${line} again, upward`, line, 0.75);
+    await at('first boundary again, upward', B + 1, 0.75);
     await at('the file\'s first line', 1, 0.1);
-    return { paneHeight, rowHeight, steps };
-  });
+    return { paneHeight, rowHeight, steps, boundaries };
+  }, BLOCK);
   expect(result.paneHeight).toBe(860);
   expect(result.rowHeight).toBe(20);
-  expect(result.steps.map((s) => s.label)).toHaveLength(12);
+  // At least two boundaries in the file, each visited.
+  expect(result.boundaries.length).toBeGreaterThanOrEqual(2);
+  expect(result.steps.map((s) => s.label)).toHaveLength(9 + 3 * (result.boundaries.length - 1));
   for (const step of result.steps) {
     // The line is drawn, and where the layout has it.
     expect(step.lineTopInPane, step.label).not.toBeNull();
@@ -687,7 +699,7 @@ test('a file of more than 5,000 rows is drawn where the pane is at every positio
     expect(step.lastInPane, step.label).toBe(Math.min(12000, step.line + Math.ceil((860 - step.expected) / 20) - 1));
     expect(step.unclean, step.label).toBe(0);
     // Never more than two blocks of rows.
-    expect(step.drawn, step.label).toBeLessThanOrEqual(10000);
+    expect(step.drawn, step.label).toBeLessThanOrEqual(2 * BLOCK);
   }
   expect(harness.validatorErrors(page)).toEqual([]);
 });
@@ -695,21 +707,22 @@ test('a file of more than 5,000 rows is drawn where the pane is at every positio
 for (const position of ['only', 'last']) {
   test(`the last rows of a file that ends the pane a few rows after a block boundary are drawn (${position === 'only' ? 'the only file' : 'the last of thirty-one files'})`, async ({ harness }) => {
     // Vendor fact F30, second test: on 1.6.4 the viewer alone never drew the
-    // last rows of a file of 5,006 rows. On 1.7 such a file is drawn whole
-    // (fewer than two blocks); the boundary that matters is the second one,
-    // so the file here has 10,006 rows.
+    // last rows of a file of 5,006 rows (blocks of 5,000). On 1.7 a file of
+    // one block and six rows is drawn whole (fewer than two blocks); the
+    // boundary that matters is the second one, so the file here has two
+    // blocks and six rows.
     test.setTimeout(120000);
     const page = await openBridge(harness);
     await page.addScriptTag({ content: LONG_FILE });
-    const result = await page.evaluate(async (position) => {
+    const result = await page.evaluate(async ({ position, B }) => {
       const { H, BH } = window;
-      const w = await window.longFile({ lines: 10006, position });
+      const w = await window.longFile({ lines: 2 * B + 6, position });
       const out = { atTop: w.shows() };
       H.root.scrollTop = H.root.scrollHeight;
       await H.settle(600);
       out.atEnd = w.shows();
       out.atMax = H.root.scrollTop === H.root.scrollHeight - H.root.clientHeight;
-      const lastTop = w.topOf(10006);
+      const lastTop = w.topOf(2 * B + 6);
       out.lastLineBottomInPane = lastTop === null ? null : Math.round(lastTop + 20 - H.root.scrollTop);
       // And away and back: the same.
       BH.bridge.scrollToItem(w.LONG);
@@ -720,15 +733,15 @@ for (const position of ['only', 'last']) {
       out.atEndAgain = w.shows();
       out.sound = BH.sound();
       return out;
-    }, position);
+    }, { position, B: BLOCK });
     // At its top the file is drawn two blocks of rows; at its end the second block and the six rows after it.
-    expect(result.atTop).toMatchObject({ drawn: 10000, firstInPane: 1, consecutive: true, unclean: 0 });
+    expect(result.atTop).toMatchObject({ drawn: 2 * BLOCK, firstInPane: 1, consecutive: true, unclean: 0 });
     expect(result.atMax).toBe(true);
-    expect(result.atEnd).toMatchObject({ drawn: 5006, lastInPane: 10006, consecutive: true, unclean: 0 });
+    expect(result.atEnd).toMatchObject({ drawn: BLOCK + 6, lastInPane: 2 * BLOCK + 6, consecutive: true, unclean: 0 });
     // Below the last line: the file's bottom padding (9 px) and the pane's (41 px).
     expect(result.lastLineBottomInPane).toBe(860 - 50);
-    expect(result.backAtTop).toMatchObject({ drawn: 10000, firstInPane: 1, unclean: 0 });
-    expect(result.atEndAgain).toMatchObject({ drawn: 5006, lastInPane: 10006, consecutive: true, unclean: 0 });
+    expect(result.backAtTop).toMatchObject({ drawn: 2 * BLOCK, firstInPane: 1, unclean: 0 });
+    expect(result.atEndAgain).toMatchObject({ drawn: BLOCK + 6, lastInPane: 2 * BLOCK + 6, consecutive: true, unclean: 0 });
     expect(result.sound).toEqual({ orphans: 0, clean: true });
     expect(harness.validatorErrors(page)).toEqual([]);
   });

@@ -26,11 +26,14 @@
  *        of a pixel off when the line height is not a multiple of 1/32 px,
  *        and the item's computed height then differs from its DOM.
  *
- * Depends on it: PierreBridge passes `hunkLineCount: 5000`
- * (ROWS_PER_ITEM_WINDOW): a file that shows fewer rows than that is drawn
- * whole, a longer one two blocks at a time, and no drawn row is further than
- * 2^18 px from the pane (F31). If the F31 test fails after a vendor bump, the block size can
- * be reconsidered.
+ * Depends on it: PierreBridge passes `hunkLineCount: ROWS_PER_ITEM_WINDOW`
+ * (3,334 since the owner's choice of 2026-11-29, ledger H169; the specs read
+ * the value from the production module, harness/constants.js): a file of up
+ * to two blocks is drawn whole, a longer one two blocks at a time, and no
+ * drawn row is further than 2^18 px from the pane (F31). If the F31 test
+ * fails after a vendor bump, the block size can be reconsidered. The F30
+ * tests run at 1.6.4's block of 5,000 (where the defect was measured) and at
+ * the bridge's block.
  *
  * `instance.renderRange` (which rows the vendor drew) is read here to see
  * that a window was in place. It is the vendor's own record; production code
@@ -38,6 +41,11 @@
  */
 
 import { test, expect } from '../harness/contract-test.js';
+import { ROWS_PER_ITEM_WINDOW } from '../harness/constants.js';
+
+/** The bridge's block, and 1.6.4's (where F26, F30 and F31 were first measured). */
+const BLOCK = ROWS_PER_ITEM_WINDOW;
+const F30_BLOCKS = [...new Set([5000, BLOCK])];
 
 const VALIDATOR = /CodeView: (reconciled item height does not match DOM height|sticky container height does not match computed layout)/;
 // The pane's padding and gap the application uses. Any values do; these put
@@ -234,13 +242,13 @@ test('F26 (fixed in 1.7): with the default row window, the card of a line stays 
 });
 
 test('F26: with an itemMetrics.hunkLineCount above its row count an item draws every row it shows, and the same scrolling drops nothing', async ({ harness }) => {
-  // Depends on it: PierreBridge's item metrics (hunkLineCount 5000; any
-  // number above the item's rows does here). The window is then the same at
-  // every scroll position: the item is drawn whole.
+  // Depends on it: PierreBridge's item metrics (hunkLineCount
+  // ROWS_PER_ITEM_WINDOW; any number above the item's rows does here). The
+  // window is then the same at every scroll position: the item is drawn whole.
   const page = await openRowWindow(harness);
-  const result = await page.evaluate(async (layout) => {
+  const result = await page.evaluate(async ({ layout, BLOCK }) => {
     const { H } = window;
-    const w = await window.rowWindow({ itemMetrics: { diffHeaderHeight: 40, hunkLineCount: 5000 }, layout, hydrate: true, annotate: true });
+    const w = await window.rowWindow({ itemMetrics: { diffHeaderHeight: 40, hunkLineCount: BLOCK }, layout, hydrate: true, annotate: true });
     const out = { windowEnds: new Set(), unclean: 0, shapes: new Set() };
     H.cv.scrollTo({ type: 'item', id: w.T, align: 'start' });
     await H.settle();
@@ -263,14 +271,14 @@ test('F26: with an itemMetrics.hunkLineCount above its row count an item draws e
     await H.settle(300);
     look();
     return { ...out, windowEnds: [...out.windowEnds], shapes: [...out.shapes] };
-  }, LAYOUT);
+  }, { layout: LAYOUT, BLOCK });
 
   expect(result.whole.separatorAfterLastRow).toBe(true);
   expect(result.whole.audit).toMatchObject({ dH: 0, dTop: 0 });
   expect(result.cards.length).toBeGreaterThan(10);
   expect(result.cards.every((height) => height === 30)).toBe(true);
   // One window, one drawing, at every step.
-  expect(result.windowEnds).toEqual(['5000']);
+  expect(result.windowEnds).toEqual([String(BLOCK)]);
   expect(result.shapes).toHaveLength(1);
   expect(result.unclean).toBe(0);
 });
@@ -317,7 +325,8 @@ async function openLongItem(harness) {
   return page;
 }
 
-test('F30 (fixed in 1.7): with a row window larger than the pane, the rows the pane shows are drawn where the layout has them on both sides of a block boundary', async ({ harness }) => {
+for (const block of F30_BLOCKS) {
+test(`F30 (fixed in 1.7): with a row window larger than the pane, the rows the pane shows are drawn where the layout has them on both sides of a block boundary (blocks of ${block})`, async ({ harness }) => {
   // On 1.6.4 the viewer drew the block the middle of the pane was in and the
   // one before it, so while the lower part of the pane was past a block
   // boundary those rows were not drawn and the drawn rows were held against
@@ -327,50 +336,54 @@ test('F30 (fixed in 1.7): with a row window larger than the pane, the rows the p
   // 1.7.0-beta.5 the window starts at the block of the first row in view and
   // holds that block and the next. The positions are 1.6.4's.
   const page = await openLongItem(harness);
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (block) => {
     const { H } = window;
-    const w = await window.longItem({ rows: 5300, itemMetrics: { hunkLineCount: 5000 } });
+    const w = await window.longItem({ rows: block + 300, itemMetrics: { hunkLineCount: block } });
     const out = { paneHeight: H.root.clientHeight, top: w.drawn() };
-    const boundary = w.bottomOf(5000);
+    const boundary = w.bottomOf(block);
     out.before = await w.at(Math.round(boundary - out.paneHeight * 0.75));
-    out.boundaryInPaneBefore = Math.round(w.bottomOf(5000) - H.root.scrollTop);
+    out.boundaryInPaneBefore = Math.round(w.bottomOf(block) - H.root.scrollTop);
     out.after = await w.at(Math.round(boundary - out.paneHeight * 0.25));
-    out.boundaryInPaneAfter = Math.round(w.bottomOf(5000) - H.root.scrollTop);
+    out.boundaryInPaneAfter = Math.round(w.bottomOf(block) - H.root.scrollTop);
     out.again = await w.at(Math.round(boundary - out.paneHeight * 0.75));
     return out;
-  });
+  }, block);
 
   expect(result.paneHeight).toBe(860);
   // A file of up to two blocks is drawn whole wherever the pane is.
-  const whole = { rows: 5300, first: 1, last: 5300, dH: 0, dTop: 0 };
+  const whole = { rows: block + 300, first: 1, last: block + 300, dH: 0, dTop: 0 };
   expect(result.top).toMatchObject(whole);
   expect(result.before).toMatchObject(whole);
-  // The 5,000th row is three quarters down the pane, where the layout has it.
+  // The block's last row is three quarters down the pane, where the layout has it.
   expect(result.boundaryInPaneBefore).toBe(645);
   expect(result.after).toMatchObject(whole);
   expect(result.boundaryInPaneAfter).toBe(215);
   expect(result.again).toMatchObject(whole);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+}
 
-test('F30 (fixed in 1.7): the last rows of an item that ends a few rows after a block boundary, at the end of the pane, are drawn', async ({ harness }) => {
-  // On 1.6.4 rows 5,001 to 5,006 of this file were never drawn: not at the
-  // end of the pane, not after a line target among them (fact F30).
+for (const block of F30_BLOCKS) {
+test(`F30 (fixed in 1.7): the last rows of an item that ends a few rows after a block boundary, at the end of the pane, are drawn (blocks of ${block})`, async ({ harness }) => {
+  // On 1.6.4 rows 5,001 to 5,006 of a file of 5,006 rows were never drawn
+  // (blocks of 5,000): not at the end of the pane, not after a line target
+  // among them (fact F30). Here the item is six rows longer than one block.
   const page = await openLongItem(harness);
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (block) => {
     const { H } = window;
-    const w = await window.longItem({ rows: 5006, itemMetrics: { hunkLineCount: 5000 } });
+    const rows = block + 6;
+    const w = await window.longItem({ rows, itemMetrics: { hunkLineCount: block } });
     const out = { top: w.drawn() };
     out.atEnd = await w.at(H.root.scrollHeight);
     out.atEndScrollTop = H.root.scrollTop;
     out.maxScrollTop = H.root.scrollHeight - H.root.clientHeight;
-    out.lastRowAboveBottom = Math.round(H.root.scrollTop + H.root.clientHeight - w.bottomOf(5006));
-    H.cv.scrollTo({ type: 'line', id: 'long.txt', lineNumber: 5006, side: 'additions', align: 'center', behavior: 'instant' });
+    out.lastRowAboveBottom = Math.round(H.root.scrollTop + H.root.clientHeight - w.bottomOf(rows));
+    H.cv.scrollTo({ type: 'line', id: 'long.txt', lineNumber: rows, side: 'additions', align: 'center', behavior: 'instant' });
     await H.settle(400);
     out.atLine = w.drawn();
     return out;
-  });
-  const whole = { rows: 5006, first: 1, last: 5006, dH: 0, dTop: 0 };
+  }, block);
+  const whole = { rows: block + 6, first: 1, last: block + 6, dH: 0, dTop: 0 };
   expect(result.top).toMatchObject(whole);
   expect(result.atEndScrollTop).toBe(result.maxScrollTop);
   expect(result.atEnd).toMatchObject(whole);
@@ -379,37 +392,43 @@ test('F30 (fixed in 1.7): the last rows of an item that ends a few rows after a 
   expect(result.atLine).toMatchObject(whole);
   expect(harness.validatorErrors(page)).toEqual([]);
 });
+}
 
-test('the row window of 1.7 with the bridge\'s hunkLineCount of 5000: the block of the first row in view and the next, clamped to the item\'s end', async ({ harness }) => {
+test(`the row window of 1.7 with the bridge's hunkLineCount of ${BLOCK}: the block of the first row in view and the next, clamped to the item's end`, async ({ harness }) => {
   // Depends on it: the bridge's ROWS_PER_ITEM_WINDOW. Every row drawn is at
-  // most two blocks (10,000 rows, 174,000 px at the application's row
+  // most two blocks (6,668 rows at 3,334, 116,000 px at the application's row
   // height) below the top of the pane and one block above it: within 2^18 px
   // (F31). On 1.6.4 the window was the block the middle of the pane was in
-  // and the one before it.
+  // and the one before it (ledger F42).
   test.setTimeout(120000);
   const page = await openLongItem(harness);
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (B) => {
     const { H } = window;
-    const w = await window.longItem({ rows: 20000, itemMetrics: { hunkLineCount: 5000 } });
+    const w = await window.longItem({ rows: 20000, itemMetrics: { hunkLineCount: B } });
     const at = async (line, align = 'start') => {
       H.cv.scrollTo({ type: 'line', id: 'long.txt', lineNumber: line, side: 'additions', align, behavior: 'instant' });
       await H.settle(400);
       const d = w.drawn();
       return { first: d.first, last: d.last, dH: d.dH, dTop: d.dTop };
     };
-    return { top: w.drawn(), l4990: await at(4990), l6000: await at(6000), l12000: await at(12000), end: await at(20000, 'end') };
-  });
-  expect(result.top).toMatchObject({ rows: 10000, first: 1, last: 10000, dH: 0, dTop: 0 });
-  expect(result.l4990).toEqual({ first: 1, last: 10000, dH: 0, dTop: 0 });
-  expect(result.l6000).toEqual({ first: 5001, last: 15000, dH: 0, dTop: 0 });
-  expect(result.l12000).toEqual({ first: 10001, last: 20000, dH: 0, dTop: 0 });
-  expect(result.end).toEqual({ first: 10001, last: 20000, dH: 0, dTop: 0 });
+    // The first row in view: just before the first block's end, a little
+    // into the second block, a little into the third, and the item's end.
+    return { top: w.drawn(), inFirst: await at(B - 10), inSecond: await at(B + 1000), inThird: await at(2 * B + 1000), end: await at(20000, 'end') };
+  }, BLOCK);
+  // Two blocks from the block of the first row in view; the start no later
+  // than the block that leaves two blocks to the item's end.
+  const lastStart = (Math.ceil(20000 / BLOCK) - 2) * BLOCK + 1;
+  expect(result.top).toMatchObject({ rows: 2 * BLOCK, first: 1, last: 2 * BLOCK, dH: 0, dTop: 0 });
+  expect(result.inFirst).toEqual({ first: 1, last: 2 * BLOCK, dH: 0, dTop: 0 });
+  expect(result.inSecond).toEqual({ first: BLOCK + 1, last: 3 * BLOCK, dH: 0, dTop: 0 });
+  expect(result.inThird).toEqual({ first: Math.min(2 * BLOCK + 1, lastStart), last: Math.min(4 * BLOCK, 20000), dH: 0, dTop: 0 });
+  expect(result.end).toEqual({ first: lastStart, last: 20000, dH: 0, dTop: 0 });
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole is not the height the viewer computes; drawn in the bridge\'s blocks of 5,000 rows it is', async ({ harness }) => {
-  // Depends on it: the bridge's row window is 5,000 rows and not "every row"
-  // (PierreBridge, ROWS_PER_ITEM_WINDOW). The application's lines are 12 px
+test(`F31 (vendor defect): rows more than 2^18 px from the viewport are measured a 64th of a pixel off when a line is 17.4 px (12 px at 1.45), so an item of 16,000 rows drawn whole (or in blocks of 8,000) is not the height the viewer computes; drawn in the bridge's blocks of ${BLOCK} rows it is`, async ({ harness }) => {
+  // Depends on it: the bridge's row window is ROWS_PER_ITEM_WINDOW rows and
+  // not "every row", nor a block so large that two of them pass 2^18 px. The application's lines are 12 px
   // at a line height of 1.45 (--diffs-font-size and --diffs-line-height in
   // pr.css), 17.390625 px in the layout; 16,000 of them are 278,250 px.
   test.setTimeout(120000);
@@ -445,11 +464,19 @@ test('F31 (vendor defect): rows more than 2^18 px from the viewport are measured
   expect(Math.abs(whole.drawn.dH)).toBeGreaterThan(1);
   expect(whole.reports).toBeGreaterThan(0);
 
-  // With the bridge's blocks of 5,000 rows (1.7: the block of the first row
-  // in view and the next, 10,000 rows at the top) every drawn row is within
-  // 2^18 px of the viewport, and the item is exact.
-  const windowed = await measure(5000);
-  expect(windowed.drawn).toMatchObject({ rows: 10000, first: 1, last: 10000, dH: 0, dTop: 0 });
+  // A block of 8,000: two blocks are the whole item, drawn at its top; the
+  // same defect.
+  const large = await measure(8000);
+  expect(large.drawn).toMatchObject({ rows: 16000, first: 1, last: 16000 });
+  expect(Object.keys(large.heights).map(Number).sort()).toEqual([17.375, 17.390625, 17.40625]);
+  expect(large.reports).toBeGreaterThan(0);
+
+  // With the bridge's blocks (1.7: the block of the first row in view and
+  // the next, two blocks at the top) every drawn row is within 2^18 px of
+  // the viewport, and the item is exact.
+  expect(2 * BLOCK * 17.390625).toBeLessThan(2 ** 18);
+  const windowed = await measure(BLOCK);
+  expect(windowed.drawn).toMatchObject({ rows: 2 * BLOCK, first: 1, last: 2 * BLOCK, dH: 0, dTop: 0 });
   expect(Object.keys(windowed.heights).map(Number)).toEqual([17.390625]);
   expect(windowed.reports).toBe(0);
 });

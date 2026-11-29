@@ -41,9 +41,9 @@
  * annotation" or "the line is not shown". Ask getAnnotationElement for the
  * card (it can build one that is not attached) and isLineVisible for the line
  * (it answers from data). And "the card is in the DOM" never means "the card
- * is on screen somewhere": a file of ROWS_PER_ITEM_WINDOW rows or more has
- * rows for a window of its lines, and the card of a line outside it is
- * connected without a place. Ask isElementDrawn.
+ * is on screen somewhere": a file longer than two blocks of rows
+ * (ROWS_PER_ITEM_WINDOW) has rows for a window of its lines, and the card of
+ * a line outside it is connected without a place. Ask isElementDrawn.
  *
  * THE LIST IS REPLACED, NEVER SPLICED. The viewer cannot insert or remove an
  * item above a mounted one without corrupting its layout. `_writeList` is the
@@ -117,15 +117,21 @@
   const DEFAULT_LAYOUT = { paddingTop: 17, paddingBottom: 41, gap: 24 };
   /**
    * How many rows of an item the viewer draws at a time: the size of one
-   * block of its rows (`itemMetrics.hunkLineCount`). An item that shows
-   * fewer rows than this is drawn whole whenever it is mounted, as a file is
-   * by the per-file renderer; a longer one is drawn two blocks at a time.
-   * Since @pierre/diffs 1.7 the two are the block of the first row in view
-   * and the next one (1.6.4: the block the middle of the pane was in and the
-   * one before it); the window is clamped to the item's end, so an item
-   * whose rows and lines are all within two blocks is drawn whole too, but
-   * only "fewer rows than one block" is certain (the clamp counts the
-   * file's lines, not the rows it shows).
+   * block of its rows (`itemMetrics.hunkLineCount`). Since @pierre/diffs 1.7
+   * the viewer draws the block of the first row in view and the next one,
+   * clamped to the item's end (1.6.4: one block at an item's top, and the
+   * block the middle of the pane was in and the one before it elsewhere;
+   * ledger F42). So an item within two blocks is drawn whole whenever it is
+   * mounted, as a file is by the per-file renderer, and a longer one two
+   * blocks at a time. Only "fewer rows than one block" is certain from the
+   * rows a diff shows (the clamp counts the item's layout, not the rows a
+   * reveal adds before it is drawn): _displayWillDraw asks that.
+   *
+   * 3,334, the owner's choice of 2026-11-29 (ledger H169), measured on 1.7.2
+   * against 5,000 and 2,500: every file of up to 6,668 lines is drawn whole
+   * (main and 1.6.4: up to 5,000), a scroll through a long file in split
+   * layout keeps main's frame time, and the first rows of a long file come
+   * sooner than with 5,000 (which draws 10,000 rows at a file's top on 1.7).
    *
    * Why not smaller. The viewer's default (1) keeps a window of rows around
    * the viewport and moves it a row at a time as the pane scrolls. Since 1.7
@@ -135,9 +141,9 @@
    * a text selection across the file, the flash of a revealed range, the
    * row of a line a card or a selection mark is put on. Drawn whole, a file
    * of ordinary size answers all of these as on main (ledger H169). A block
-   * of 2,500 would halve the cost of drawing a block of a very long file,
-   * but would also window files of 2,500 to 5,000 rows that 1.6.4 drew
-   * whole.
+   * of 2,500 gives main's first-row times, but leaves about half of main's
+   * rows in the document in a file of more than 5,000 lines away from its
+   * top (F42).
    *
    * Why not larger ("draw every file whole"). The viewer measures every row
    * it has drawn with getBoundingClientRect, whose numbers are 32-bit
@@ -145,9 +151,10 @@
    * 64th of a pixel off when the line height is not a multiple of 1/32 px
    * (the application's is 17.4 px), and the item's computed height drifts
    * from its DOM, 39 px for a file of 20,100 rows (vendor fact F31). Two
-   * blocks of this many rows stay within 174,000 px of the pane.
+   * blocks of this many rows stay within 116,000 px of the pane
+   * (tests/contract/vendor/row-window.spec.js, F31).
    */
-  const ROWS_PER_ITEM_WINDOW = 5000;
+  const ROWS_PER_ITEM_WINDOW = 3334;
   /**
    * A line longer than this is drawn uncoloured (the highlighter's
    * `tokenizeMaxLineLength`). Lines are always drawn whole: see
@@ -4238,9 +4245,9 @@
      *
      * "In the document" does not say so. The viewer keeps the card of every
      * annotation of a mounted file among the file element's children, and
-     * each is shown through a slot in the row under its line. A file of
-     * ROWS_PER_ITEM_WINDOW rows or more has rows for a window of its lines
-     * only: the card of a line outside that window is in the document, has
+     * each is shown through a slot in the row under its line. A file longer
+     * than two blocks of rows (ROWS_PER_ITEM_WINDOW) has rows for a window of
+     * its lines only: the card of a line outside that window is in the document, has
      * no slot and no box, and scrolling to it does nothing. The same holds
      * for the card of a line the diff on screen does not have yet. So the question
      * is asked of the slot, which is also right for a card that minimize
@@ -4807,6 +4814,7 @@
   PierreBridge.ZONE_TYPE = ZONE_TYPE;
   PierreBridge.NOTICE_TYPE = NOTICE_TYPE;
   PierreBridge.AT_END_PX = AT_END_PX;
+  PierreBridge.ROWS_PER_ITEM_WINDOW = ROWS_PER_ITEM_WINDOW;
 
   window.PierreBridge = PierreBridge;
   if (typeof module !== 'undefined') module.exports = PierreBridge;

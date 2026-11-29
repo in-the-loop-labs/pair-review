@@ -181,13 +181,17 @@ describe('the options object', () => {
     expect(viewer().options.__devOnlyValidateItemHeights).toBe(true);
   });
 
-  it('every item is given a row window of 5000 rows, next to the measured metrics', () => {
-    // A file that shows fewer rows than that is drawn whole; the viewer draws
-    // two blocks of a longer one, and no drawn row is further than 2^18 px
-    // from the pane (vendor fact F31, tests/contract/vendor/row-window.spec.js).
+  it('every item is given a row window of 3,334 rows, next to the measured metrics', () => {
+    // The owner's choice of 2026-11-29 (ledger H169): with @pierre/diffs 1.7
+    // a file of up to two blocks (6,668 lines) is drawn whole; the viewer
+    // draws two blocks of a longer one, and no drawn row is further than
+    // 2^18 px from the pane (vendor fact F31,
+    // tests/contract/vendor/row-window.spec.js). The number is the contract
+    // here: the other tests size their files by PierreBridge.ROWS_PER_ITEM_WINDOW.
+    expect(PierreBridge.ROWS_PER_ITEM_WINDOW).toBe(3334);
     create();
     bridge.renderAll([diffEntry(A)]);
-    expect(viewer().options.itemMetrics).toEqual({ diffHeaderHeight: 45, lineHeight: 17, hunkLineCount: 5000, paddingBottom: 9 });
+    expect(viewer().options.itemMetrics).toEqual({ diffHeaderHeight: 45, lineHeight: 17, hunkLineCount: 3334, paddingBottom: 9 });
   });
 
   it('the viewer\'s own find shortcut is switched off: Cmd/Ctrl+F stays the browser\'s', () => {
@@ -1786,8 +1790,8 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(viewer().count('scrollTo')).toBe(0);
     expect(await bridge.whenAnnotationRendered('src/a.js', 'revealed', { timeoutMs: 0 })).toBe(card);
 
-    // A file of 5,000 rows or more: the display draws the rows of the window the pane is in.
-    const long = fileElement('src/b.js', { renderedDiff: { name: 'the diff before' }, rows: 5000 });
+    // A file of one block of rows or more: the display draws the rows of the window the pane is in.
+    const long = fileElement('src/b.js', { renderedDiff: { name: 'the diff before' }, rows: PierreBridge.ROWS_PER_ITEM_WINDOW });
     const far = bridge.getAnnotationElement('src/b.js', 'revealed-b', { create: true });
     long.wrap(far, 'annotation-additions-120');
     expect(bridge.scrollToAnnotation('src/b.js', 'revealed-b')).toBe(true);
@@ -1797,7 +1801,8 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(await bridge.whenAnnotationRendered('src/b.js', 'revealed-b', { timeoutMs: 0 })).toBe(far);
   });
 
-  it('a new diff that awaits display and takes a file drawn whole to 5,000 rows or more: the line target is sent, the card is not taken as about to be drawn', async () => {
+  it('a new diff that awaits display and takes a file drawn whole to one block of rows or more: the line target is sent, the card is not taken as about to be drawn', async () => {
+    const B = PierreBridge.ROWS_PER_ITEM_WINDOW;
     const LONG = 'lib/long.js';
     bridge.renderAll([diffEntry(A), contextEntry(LONG, { contents: `${numberedLines(6000).join('\n')}\n`, ranges: [{ startLine: 100, endLine: 120 }] })]);
     bridge.registerAnnotationRenderer('card', () => env.window.document.createElement('div'));
@@ -1819,18 +1824,31 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
     expect(viewer().count('scrollTo')).toBe(0);
     expect(await bridge.whenAnnotationRendered(LONG, 'revealed', { timeoutMs: 0 })).toBe(card);
 
-    // A reveal that takes the file to 5,150 rows: its display draws a window of them, which need not hold the card's line.
-    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: 5978 }]);
-    bridge.addAnnotation(LONG, { lineNumber: 5900, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
+    // A reveal that takes the file to one row short of a block: still drawn whole.
+    const end = 1000 + (B - 1 - 171) - 1;
+    bridge.addContextRanges(LONG, [{ startLine: 1000, endLine: end }]);
+    expect(PierreBridge.drawnRowCount(record.metadata, 'unified')).toBe(B - 1);
+    bridge.addAnnotation(LONG, { lineNumber: end - 10, side: 'RIGHT', type: 'card', data: {}, id: 'below-block' });
+    const belowBlock = bridge.getAnnotationElement(LONG, 'below-block', { create: true });
+    file.wrap(belowBlock, `annotation-additions-${end - 10}`);
+    viewer().calls.length = 0;
+    expect(bridge.scrollToAnnotation(LONG, 'below-block')).toBe(true);
+    expect(viewer().count('scrollTo')).toBe(0);
+    expect(await bridge.whenAnnotationRendered(LONG, 'below-block', { timeoutMs: 0 })).toBe(belowBlock);
+
+    // One row more, a block of rows: its display draws a window of them, which need not hold the card's line.
+    bridge.addContextRanges(LONG, [{ startLine: end + 1, endLine: end + 1 }]);
+    const farLine = end - 20;
+    bridge.addAnnotation(LONG, { lineNumber: farLine, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
     const far = bridge.getAnnotationElement(LONG, 'far', { create: true });
-    file.wrap(far, 'annotation-additions-5900');
-    expect(PierreBridge.drawnRowCount(record.metadata, 'unified')).toBe(21 + 150 + 4979);
+    file.wrap(far, `annotation-additions-${farLine}`);
+    expect(PierreBridge.drawnRowCount(record.metadata, 'unified')).toBe(B);
     expect(file.host.shadowRoot.querySelector('[data-content]').children.length).toBe(21);
     viewer().calls.length = 0;
     expect(bridge.scrollToAnnotation(LONG, 'far')).toBe(true);
-    expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: LONG, lineNumber: 5900, side: 'additions', align: 'start', behavior: 'instant' });
+    expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'line', id: LONG, lineNumber: farLine, side: 'additions', align: 'start', behavior: 'instant' });
     expect(await bridge.whenAnnotationRendered(LONG, 'far', { timeoutMs: 0 })).toBeNull();
-    file.drawRow('annotation-additions-5900');
+    file.drawRow(`annotation-additions-${farLine}`);
     expect(await bridge.whenAnnotationRendered(LONG, 'far', { timeoutMs: 0 })).toBe(far);
   });
 
@@ -1873,7 +1891,8 @@ describe('navigation to what is not mounted, a collapse while inside a file, a f
   it('whenAnnotationRendered sends nothing more for a file whose diff was on screen all along, nor after it was cancelled', async () => {
     bridge.registerAnnotationRenderer('card', () => env.window.document.createElement('div'));
     bridge.addAnnotation('src/b.js', { lineNumber: 120, side: 'RIGHT', type: 'card', data: {}, id: 'far' });
-    const file = fileElement('src/b.js', { rows: 5000 });
+    // A file of one block of rows or more (PierreBridge.ROWS_PER_ITEM_WINDOW): drawn in windows.
+    const file = fileElement('src/b.js', { rows: PierreBridge.ROWS_PER_ITEM_WINDOW });
     const far = bridge.getAnnotationElement('src/b.js', 'far', { create: true });
     file.wrap(far, 'annotation-additions-120');
     viewer().calls.length = 0;
