@@ -1496,6 +1496,48 @@ describe('scroll targets, selection, code text', () => {
       expect(v.count('scrollTo')).toBe(1);
     });
 
+    it('a press on the pane both commits the selection (the line-selection change) and cancels a held target, and after destroy neither listens; a new bridge on the same root listens once', () => {
+      noBox();
+      bridge.scrollToItem('src/a.js');
+      expect(bridge._heldScroll).not.toBeNull();
+      const order = [];
+      const commit = bridge._commitSelection.bind(bridge);
+      bridge._commitSelection = () => { order.push('commit'); commit(); };
+      const note = bridge._noteReaderScrollInput.bind(bridge);
+      bridge._noteReaderScrollInput = (event) => { order.push(`scroll-input:${event.type}`); note(event); };
+      const root = bridge.root;
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      // Both listeners run (passive, neither stops the event): the source is committed first, then the held target goes.
+      expect(order).toEqual(['commit', 'scroll-input:pointerdown']);
+      expect(bridge._heldScroll).toBeNull();
+      // A key on the pane: the same two (on the document, the held target's
+      // listener was added first). (A navigation commits too: reset after it.)
+      bridge.scrollToItem('src/a.js');
+      order.length = 0;
+      const inPane = env.window.document.createElement('textarea');
+      root.appendChild(inPane);
+      inPane.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(order).toEqual(['scroll-input:keydown', 'commit']);
+      expect(bridge._heldScroll).toBeNull();
+      // Destroyed: nothing listens any more.
+      bridge.scrollToItem('src/a.js');
+      const held = bridge._heldScroll;
+      bridge.destroy();
+      order.length = 0;
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      inPane.dispatchEvent(new env.window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(order).toEqual([]);
+      expect(held).not.toBeNull();
+      expect(bridge._heldScroll).toBeNull();
+      // A new bridge on the same root: one listener of each.
+      create({ root });
+      bridge.renderAll([diffEntry(A)]);
+      const commits = vi.spyOn(bridge, '_commitSelection');
+      root.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true }));
+      expect(commits).toHaveBeenCalledTimes(1);
+      inPane.remove();
+    });
+
     it('a target whose file the list no longer has by the time the pane is back is dropped', () => {
       noBox();
       viewer().calls.length = 0;
