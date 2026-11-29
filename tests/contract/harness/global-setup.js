@@ -7,7 +7,7 @@
  * it takes about 100 ms and a stale one would validate the wrong vendor. The
  * production bundle under public/ is rebuilt only when its stamp does not
  * match (the vendor version, or the hash of the build inputs: the entry,
- * the build script, the injected files), so a contract run never churns the file the app serves. The bundle
+ * the build script, the injected files, the esbuild version), so a contract run never churns the file the app serves. The bundle
  * of vendor functions only this suite calls (vendor-extras.js) is rebuilt on
  * every run too.
  */

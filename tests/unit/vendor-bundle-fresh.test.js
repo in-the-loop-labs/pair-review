@@ -14,7 +14,7 @@
  *
  * The build script stamps the vendor version and a hash of the build inputs
  * (the entry, which names the exports; the build script; the files it
- * injects: scripts/pierre-diffs-build-inputs.cjs) into the first line of the
+ * injects; the installed esbuild's version: scripts/pierre-diffs-build-inputs.cjs) into the first line of the
  * bundle. These tests compare that stamp, and the worker's bytes, with what
  * is installed and what is on disk. A bundle built before the entry changed
  * at the same vendor version is stale too (the 1.7 upgrade added an export,
@@ -27,7 +27,7 @@ import { describe, it, expect } from 'vitest';
 const fs = require('fs');
 const path = require('path');
 const { parseBundleStamp, readBundleStamp, bundleStaleness, currentBuildInputs } = require('../contract/harness/paths');
-const { BUILD_INPUTS, hashBuildInputs, readBuildInputs } = require('../../scripts/pierre-diffs-build-inputs.cjs');
+const { BUILD_INPUT_KEYS, ESBUILD_VERSION, hashBuildInputs, readBuildInputs } = require('../../scripts/pierre-diffs-build-inputs.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const VENDOR_PACKAGE_DIR = path.join(REPO_ROOT, 'node_modules', '@pierre', 'diffs');
@@ -116,12 +116,16 @@ describe('vendor bundle freshness', () => {
     expect(bundleStaleness(parseBundleStamp(`/*! @pierre/diffs@${installedVersion()} production */`), { version: installedVersion(), mode: 'production', inputs: currentBuildInputs() })).toHaveLength(1);
   });
 
-  it('the hash covers every build input, in order, and changes with any of them', () => {
+  it('the hash covers every build input and the esbuild version, in order, and changes with any of them', () => {
     const inputs = readBuildInputs(REPO_ROOT);
-    expect(Object.keys(inputs)).toEqual(BUILD_INPUTS);
+    expect(Object.keys(inputs)).toEqual(BUILD_INPUT_KEYS);
+    const installedEsbuild = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'node_modules', 'esbuild', 'package.json'), 'utf8')).version;
+    expect(inputs[ESBUILD_VERSION]).toBe(installedEsbuild);
     const base = hashBuildInputs(inputs);
     expect(base).toMatch(/^[0-9a-f]{16}$/);
-    for (const name of BUILD_INPUTS) {
+    // Another esbuild, the same files: another hash (a bundle built by the old one is stale).
+    expect(hashBuildInputs({ ...inputs, [ESBUILD_VERSION]: '0.0.1' })).not.toBe(base);
+    for (const name of BUILD_INPUT_KEYS) {
       expect(hashBuildInputs({ ...inputs, [name]: `${inputs[name]} ` }), name).not.toBe(base);
     }
   });
