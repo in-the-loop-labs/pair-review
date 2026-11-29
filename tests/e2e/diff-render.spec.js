@@ -93,7 +93,8 @@ for (const mode of MODES) {
       expect(utils.separators[0]).toMatch(/^[\d,]+ unmodified lines/);
       expect(utils.expandControls).toBeGreaterThan(0);
       // The separator sits between the two hunks: no row of the hidden range is on screen.
-      const hidden = Number(/^(\d+)/.exec(utils.separators[0])[1]);
+      // From @pierre/diffs 1.7 a count of 1,000 or more has a thousands separator.
+      const hidden = Number(/^([\d,]+)/.exec(utils.separators[0])[1].replace(/,/g, ''));
       const shown = utils.columns[0].rows.filter((row) => row.type !== 'change-deletion').map((row) => Number(row.line));
       const firstAfterGap = shown.find((line, i) => i > 0 && line - shown[i - 1] > 1);
       const lastBeforeGap = shown[shown.indexOf(firstAfterGap) - 1];
