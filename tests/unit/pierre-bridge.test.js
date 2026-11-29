@@ -2181,6 +2181,68 @@ describe('what the reader expanded by hand, while the file still draws the diff 
     expect(map.size).toBe(0);
   });
 
+  it('with nothing expanded the wait is entered too, and a click in it is carried by line to the new diff (H146)', () => {
+    const map = instance.hunksRenderer.expandedHunks;
+    map.clear();
+    bridge.addContextRanges('src/a.js', [{ startLine: 60, endLine: 62 }]);
+    expect(record._expansionsOf).toBe(drawn);
+    expect(record._expansionsCarry).toBe(true);
+    // A click on the old diff's control of the gap before its hunk 1 (lines 125-144).
+    map.set(1, { fromStart: 20, fromEnd: 0 });
+    // While the old diff is on screen the bridge's readers ask the record's ranges.
+    expect(bridge.isLineVisible('src/a.js', 130, 'RIGHT')).toBe(false);
+    const updates = viewer().count('updateItem');
+    drawn = record.metadata;
+    draw();
+    // One hunk more above it: the same lines are the gap before hunk 2 of the new diff.
+    expect([...map.entries()]).toEqual([[2, { fromStart: 20, fromEnd: 0 }]]);
+    expect([125, 144, 145, 61, 70].map((line) => bridge.isLineVisible('src/a.js', line, 'RIGHT'))).toEqual([true, true, false, true, false]);
+    expect(record._expansionsOf).toBeNull();
+    expect(instance.setMetrics.mock.calls).toEqual([[bridge._viewerOptions.itemMetrics, true]]);
+    expect(viewer().count('updateItem')).toBe(updates + 1);
+  });
+
+  it('with nothing expanded and nothing clicked in the wait, the new diff is drawn once and nothing is reset (H146)', () => {
+    const map = instance.hunksRenderer.expandedHunks;
+    map.clear();
+    bridge.addContextRanges('src/a.js', [{ startLine: 60, endLine: 62 }]);
+    const updates = viewer().count('updateItem');
+    drawn = record.metadata;
+    draw();
+    expect(map.size).toBe(0);
+    expect(record._expansionsOf).toBeNull();
+    expect(instance.setMetrics).not.toHaveBeenCalled();
+    expect(viewer().count('updateItem')).toBe(updates);
+  });
+
+  it('a retirement that must not carry (other lines) drops a click of the wait, even when a later derive could carry (H146)', () => {
+    const map = instance.hunksRenderer.expandedHunks;
+    map.clear();
+    bridge.addContextRanges('src/a.js', [{ startLine: 60, endLine: 62 }]);
+    bridge._retireExpansions(record, { carry: false });
+    bridge._retireExpansions(record);
+    expect(record._expansionsCarry).toBe(false);
+    map.set(1, { fromStart: 20, fromEnd: 0 });
+    drawn = record.metadata;
+    draw();
+    expect(map.size).toBe(0);
+    expect(bridge.isLineVisible('src/a.js', 130, 'RIGHT')).toBe(false);
+    expect(record._expansionsCarry).toBe(true);
+  });
+
+  it('a list write in the wait folds a click of the wait by the old diff\'s lines, and nothing when the lines changed (H146)', () => {
+    const map = instance.hunksRenderer.expandedHunks;
+    map.clear();
+    bridge.addContextRanges('src/a.js', [{ startLine: 60, endLine: 62 }]);
+    map.set(1, { fromStart: 20, fromEnd: 0 });
+    expect(bridge._foldManualExpansions(record)).toBe(true);
+    expect(record.contextRanges).toEqual([{ startLine: 60, endLine: 62 }, { startLine: 125, endLine: 144 }]);
+    record._expansionsCarry = false;
+    record.contextRanges = [{ startLine: 60, endLine: 62 }];
+    expect(bridge._foldManualExpansions(record)).toBe(false);
+    expect(record.contextRanges).toEqual([{ startLine: 60, endLine: 62 }]);
+  });
+
   it('a file that is not on screen loses the record at once', () => {
     host.remove();
     bridge.addContextRanges('src/a.js', [{ startLine: 300, endLine: 302 }]);

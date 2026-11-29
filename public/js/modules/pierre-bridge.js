@@ -1101,6 +1101,9 @@
         // Set while the viewer still draws the diff whose manual expansions
         // were folded into ranges: that diff (see _retireExpansions).
         _expansionsOf: null,
+        // False while that diff's map must not be carried over by line to
+        // the next (the file's lines changed: _retireExpansions).
+        _expansionsCarry: true,
         // The row renderer callback taken over meanwhile (_watchForNextDiff).
         _expansionWatch: null,
         _gutter: null,
@@ -1414,8 +1417,9 @@
       record.metadata = null;
       this._derive(record);
       // The viewer's own record of the expansions is of the diff it draws,
-      // and goes with that diff (not before: H120).
-      this._retireExpansions(record);
+      // and goes with that diff (not before: H120). With other contents its
+      // lines are other lines: a click in the wait is not carried (H146).
+      this._retireExpansions(record, { carry: !contentsChanged });
       return true;
     }
 
@@ -3665,19 +3669,73 @@
      * new diff. So the map is kept for the diff it belongs to, and dropped
      * at the moment the viewer has the new diff ready to draw
      * (_watchForNextDiff).
+     *
+     * That wait is entered also when the map is empty (H146): the expand
+     * controls on screen are the present diff's, and a click on one in the
+     * wait is recorded by that diff's hunk index. When the map goes, what it
+     * shows of the present diff is carried over to the new one by line
+     * (_carryExpansions), so the click opens the gap the reader clicked,
+     * not the gap that has its index in the new diff. `carry` is false when
+     * the file's lines themselves changed (a context file given other
+     * contents): nothing is carried then.
+     * @param {Object} record
+     * @param {{carry?: boolean}} [options]
      * @private
      */
-    _retireExpansions(record) {
+    _retireExpansions(record, { carry = true } = {}) {
+      if (record._expansionsOf) {
+        // Already retired, for a diff still on screen.
+        if (!carry) record._expansionsCarry = false;
+        return;
+      }
       const map = this._viewerExpansionMap(record._instance);
-      if (!map || !map.size) return;
-      if (record._expansionsOf) return; // already retired, for a diff still on screen
       const drawn = this._drawnDiff(record);
       if (drawn && drawn !== record.metadata && !this._drawsNextDiffAtOnce(record)) {
         record._expansionsOf = drawn;
+        record._expansionsCarry = carry;
         this._watchForNextDiff(record);
         return;
       }
+      if (map && map.size) this._clearExpansionMap(record, map);
+    }
+
+    /**
+     * A retired expansion map goes (the viewer is about to draw the
+     * record's metadata, or has drawn it, or the file left the mounted
+     * window): empty it, and give the new diff a map that shows the lines
+     * the old one showed of the diff `of` it was made on, by line rather
+     * than by hunk index (H146). Lines the reader expanded before the
+     * derive are ranges of the record by now and inside the new hunks, so
+     * what is carried is what was clicked during the wait. Nothing is
+     * carried when the record's lines changed (`_expansionsCarry` false).
+     * @param {Object} record
+     * @param {Object} of - the diff the map was made on
+     * @returns {boolean} whether the new diff got a map entry
+     * @private
+     */
+    _carryExpansions(record, of) {
+      const carry = record._expansionsCarry !== false;
+      record._expansionsCarry = true;
+      const map = this._viewerExpansionMap(record._instance);
+      if (!map || !map.size) return false;
+      const context = window.PierreContext;
+      const options = { side: 'additions', threshold: COLLAPSED_CONTEXT_THRESHOLD };
+      const lines = carry && of && record.metadata && context?.rangesFromExpansionMap && context?.expansionMapFromRanges
+        ? context.rangesFromExpansionMap(of, map, options)
+        : [];
       this._clearExpansionMap(record, map);
+      if (!lines.length) return false;
+      const next = context.expansionMapFromRanges(record.metadata, lines, options);
+      if (!next.size) return false;
+      // The map the instance's next layout draws with, and the renderer's
+      // own when that is another (a click's copy, F39).
+      const target = this._viewerExpansionMap(record._instance);
+      const renderer = record._instance?.hunksRenderer;
+      for (const each of new Set([target, renderer?.expandedHunks])) {
+        if (!each) continue;
+        for (const [index, region] of next) each.set(index, { ...region });
+      }
+      return true;
     }
 
     /**
@@ -3731,9 +3789,9 @@
           && renderer.getDiffForNextRender(record.metadata) === record.metadata;
         if (record._instance === instance && record._expansionsOf && ((staged != null && staged !== record._expansionsOf) || nextIsNew)) {
           this._unwatchNextDiff(record);
+          const of = record._expansionsOf;
           record._expansionsOf = null;
-          const map = this._viewerExpansionMap(instance);
-          if (map && map.size) this._clearExpansionMap(record, map);
+          this._carryExpansions(record, of);
         } else if (record._instance !== instance || !record._expansionsOf) {
           // Nothing left to watch for on this renderer.
           if (renderer.onRenderUpdate === hook) renderer.onRenderUpdate = original;
@@ -3765,6 +3823,7 @@
       this._unwatchNextDiff(record);
       record._instance = null;
       record._expansionsOf = null;
+      record._expansionsCarry = true;
     }
 
     /**
@@ -3786,9 +3845,9 @@
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
       const map = this._viewerExpansionMap(record._instance);
-      if (!map || !map.size) return;
-      this._clearExpansionMap(record, map);
-      this._publish(record.id);
+      const hadMap = !!(map && map.size);
+      this._carryExpansions(record, of);
+      if (hadMap) this._publish(record.id);
     }
 
     /**
@@ -3805,11 +3864,11 @@
      * @private
      */
     _dropExpansionsOfUnmounted(record) {
-      if (!record._expansionsOf) return;
+      const of = record._expansionsOf;
+      if (!of) return;
       this._unwatchNextDiff(record);
       record._expansionsOf = null;
-      const map = this._viewerExpansionMap(record._instance);
-      if (map && map.size) this._clearExpansionMap(record, map);
+      this._carryExpansions(record, of);
     }
 
     /** @private */
@@ -3867,13 +3926,26 @@
      * @private
      */
     _foldManualExpansions(record) {
-      const map = this._expansionMap(record);
+      // While the viewer still draws an older diff (a retired map), the map
+      // is that diff's, and so are its hunk indexes: its lines are read on
+      // that diff. Those folded before the retirement are in the ranges
+      // already; what is new is a click made in the wait (H146). Nothing is
+      // folded when the file's lines changed since (_expansionsCarry).
+      const retiredFor = record._expansionsOf;
+      if (retiredFor && record._expansionsCarry === false) return false;
+      const map = retiredFor ? this._viewerExpansionMap(record._instance) : this._expansionMap(record);
       if (!map || !map.size) return false;
       const merge = window.PierreContext?.mergeOverlapping;
-      if (merge) {
+      if (!merge) return true;
+      if (!retiredFor) {
         record.contextRanges = merge([...record.contextRanges, ...this._expandedRanges(record, 'RIGHT')]);
+        return true;
       }
-      return true;
+      // Retired: what the map shows was folded when it was retired, and only
+      // a click of the wait adds lines. True only when it did.
+      const before = record.contextRanges;
+      record.contextRanges = merge([...before, ...this._expandedRanges(record, 'RIGHT', retiredFor, map)]);
+      return !sameRanges(record.contextRanges, merge(before));
     }
 
     /**

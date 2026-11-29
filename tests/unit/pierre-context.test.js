@@ -2,7 +2,7 @@
 
 // The module assigns to window.PierreContext; provide the global so require() works.
 global.window = global.window || {};
-const { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap } =
+const { mergeContextRanges, mergeOverlapping, subtractRanges, convertOldToNew, rangesFromExpansionMap, expansionMapFromRanges } =
   require('../../public/js/modules/pierre-context.js');
 
 /**
@@ -1041,5 +1041,76 @@ describe('rangesFromExpansionMap', () => {
     rangesFromExpansionMap(meta, map);
     expect(JSON.stringify(meta.hunks)).toBe(snapshot);
     expect(map.get(1)).toEqual({ fromStart: 20, fromEnd: Infinity });
+  });
+});
+
+// ─── expansionMapFromRanges ─────────────────────────────────────────────
+
+describe('expansionMapFromRanges (H146: what was expanded on one diff, for another diff of the file)', () => {
+  /** A 400-line file drawn as the given ranges (no changes: context hunks). */
+  function contextMetadata(ranges) {
+    const base = {
+      name: 'ctx.js', type: 'change', isPartial: false, hunks: [],
+      additionLines: new Array(400).fill('x'), deletionLines: new Array(400).fill('x'),
+      splitLineCount: 0, unifiedLineCount: 0,
+    };
+    return mergeContextRanges(base, ranges);
+  }
+  const OLD = [{ startLine: 1, endLine: 10 }, { startLine: 100, endLine: 110 }, { startLine: 200, endLine: 210 }];
+
+  it('answers an empty map for missing or partial metadata, no ranges, or a file without hunks', () => {
+    expect(expansionMapFromRanges(null, [{ startLine: 1, endLine: 2 }]).size).toBe(0);
+    expect(expansionMapFromRanges({ ...contextMetadata(OLD), isPartial: true }, [{ startLine: 11, endLine: 20 }]).size).toBe(0);
+    expect(expansionMapFromRanges(contextMetadata(OLD), []).size).toBe(0);
+    expect(expansionMapFromRanges(contextMetadata(OLD), null).size).toBe(0);
+    const empty = { isPartial: false, hunks: [], additionLines: new Array(30).fill('x') };
+    expect(expansionMapFromRanges(empty, [{ startLine: 1, endLine: 5 }]).size).toBe(0);
+  });
+
+  it('is the inverse of rangesFromExpansionMap on the same diff', () => {
+    const meta = contextMetadata(OLD);
+    const map = new Map([[1, { fromStart: 20, fromEnd: 15 }], [2, { fromStart: 0, fromEnd: 20 }], [3, { fromStart: 30, fromEnd: 0 }]]);
+    const lines = rangesFromExpansionMap(meta, map);
+    expect(expansionMapFromRanges(meta, lines)).toEqual(map);
+  });
+
+  it('puts a click of the old diff on the gap that holds its lines in a diff with a hunk more above it', () => {
+    const before = contextMetadata(OLD);
+    // The "up" control of the gap before 200-210 on the old diff: lines 180-199.
+    const lines = rangesFromExpansionMap(before, new Map([[2, { fromStart: 0, fromEnd: 20 }]]));
+    expect(lines).toEqual([{ startLine: 180, endLine: 199 }]);
+    const after = contextMetadata([...OLD, { startLine: 50, endLine: 55 }]);
+    const map = expansionMapFromRanges(after, lines);
+    expect([...map.entries()]).toEqual([[3, { fromStart: 0, fromEnd: 20 }]]);
+    expect(rangesFromExpansionMap(after, map)).toEqual([{ startLine: 180, endLine: 199 }]);
+  });
+
+  it('needs nothing for lines a hunk of the new diff holds, and counts on from them', () => {
+    const after = contextMetadata([{ startLine: 1, endLine: 10 }, { startLine: 100, endLine: 130 }, { startLine: 200, endLine: 210 }]);
+    // 111-150: 111-130 are in the hunk now, 131-150 start the gap after it.
+    expect([...expansionMapFromRanges(after, [{ startLine: 111, endLine: 150 }]).entries()]).toEqual([[2, { fromStart: 20, fromEnd: 0 }]]);
+    expect(expansionMapFromRanges(after, [{ startLine: 111, endLine: 130 }]).size).toBe(0);
+  });
+
+  it('leaves out lines that neither end of their gap reaches', () => {
+    expect(expansionMapFromRanges(contextMetadata(OLD), [{ startLine: 140, endLine: 150 }]).size).toBe(0);
+  });
+
+  it('gives no entry to a gap the viewer paints in full, and only a start to the gap after the last hunk', () => {
+    const meta = contextMetadata([{ startLine: 1, endLine: 10 }, { startLine: 15, endLine: 20 }, { startLine: 390, endLine: 395 }]);
+    // 11-14 is four lines (painted in full); 396-400 is five (painted in full); 21-389 grows from both ends.
+    expect([...expansionMapFromRanges(meta, [{ startLine: 11, endLine: 14 }, { startLine: 21, endLine: 25 }, { startLine: 380, endLine: 389 }]).entries()])
+      .toEqual([[2, { fromStart: 5, fromEnd: 10 }]]);
+    const tail = contextMetadata([{ startLine: 1, endLine: 10 }]);
+    expect([...expansionMapFromRanges(tail, [{ startLine: 11, endLine: 30 }, { startLine: 390, endLine: 400 }]).entries()])
+      .toEqual([[1, { fromStart: 20, fromEnd: 0 }]]);
+  });
+
+  it('a whole gap is counted to its size from the start, and does not touch its inputs', () => {
+    const meta = contextMetadata(OLD);
+    const ranges = [{ startLine: 111, endLine: 199 }];
+    const snapshot = JSON.stringify({ hunks: meta.hunks, ranges });
+    expect([...expansionMapFromRanges(meta, ranges).entries()]).toEqual([[2, { fromStart: 89, fromEnd: 0 }]]);
+    expect(JSON.stringify({ hunks: meta.hunks, ranges })).toBe(snapshot);
   });
 });

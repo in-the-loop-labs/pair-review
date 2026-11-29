@@ -870,6 +870,32 @@ async function upgradeAwaitingDisplay(page, file) {
 }
 
 /**
+ * True while what the application last published for `file` (a reveal, an
+ * upgrade, a range of a context file) is not what the pane displays yet:
+ * the window `holdWorkerResults` keeps open after a reveal.
+ */
+async function displayAwaited(page, file) {
+  return inPage(page, (D, f) => !D.isDisplayCurrent(f), file);
+}
+
+/**
+ * The lines of `file` (1..`lastLine`, new side) the application says are on
+ * screen, as [start, end] runs, in one evaluation.
+ */
+async function visibleLineRuns(page, file, lastLine) {
+  return page.evaluate(({ f, last }) => {
+    const bridge = window.prManager.pierreBridge;
+    const runs = [];
+    for (let n = 1; n <= last; n++) {
+      if (!bridge.isLineVisible(f, n, 'RIGHT')) continue;
+      const run = runs[runs.length - 1];
+      if (run && run[1] === n - 1) run[1] = n; else runs.push([n, n]);
+    }
+    return runs;
+  }, { f: file, last: lastLine });
+}
+
+/**
  * True once the application has taken `file`'s contents for its upgrade,
  * whether or not the upgraded diff is displayed yet. A test that asserts an
  * upgrade has NOT happened asks this; one that needs the upgraded rows waits
@@ -2431,6 +2457,8 @@ module.exports = {
   isLineVisible,
   revealOffHunkLine,
   holdWorkerResults,
+  displayAwaited,
+  visibleLineRuns,
   // pointer
   waitForDiffSettled,
   waitForPaneSettledInPlace,
