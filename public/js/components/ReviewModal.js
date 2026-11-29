@@ -12,6 +12,8 @@ class ReviewModal {
     this.modal = null;
     this.isVisible = false;
     this.isSubmitting = false;
+    // The pending initial focus of show() (cancelInitialFocus clears it)
+    this._initialFocusTimer = null;
     this.assistedByUrl = DEFAULT_ASSISTED_BY_URL;
     fetch('/api/config')
       .then(res => res.ok ? res.json() : null)
@@ -300,11 +302,19 @@ class ReviewModal {
     this.modal.style.display = 'flex';
     this.isVisible = true;
     
-    // Focus on textarea
-    setTimeout(() => {
-      if (textarea) {
-        textarea.focus();
-      }
+    // Focus the textarea once the modal is up, unless the user has already
+    // moved focus into the modal (a keyboard user who tabbed to a review
+    // type within the 100 ms would otherwise have it taken away, and a key
+    // meant for the radio would land in the textarea). One timer per modal:
+    // a second show() replaces it and hide() cancels it.
+    this.cancelInitialFocus();
+    this._initialFocusTimer = setTimeout(() => {
+      this._initialFocusTimer = null;
+      if (!this.isVisible || !textarea) return;
+      // The modal's own document, not the global: the timer may outlive the
+      // page's `document` binding (a unit test's teardown removes it).
+      if (this.modal.contains(this.modal.ownerDocument?.activeElement)) return;
+      textarea.focus();
     }, 100);
 
     // Update AI summary link visibility
@@ -398,9 +408,20 @@ class ReviewModal {
    */
   hide() {
     if (!this.modal || this.isSubmitting) return;
-    
+
+    this.cancelInitialFocus();
     this.modal.style.display = 'none';
     this.isVisible = false;
+  }
+
+  /**
+   * Cancel the pending initial focus of show(), if any.
+   */
+  cancelInitialFocus() {
+    if (this._initialFocusTimer) {
+      clearTimeout(this._initialFocusTimer);
+      this._initialFocusTimer = null;
+    }
   }
 
   /**

@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { JSDOM } from 'jsdom';
 
 // Setup minimal DOM globals before importing ReviewModal
 beforeEach(() => {
@@ -601,6 +602,121 @@ describe('ReviewModal', () => {
       expect(ReviewModal.resolveDraftPrUrl(null, null)).toBeNull();
       expect(ReviewModal.resolveDraftPrUrl({}, {})).toBeNull();
       expect(ReviewModal.resolveDraftPrUrl(undefined, undefined)).toBeNull();
+    });
+  });
+
+  describe('initial focus of show() (a user who already moved focus keeps it)', () => {
+    // The real modal in a real DOM: focus and document.activeElement are
+    // what the timer decides on. The outer beforeEach installed mocks; this
+    // one replaces them for these tests (the outer afterEach removes them).
+    let dom;
+    let originalFetch;
+    let ReviewModal;
+
+    beforeEach(() => {
+      dom = new JSDOM('<!doctype html><body><button id="opener">Submit review</button></body>', { url: 'http://localhost/' });
+      global.window = dom.window;
+      global.document = dom.window.document;
+      originalFetch = global.fetch;
+      global.fetch = vi.fn().mockResolvedValue({ ok: false });
+      ({ ReviewModal } = require('../../public/js/components/ReviewModal.js'));
+      ReviewModal._listenersRegistered = false;
+    });
+
+    afterEach(() => {
+      global.fetch = originalFetch;
+      dom.window.close();
+    });
+
+    // Resetting the textarea's value makes jsdom queue a 0 ms selection
+    // timer of its own; run it so vi.getTimerCount() counts the modal's.
+    function flushJsdomSelectionTimers() {
+      vi.advanceTimersByTime(1);
+    }
+
+    /** A shown-from-the-page modal: focus starts on the button that opened it. */
+    function openModal() {
+      const instance = new ReviewModal();
+      window.reviewModal = instance;
+      document.getElementById('opener').focus();
+      instance.show();
+      return {
+        instance,
+        textarea: instance.modal.querySelector('#review-body-modal'),
+        approve: instance.modal.querySelector('input[name="review-event"][value="APPROVE"]')
+      };
+    }
+
+    it('focuses the textarea 100 ms after show() when focus has not moved into the modal', () => {
+      try {
+        vi.useFakeTimers();
+        const { textarea } = openModal();
+        vi.advanceTimersByTime(99);
+        expect(document.activeElement).not.toBe(textarea);
+        vi.advanceTimersByTime(1);
+        expect(document.activeElement).toBe(textarea);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps focus the user moved into the modal before the 100 ms', () => {
+      try {
+        vi.useFakeTimers();
+        const { textarea, approve } = openModal();
+        approve.focus();
+        vi.advanceTimersByTime(100);
+        expect(document.activeElement).toBe(approve);
+        expect(document.activeElement).not.toBe(textarea);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('hide() before the 100 ms cancels the focus timer', () => {
+      try {
+        vi.useFakeTimers();
+        const { instance, textarea } = openModal();
+        flushJsdomSelectionTimers();
+        expect(vi.getTimerCount()).toBe(1);
+        instance.hide();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.runAllTimers();
+        expect(document.activeElement).not.toBe(textarea);
+        expect(document.activeElement).toBe(document.getElementById('opener'));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the focus timer reads no global document (it may fire after a teardown removed it)', () => {
+      try {
+        vi.useFakeTimers();
+        const { textarea } = openModal();
+        const ownerDocument = textarea.ownerDocument;
+        delete global.document;
+        expect(() => vi.advanceTimersByTime(100)).not.toThrow();
+        expect(ownerDocument.activeElement).toBe(textarea);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('show() again before the 100 ms leaves one focus timer, not two', () => {
+      try {
+        vi.useFakeTimers();
+        const { instance, textarea, approve } = openModal();
+        instance.show();
+        flushJsdomSelectionTimers();
+        expect(vi.getTimerCount()).toBe(1);
+        // The surviving timer still respects focus the user moved inside.
+        approve.focus();
+        vi.advanceTimersByTime(99);
+        expect(document.activeElement).toBe(approve);
+        expect(document.activeElement).not.toBe(textarea);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

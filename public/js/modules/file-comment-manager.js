@@ -5,6 +5,12 @@
  */
 
 class FileCommentManager {
+  /**
+   * public/js/utils/suggestion-block.js, a hard dependency: the pages load
+   * its <script> tag before this file; unit tests load it via require().
+   */
+  static SuggestionBlock = (typeof window !== 'undefined' && window.SuggestionBlock) || require('../utils/suggestion-block.js');
+
   constructor(prManagerRef) {
     // Reference to parent PRManager for API calls and state access
     this.prManager = prManagerRef;
@@ -1358,8 +1364,9 @@ class FileCommentManager {
    * @returns {boolean} True if a suggestion block exists
    */
   hasSuggestionBlock(text) {
-    // Match both ``` and ```` suggestion blocks, allowing leading whitespace
-    return /^\s*(`{3,})suggestion\s*$/m.test(text);
+    // The toolbar's rule, shared with CommentManager and
+    // PierreAnnotations.renderForm (public/js/utils/suggestion-block.js).
+    return FileCommentManager.SuggestionBlock.hasSuggestionBlock(text);
   }
 
   /**

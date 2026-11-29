@@ -119,6 +119,9 @@ test.describe('edited posted comments (PR mode)', () => {
     await expect(count).toBeInViewport({ ratio: 1 });
     await expect(option).toBeInViewport({ ratio: 1 });
     expect(await modal.locator('.review-modal-body').evaluate(el => el.scrollTop)).toBe(0);
+    // The dialog's own initial focus (the review body, 100 ms after it
+    // opens) has happened, so it cannot land between the focus and the key.
+    await expect(modal.locator('#review-body-modal')).toBeFocused();
     await option.locator('input').focus();
     await page.keyboard.press('Space');
     await expect(option.locator('input')).not.toBeChecked();

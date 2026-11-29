@@ -15,7 +15,7 @@ import {
 import { allCorpora, changedLines, routeDiff } from './fixtures/diffs.js';
 import {
   fileWrapper, openLineCommentForm, selectLineRange, lineSelection, inlineComment, expectAnnotationInColumn,
-  scrollFileIntoView, waitForContentUpgrade, waitForFileRendered, SUGGESTION_BLOCK_HAS_EMPTY_LINE
+  scrollFileIntoView, waitForContentUpgrade, waitForFileRendered, SUGGESTION_BLOCK_HAS_EMPTY_LINE, waitForHighlightedDisplay
 } from './diff-dom.js';
 
 const { eviction: EVICTION } = allCorpora();
@@ -44,6 +44,10 @@ for (const mode of MODES) {
       await page.evaluate(() => Promise.all([window.prManager.loadUserComments(), window.prManager.loadAISuggestions()]));
       await waitForContentUpgrade(page, UTILS);
       await waitForContentUpgrade(page, MAIN);
+      // The highlighted display re-creates the rows once more (ledger H186);
+      // the tests hover and press rows of both files.
+      await waitForHighlightedDisplay(page, UTILS);
+      await waitForHighlightedDisplay(page, MAIN);
     });
 
     test.afterEach(async ({ page }) => {

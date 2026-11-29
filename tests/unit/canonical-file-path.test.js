@@ -107,6 +107,44 @@ describe('_canonicalFilePath answers from data', () => {
     expect(manager._canonicalFilePath('src/{old => new}.js')).toBe('src/new.js');
   });
 
+  describe('precedence: the path as given, then normalized, then a suffix; a changed file before a context file at each step', () => {
+    it('a changed file named exactly is that file, though a file listed before it ends with its path', () => {
+      const { manager } = page({ files: ['packages/x/src/index.js', 'src/index.js'] });
+      expect(manager._canonicalFilePath('src/index.js')).toBe('src/index.js');
+    });
+
+    it('a context file named exactly is that file, though a changed file ends with its path', () => {
+      const { manager } = page({ files: ['packages/x/lib/x.js'], contextFiles: ['lib/x.js'] });
+      expect(manager._canonicalFilePath('lib/x.js')).toBe('lib/x.js');
+    });
+
+    it('a context file is named exactly by its row alone (no item yet) and by its item alone (row gone)', () => {
+      const { manager } = page({ files: ['packages/x/lib/x.js', 'packages/x/lib/y.js'] });
+      manager.contextFiles = [{ id: 7, file: 'lib/x.js', line_start: 1, line_end: 5 }];
+      manager._contextItemIds.add('lib/y.js');
+      expect(manager._canonicalFilePath('lib/x.js')).toBe('lib/x.js');
+      expect(manager._canonicalFilePath('lib/y.js')).toBe('lib/y.js');
+      // Normalized equal to the context file: that step comes before any
+      // suffix match, even a changed file's.
+      expect(manager._canonicalFilePath('./lib/x.js')).toBe('lib/x.js');
+      // Neither exact nor normalized: the first suffix match, a changed file.
+      expect(manager._canonicalFilePath('/repo/packages/x/lib/x.js')).toBe('packages/x/lib/x.js');
+    });
+
+    it('normalized, a changed file is taken before a context file of the same normalized path', () => {
+      const { manager } = page({ files: ['src/a.js'] });
+      manager.contextFiles = [{ id: 7, file: 'src//a.js', line_start: 1, line_end: 5 }];
+      expect(manager._canonicalFilePath('./src/a.js')).toBe('src/a.js');
+      // The context row's own spelling is still an exact hit.
+      expect(manager._canonicalFilePath('src//a.js')).toBe('src//a.js');
+    });
+
+    it('among suffix matches, a changed file is taken before a context file that matches more of the path', () => {
+      const { manager } = page({ files: ['lib/x.js'], contextFiles: ['me/lib/x.js'] });
+      expect(manager._canonicalFilePath('/home/me/lib/x.js')).toBe('lib/x.js');
+    });
+  });
+
   it('a path that is no file of the pane is null, mounted elements or not', () => {
     const { manager } = page({ files: ['src/a.js'] });
     mount('src/a.js');

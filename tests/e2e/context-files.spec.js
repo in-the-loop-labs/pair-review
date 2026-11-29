@@ -38,6 +38,7 @@ import {
   waitForDiffToRender, cleanupAllComments, enableChat, mockViewedStateApi, mockContextFilesApi,
   mockAppConfig, mockHunkSummaries, mockTour, whenReviewEventsBound, setDiffView, seedComment, reloadComments
 } from './helpers.js';
+import { customCorpus, routeDiff } from './fixtures/diffs.js';
 import {
   contextFile, expectContextFile, expectNoContextFile, contextFileState, contextLine, contextLineText,
   watchScrollRequests, scrollRequests, watchContextLines, contextLinesWatched, waitForDiffSettled,
@@ -63,6 +64,38 @@ const LAST = 'zz/last.js';                   // 30 lines; after everything
 const GONE = 'missing/gone.js';             // cannot be read (the test answers 404); sorts before src/
 const LONG_LINES = 240;
 const SHORT_LINES = 30;
+
+// A diff whose paths need the navigator's own rules to be ordered: a file
+// next to a subfolder, numbers in names, a capital letter. Changed files in
+// the order both modes give the pane (FileOrderUtils.sortFilesByPath).
+const ORDER_CHANGED = ['app/file2.js', 'app/file10.js', 'app/Zeta.js', 'app/core/z.js'];
+// Context files that land among them, and among each other, only by those
+// rules: by code unit, note.js would go before every file of app/ and the
+// other three after app/core/z.js, with file20.js before file3.js.
+const ORDER_CONTEXT = {
+  nested: 'app/core/engine/note.js', // after app/core/z.js: a folder's files come before its subfolders
+  numeric: 'app/file3.js',           // between file2.js and file10.js
+  numericLater: 'app/file20.js',     // after file10.js and file3.js
+  lowercase: 'app/yak.js',           // before app/Zeta.js: case does not put capitals first
+  tie: 'app/file02.js'               // before file2.js: equal by value, told apart by code units (#647)
+};
+const ORDER_LINES = 12;
+const ORDER_CORPUS = customCorpus({
+  name: 'context-files-navigator-order',
+  diff: ORDER_CHANGED.map((file, n) => [
+    `diff --git a/${file} b/${file}`,
+    'new file mode 100644',
+    `index 0000000..${String(n + 1).repeat(7)}`,
+    '--- /dev/null',
+    `+++ b/${file}`,
+    `@@ -0,0 +1,${ORDER_LINES} @@`,
+    ...Array.from({ length: ORDER_LINES }, (_, i) => `+export const v${n}_${i + 1} = ${i + 1};`)
+  ].join('\n')).join('\n') + '\n',
+  files: Object.fromEntries(ORDER_CHANGED.map((file, n) => [
+    file,
+    { old: null, new: `${Array.from({ length: ORDER_LINES }, (_, i) => `export const v${n}_${i + 1} = ${i + 1};`).join('\n')}\n` }
+  ]))
+});
 
 /** Add a context range the way chat links and tour stops do. */
 async function addContextRange(page, file, lineStart, lineEnd) {
@@ -202,6 +235,42 @@ for (const mode of MODES) {
       expect((await contextFileState(page, LAST)).ranges).toEqual([{ start: 1, end: 8 }]);
       // A range starting at line 1 has no gap above it.
       expect((await contextFileState(page, LAST)).gaps.map((g) => g.directions)).toEqual([['down']]);
+    });
+
+    test('the pane lists context files where the navigator does: subfolders, numbers and case', async ({ page }) => {
+      await routeDiff(page, ORDER_CORPUS);
+      // Three stored for the review (placed by the load), one added once the
+      // page is open (placed by the add).
+      api.add({ review_id: mode.reviewId, file: ORDER_CONTEXT.nested, line_start: 1, line_end: 5 });
+      api.add({ review_id: mode.reviewId, file: ORDER_CONTEXT.numericLater, line_start: 1, line_end: 5 });
+      api.add({ review_id: mode.reviewId, file: ORDER_CONTEXT.lowercase, line_start: 1, line_end: 5 });
+      api.add({ review_id: mode.reviewId, file: ORDER_CONTEXT.tie, line_start: 1, line_end: 5 });
+      await page.goto(mode.path);
+      await waitForDiffToRender(page);
+      await waitForDiffSettled(page);
+      await expectContextFile(page, ORDER_CONTEXT.nested);
+      const added = await addContextRange(page, ORDER_CONTEXT.numeric, 1, 5);
+      expect(added.type).toBe('context');
+
+      const expected = [
+        { file: ORDER_CONTEXT.tie, kind: 'context' },
+        { file: 'app/file2.js', kind: 'diff' },
+        { file: ORDER_CONTEXT.numeric, kind: 'context' },
+        { file: 'app/file10.js', kind: 'diff' },
+        { file: ORDER_CONTEXT.numericLater, kind: 'context' },
+        { file: ORDER_CONTEXT.lowercase, kind: 'context' },
+        { file: 'app/Zeta.js', kind: 'diff' },
+        { file: 'app/core/z.js', kind: 'diff' },
+        { file: ORDER_CONTEXT.nested, kind: 'context' }
+      ];
+      const navigatorOrder = async () => (await sidebarEntries(page)).map(({ file, kind }) => ({ file, kind }));
+      // Both lists hold all nine files once the add has been applied.
+      await expect.poll(() => paneOrder(page)).toEqual(expected);
+      await expect.poll(navigatorOrder).toEqual(expected);
+      // Read from the page, the two orders are one.
+      expect(await paneOrder(page)).toEqual(await navigatorOrder());
+      expect(expectedPaneOrder(ORDER_CHANGED, Object.values(ORDER_CONTEXT))).toEqual(expected);
+      await assertNoOrphanHosts(page);
     });
 
     test('two ranges of one file share a wrapper, in line order, with a separator', async ({ page }) => {

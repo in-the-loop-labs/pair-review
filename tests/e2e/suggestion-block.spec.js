@@ -26,7 +26,7 @@ import {
 import { reviewFixesCorpus, routeDiff, fileLinesFor } from './fixtures/diffs.js';
 import {
   fileWrapper, fileSelector, contextFileSelector, lineCards, openLineCommentForm, selectLineRange, dragLineNumbers,
-  waitForContentUpgrade, waitForDiffSettled, expandHunkBy, isLineVisible, scrollFileIntoView
+  waitForContentUpgrade, waitForDiffSettled, expandHunkBy, isLineVisible, scrollFileIntoView, waitForHighlightedContextDisplay
 } from './diff-dom.js';
 
 const CORPUS = reviewFixesCorpus();
@@ -81,7 +81,7 @@ for (const mode of MODES) {
       const expected = block([alpha(11), alpha(12), alpha(13)]);
       await expect(form.locator('textarea')).toHaveValue(expected);
 
-      // The reader writes a line after the block (Save waits for typed text).
+      // The reader writes a line after the block.
       await form.locator('textarea').evaluate((textarea) => textarea.setSelectionRange(textarea.value.length, textarea.value.length));
       await form.locator('textarea').pressSequentially('\nPlease apply.');
       const saved = expectResponse(page, (r) => /\/comments$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST');
@@ -89,6 +89,23 @@ for (const mode of MODES) {
       expect((await saved).request().postDataJSON().body).toBe(`${expected}\nPlease apply.`);
       await expect(fileWrapper(page, ALPHA).locator('.user-comment-row')).toHaveCount(1);
       expect((await savedComments(page, mode.reviewId)).map((c) => c.body)).toEqual([`${expected}\nPlease apply.`]);
+    });
+
+    test('a suggestion inserted into an empty form enables Save without a keystroke, and Save posts the block (#647)', async ({ page }) => {
+      await openLineCommentForm(page, { file: ALPHA, line: 12 });
+      const form = fileWrapper(page, ALPHA).locator('.user-comment-form');
+      await expect(form.locator('.save-comment-btn')).toBeDisabled();
+      await form.locator('.suggestion-btn').click();
+      const expected = block([alpha(12)]);
+      await expect(form.locator('textarea')).toHaveValue(expected);
+      await expect(form.locator('.save-comment-btn')).toBeEnabled();
+      // One block per comment.
+      await expect(form.locator('.suggestion-btn')).toBeDisabled();
+      const saved = expectResponse(page, (r) => /\/comments$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST');
+      await form.locator('.save-comment-btn').click();
+      expect((await saved).request().postDataJSON().body).toBe(expected);
+      await expect(fileWrapper(page, ALPHA).locator('.user-comment-row')).toHaveCount(1);
+      expect((await savedComments(page, mode.reviewId)).map((c) => c.body)).toEqual([expected]);
     });
 
     test('a range from a hunk into lines expanded by hand gives a block with every line of it', async ({ page }) => {
@@ -145,6 +162,9 @@ for (const mode of MODES) {
         const id = await seedComment(page, mode.reviewId, { file: CONTEXT, line: 18, lineEnd: 26, body: 'Across the small gap' });
         await reloadComments(page);
         await scrollFileIntoView(page, CONTEXT);
+        // waitForDiffSettled skips context files; their highlighted display
+        // re-creates the rows (ledger H186) and is waited for here.
+        await waitForHighlightedContextDisplay(page, CONTEXT);
         const card = lineCards(page, `.user-comment-row[data-comment-id="${id}"]`, contextFileSelector(CONTEXT));
         await expect(card).toBeVisible();
         const form = await editComment(page, card);
@@ -159,6 +179,9 @@ for (const mode of MODES) {
         const id = await seedComment(page, mode.reviewId, { file: CONTEXT, line: 18, lineEnd: 30, body: 'Over the hidden gap' });
         await reloadComments(page);
         await scrollFileIntoView(page, CONTEXT);
+        // waitForDiffSettled skips context files; their highlighted display
+        // re-creates the rows (ledger H186) and is waited for here.
+        await waitForHighlightedContextDisplay(page, CONTEXT);
         const card = lineCards(page, `.user-comment-row[data-comment-id="${id}"]`, contextFileSelector(CONTEXT));
         await expect(card).toBeVisible();
         const form = await editComment(page, card);

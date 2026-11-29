@@ -25,7 +25,7 @@ import {
 import { reviewFixesCorpus, routeDiff } from './fixtures/diffs.js';
 import {
   fileWrapper, openLineCommentForm, selectLineRange, inlineSuggestion, waitForContentUpgrade, waitForDiffSettled,
-  lineNumberCell, scrollFileIntoView, scrollFileOutOfView, scrollState
+  lineNumberCell, scrollFileIntoView, scrollFileOutOfView, scrollState, waitForHighlightedDisplay
 } from './diff-dom.js';
 
 const CORPUS = reviewFixesCorpus();
@@ -80,6 +80,8 @@ for (const mode of MODES) {
       await cleanupAllComments(page, mode.reviewId);
       await page.evaluate(() => Promise.all([window.prManager.loadUserComments(), window.prManager.loadAISuggestions()]));
       await waitForContentUpgrade(page, ALPHA);
+      // The highlighted display re-creates the rows once more (ledger H186).
+      await waitForHighlightedDisplay(page, ALPHA);
       await waitForDiffSettled(page);
     });
 

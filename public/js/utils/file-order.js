@@ -7,11 +7,31 @@
  */
 
 /**
+ * Compare two names of one directory (a directory segment or a file name):
+ * alphabetically, numeric-aware (file2 < file10), and, where that calls two
+ * different names equal (`v1` and `v01`, `file1.js` and `file01.js`, the
+ * composed and decomposed forms of `café`), by their code units. Without the
+ * last step, compareFilePaths interleaved the files of two such directories
+ * while buildDirectoryTree kept each directory together, and the pane and
+ * the navigator disagreed (#647). Both use this one rule.
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function compareNames(a, b) {
+  const cmp = a.localeCompare(b, undefined, { numeric: true });
+  if (cmp !== 0) return cmp;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
  * Compare two file paths in file-navigator tree order.
  *
  * Paths are compared directory segment by directory segment. Within any
  * directory, its own files come before its subdirectories; siblings are
- * sorted alphabetically (numeric-aware, so file2 < file10).
+ * sorted alphabetically (numeric-aware, so file2 < file10), and names that
+ * compare equal so by their code units (compareNames).
  *
  * @param {string} pathA
  * @param {string} pathB
@@ -25,7 +45,7 @@ function compareFilePaths(pathA, pathB) {
 
   const shared = Math.min(dirsA.length, dirsB.length);
   for (let i = 0; i < shared; i++) {
-    const cmp = dirsA[i].localeCompare(dirsB[i], undefined, { numeric: true });
+    const cmp = compareNames(dirsA[i], dirsB[i]);
     if (cmp !== 0) return cmp;
   }
 
@@ -33,7 +53,7 @@ function compareFilePaths(pathA, pathB) {
   // directory comes first (files before subdirectories).
   if (dirsA.length !== dirsB.length) return dirsA.length - dirsB.length;
 
-  return nameA.localeCompare(nameB, undefined, { numeric: true });
+  return compareNames(nameA, nameB);
 }
 
 /**
@@ -96,7 +116,8 @@ function buildDirectoryTree(items, getPath = item => item.file) {
   });
 
   const fileName = item => (getPath(item) || '').split('/').pop();
-  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  // The rule of compareFilePaths, so the tree and every sorted list agree.
+  const byName = compareNames;
 
   const finalize = (node, isRoot) => {
     let current = node;
@@ -140,10 +161,21 @@ function createFileOrderMap(files) {
   return orderMap;
 }
 
-// Export to window for use in other modules
-window.FileOrderUtils = {
+const FileOrderUtils = {
+  compareNames,
   compareFilePaths,
   sortFilesByPath,
   buildDirectoryTree,
   createFileOrderMap
 };
+
+// Export to window for use in other modules
+if (typeof window !== 'undefined') {
+  window.FileOrderUtils = FileOrderUtils;
+}
+
+// Export for Node.js: unit tests, and the E2E helper that predicts the
+// pane's order (tests/e2e/diff-dom.js expectedPaneOrder)
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = FileOrderUtils;
+}

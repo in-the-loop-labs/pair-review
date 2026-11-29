@@ -3,18 +3,22 @@
 /**
  * The two definitions of "the body holds a ```suggestion block" in
  * public/js/utils/suggestion-block.js (#647):
- * - `hasSuggestionBlock`, the comment toolbar's rule. The three browser
- *   copies (CommentManager, FileCommentManager, the closure in
- *   PierreAnnotations.renderForm) still spell it inline; each is RUN here
- *   against it, so they cannot drift apart.
+ * - `hasSuggestionBlock`, the comment toolbar's rule. Its three browser
+ *   callers (CommentManager, FileCommentManager, the input handler of
+ *   PierreAnnotations.renderForm) consult the shared module rather than a
+ *   copy of their own; this file proves each one does, and runs each one on
+ *   every case below.
  * - `mayHoldSuggestionBlock`, the server's conservative rule (a miss posts a
  *   committable block on the wrong lines), a superset of the toolbar's.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 
-const {
-  hasSuggestionBlock, mayHoldSuggestionBlock
-} = require('../../public/js/utils/suggestion-block');
+// Loaded first, as the pages load it, so window.SuggestionBlock is the
+// module object the three callers resolve.
+const SuggestionBlock = require('../../public/js/utils/suggestion-block');
+const { hasSuggestionBlock, mayHoldSuggestionBlock } = SuggestionBlock;
 const { CommentManager } = require('../../public/js/modules/comment-manager.js');
 const { FileCommentManager } = require('../../public/js/modules/file-comment-manager.js');
 const PierreAnnotations = require('../../public/js/modules/pierre-annotations.js');
@@ -83,10 +87,14 @@ describe('mayHoldSuggestionBlock (the server rule)', () => {
   });
 });
 
-describe('the three browser copies of the toolbar rule agree with it (run, not read)', () => {
-  // PierreAnnotations' copy is a closure inside renderForm; it is observable
-  // as the toolbar's suggestion button, which it disables while the textarea
-  // holds a suggestion block.
+describe('the three browser callers use the shared toolbar rule', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // PierreAnnotations' caller is the input handler of the form renderForm
+  // builds; it is observable as the toolbar's suggestion button, which it
+  // disables while the textarea holds a suggestion block.
   function pierreFormRule(text) {
     const form = PierreAnnotations.renderForm(
       { lineStart: 8, lineEnd: 8, side: 'RIGHT', showSuggestionBtn: true }, `form-${Math.random()}`, new Map(), 'src/a.js', {}
@@ -97,9 +105,44 @@ describe('the three browser copies of the toolbar rule agree with it (run, not r
     return form.querySelector('.suggestion-btn').disabled;
   }
 
+  const CALLERS = [
+    ['CommentManager.hasSuggestionBlock', (text) => CommentManager.prototype.hasSuggestionBlock.call({}, text)],
+    ['FileCommentManager.hasSuggestionBlock', (text) => FileCommentManager.prototype.hasSuggestionBlock.call({}, text)],
+    ['PierreAnnotations.renderForm (the suggestion button)', pierreFormRule]
+  ];
+
+  it('the page global is the module the callers were given', () => {
+    expect(window.SuggestionBlock).toBe(SuggestionBlock);
+  });
+
+  // The shared rule answers the opposite of what the toolbar's regex would
+  // answer, both ways: a caller that still spelled the rule itself would
+  // answer the regex's answer, and would not ask the module.
+  it.each(CALLERS)('%s answers what window.SuggestionBlock.hasSuggestionBlock answers', (_name, caller) => {
+    const spy = vi.spyOn(window.SuggestionBlock, 'hasSuggestionBlock');
+
+    spy.mockReturnValue(true);
+    expect(caller('plain prose, no fence')).toBe(true);
+    expect(spy).toHaveBeenCalledWith('plain prose, no fence');
+
+    spy.mockReturnValue(false);
+    expect(caller('```suggestion\nx\n```')).toBe(false);
+    expect(spy).toHaveBeenCalledWith('```suggestion\nx\n```');
+  });
+
+  it('no caller spells the toolbar regex itself any more', () => {
+    for (const file of ['comment-manager.js', 'file-comment-manager.js', 'pierre-annotations.js']) {
+      const source = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'modules', file), 'utf8');
+      expect(source, file).not.toContain('suggestion\\s*$/');
+      expect(source, file).not.toMatch(/`\{3,\}\)?suggestion/);
+    }
+  });
+
+  // With the real module behind them, every caller still gives the toolbar
+  // rule's answer on every case.
   it.each(CASES)('CommentManager, FileCommentManager and PierreAnnotations on %j', (text, toolbar) => {
-    expect(CommentManager.prototype.hasSuggestionBlock.call({}, text)).toBe(toolbar);
-    expect(FileCommentManager.prototype.hasSuggestionBlock.call({}, text)).toBe(toolbar);
-    expect(pierreFormRule(text)).toBe(toolbar);
+    for (const [name, caller] of CALLERS) {
+      expect(caller(text), name).toBe(toolbar);
+    }
   });
 });

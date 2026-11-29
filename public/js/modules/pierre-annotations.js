@@ -30,6 +30,10 @@
 (function () {
   const identity = (s) => s;
 
+  // public/js/utils/suggestion-block.js, a hard dependency: the pages load
+  // its <script> tag before this file; unit tests load it via require().
+  const SuggestionBlock = (typeof window !== 'undefined' && window.SuggestionBlock) || require('../utils/suggestion-block.js');
+
   /** @private */
   function resolveEnv(env) {
     const resolved = typeof env === 'function' ? env() : env;
@@ -421,8 +425,9 @@
 
     // Enable/disable save button and re-evaluate suggestion button on input.
     // Mirrors CommentManager.updateSuggestionButtonState so that manually
-    // deleting a ```suggestion block re-enables the toolbar button.
-    const hasSuggestionBlock = (text) => /^\s*(`{3,})suggestion\s*$/m.test(text);
+    // deleting a ```suggestion block re-enables the toolbar button; the
+    // rule is the toolbar's one (public/js/utils/suggestion-block.js).
+    const hasSuggestionBlock = (text) => SuggestionBlock.hasSuggestionBlock(text);
     textarea.addEventListener('input', () => {
       saveBtn.disabled = !textarea.value.trim();
       if (suggestionBtn) {

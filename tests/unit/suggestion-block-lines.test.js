@@ -116,6 +116,29 @@ describe('getCodeFromLines on a changed file', () => {
     expect(bridge.getCodeFromLines('src/w.js', 119, 121, 'RIGHT')).toBe('line 119\nchanged 120\nline 121');
   });
 
+  it('which lines are shown is _shownRuns\'s answer, the one the line selection is cut to (#647)', () => {
+    render(diffEntry(A));
+    const record = bridge.files.get(A.name);
+    expect(bridge.getCodeFromLines(A.name, 119, 121, 'RIGHT')).toBe('line 119\nchanged 120\nline 121');
+    const runs = vi.spyOn(bridge, '_shownRuns');
+    // A run that stops short of line 121: the block refuses it, although the hunk holds its text.
+    runs.mockReturnValue([{ startLine: 1, endLine: 120 }]);
+    expect(bridge.getCodeFromLines(A.name, 119, 121, 'RIGHT')).toBeNull();
+    expect(runs).toHaveBeenCalledWith(record, record.metadata, 'RIGHT');
+    runs.mockRestore();
+  });
+
+  it('a side is read as everywhere else in the bridge (toPierreSide): the viewer\'s names too', () => {
+    render(diffEntry(A));
+    expect(bridge.upgradeFileContents(A.name, A.oldFile, A.newFile)).toBe(true);
+    const newText = bridge.getCodeFromLines(A.name, 119, 121, 'RIGHT');
+    const oldText = bridge.getCodeFromLines(A.name, 119, 121, 'LEFT');
+    expect(newText).not.toBe(oldText);
+    expect(bridge.getCodeFromLines(A.name, 119, 121, 'additions')).toBe(newText);
+    expect(bridge.getCodeFromLines(A.name, 119, 121, 'deletions')).toBe(oldText);
+    expect(bridge.getCodeFromLines(A.name, 119, 121, undefined)).toBe(newText);
+  });
+
   it('a range given backwards, or of no line, has no block', () => {
     render(diffEntry(A));
     expect(bridge.getCodeFromLines(A.name, 121, 119, 'RIGHT')).toBeNull();
@@ -144,6 +167,23 @@ describe('the suggestion button', () => {
     commentManager().insertSuggestionBlock(input, button);
     expect(input.value).toBe('```suggestion\nline 119\nchanged 120\nline 121\n```');
     expect(button.disabled).toBe(true);
+  });
+
+  it('fires one input event for the form\'s listeners, and none when it refuses (#647)', () => {
+    render(diffEntry(A));
+    const inserted = textarea(A.name, 119, 121);
+    const heard = vi.fn((event) => heard.value = event.target.value);
+    inserted.addEventListener('input', heard);
+    commentManager().insertSuggestionBlock(inserted, document.createElement('button'));
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard.value).toBe('```suggestion\nline 119\nchanged 120\nline 121\n```');
+
+    window.toast = { showWarning: vi.fn() };
+    const refused = textarea(A.name, 122, 124);
+    const unheard = vi.fn();
+    refused.addEventListener('input', unheard);
+    commentManager().insertSuggestionBlock(refused, document.createElement('button'));
+    expect(unheard).not.toHaveBeenCalled();
   });
 
   it('refuses, with a warning the reader sees, when a line of the range has no text; what was typed is kept', () => {

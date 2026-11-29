@@ -144,6 +144,50 @@ for (const mode of MODES) {
       expect(contextApi.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
     });
 
+    test('a link whose path starts with ./ or / goes to the file it names, and a file outside the diff is added under its own path (#647)', async ({ page }) => {
+      const pane = async () => (await filesInPane(page)).map(({ file, kind }) => ({ file, kind }));
+      const before = await pane();
+      const posts = () => contextApi.requests.filter((r) => r.method === 'POST');
+      // Changed files: gone to and flashed, nothing added, no second item.
+      await clickAndExpectFlash(page, await chatLink(page, `[[file:./${MAIN}:12]]`), MAIN, [12]);
+      await clickAndExpectFlash(page, await chatLink(page, `[[file:/${UTILS}:4-6]]`), UTILS, [4, 5, 6]);
+      expect(posts()).toEqual([]);
+      expect(await pane()).toEqual(before);
+
+      // A file outside the diff: added under its repository-relative path.
+      await (await chatLink(page, `[[file:./${CONTEXT}:100-120]]`)).click();
+      await expect(contextFile(page, CONTEXT)).toBeVisible();
+      expect(posts().map((r) => r.body)).toEqual([{ file: CONTEXT, line_start: 100, line_end: 120 }]);
+      expect(await pane()).toEqual(expectedPaneOrder([MAIN, UTILS], [CONTEXT]));
+
+      // The same context file again, written another way: its range, no second request.
+      await scrollDiffToEdge(page, 'top');
+      await (await chatLink(page, `[[file:.//${CONTEXT}:110]]`)).click();
+      await expect(contextLine(page, CONTEXT, 110)).toBeInViewport();
+      await expect.poll(() => flashedLines(page, CONTEXT)).toContain(110);
+      expect(posts()).toHaveLength(1);
+      await expect(contextFile(page, CONTEXT)).toHaveCount(1);
+    });
+
+    test('a context row stored as ./path is the file it names: one item, and a link to it adds nothing (#647)', async ({ page }) => {
+      // A row from before the server normalized paths, and one stored as the path is.
+      contextApi.add({ review_id: mode.reviewId, file: `./${CONTEXT}`, line_start: 100, line_end: 120 });
+      contextApi.add({ review_id: mode.reviewId, file: CONTEXT, line_start: 200, line_end: 210 });
+      await page.reload();
+      await waitForDiffToRender(page);
+      await expect(contextFile(page, CONTEXT)).toBeVisible();
+      expect((await contextFileState(page, CONTEXT)).ranges).toEqual([{ start: 100, end: 120 }, { start: 200, end: 210 }]);
+      expect((await filesInPane(page)).map(({ file, kind }) => ({ file, kind })))
+        .toEqual(expectedPaneOrder([MAIN, UTILS], [CONTEXT]));
+
+      await scrollDiffToEdge(page, 'top');
+      await (await chatLink(page, `[[file:./${CONTEXT}:105]]`)).click();
+      await expect(contextLine(page, CONTEXT, 105)).toBeInViewport();
+      await expect.poll(() => flashedLines(page, CONTEXT)).toContain(105);
+      expect(contextApi.requests.filter((r) => r.method === 'POST')).toEqual([]);
+      await expect(contextFile(page, CONTEXT)).toHaveCount(1);
+    });
+
     test('a link to a line outside the shown range of a context file adds that range to it', async ({ page }) => {
       await (await chatLink(page, `[[file:${CONTEXT}:100-120]]`)).click();
       await expect(contextFile(page, CONTEXT)).toBeVisible();

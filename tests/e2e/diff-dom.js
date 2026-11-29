@@ -48,6 +48,8 @@
 
 const { expect, test } = require('@playwright/test');
 const viewerHalf = require('./diff-dom-codeview.js');
+// The file navigator's order, from the application (expectedPaneOrder).
+const FileOrderUtils = require('../../public/js/utils/file-order.js');
 
 const ROW = '[data-line]';
 const NUMBER_CELL = '[data-column-number]';
@@ -845,6 +847,20 @@ async function waitForHighlightedDisplay(page, file, { timeout = 15000 } = {}) {
 }
 
 /**
+ * waitForHighlightedDisplay for a context file, which that wait cannot ask
+ * (its rows are a context host's): `file`'s context item is mounted, shows
+ * the diff the engine was last given for it, and its rows carry tokens. A
+ * context file has its contents from the start, so neither
+ * waitForContentUpgrade nor waitForDiffSettled (which skips context files)
+ * waits for its highlighted display, and that display re-creates its rows
+ * (ledger H186).
+ */
+async function waitForHighlightedContextDisplay(page, file, { timeout = 15000 } = {}) {
+  await waitInPage(page, (D, f) => !!D.contextWrapper(f) && D.isDisplayCurrent(f)
+    && D.contextLineRows(f).some((row) => row.querySelector('span[style*="--diffs-token"]')), file, { timeout });
+}
+
+/**
  * True while `file`'s content upgrade has been taken by the application and
  * the upgraded diff is not what is displayed yet: the window between the two
  * that `holdWorkerResults` keeps open.
@@ -1100,35 +1116,128 @@ async function selectLineRange(page, { file, start, end, side = 'additions', wai
   const wrapper = fileWrapper(page, file);
   const cellFor = (line) => lineNumberCell(wrapper, line, { side }).first();
   // The content upgrade re-creates every row of the file and drops a
-  // selection made before it; select only once that has been displayed.
-  if (waitForUpgrade) await waitForContentUpgrade(page, file);
+  // selection made before it; select only once that has been displayed,
+  // highlighted: a plain display is replaced by the highlighted one, which
+  // re-creates the rows again (ledger H186).
+  if (waitForUpgrade) {
+    await waitForContentUpgrade(page, file);
+    await waitForHighlightedDisplay(page, file);
+  }
   const startCell = cellFor(start);
   const endCell = cellFor(end);
   const first = Math.min(start, end);
   const last = Math.max(start, end);
-  // Rows are also re-created whenever the file's annotations change (comments
-  // and suggestions arrive after the diff), and there is no signal for "the
-  // last of them has arrived". A drag whose rows were replaced under it is
-  // simply made again, as a user would; what must hold is the selection the
-  // application reports once the pointer is released.
-  await expect(async () => {
-    await startCell.scrollIntoViewIfNeeded({ timeout: 2000 });
-    const from = await startCell.boundingBox();
-    const to = await endCell.boundingBox();
-    if (!from || !to) throw new Error('selectLineRange: both ends of the range must be on screen');
+  const pressedSide = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
+  // Rows are also re-created whenever the file's annotations change, and
+  // there is no signal for "the last of them has arrived". The gesture is
+  // made a second time only when the row it missed had moved (pressAtMostTwice).
+  await pressAtMostTwice('selectLineRange', async () => {
+    const [from, to] = await beforePress(async () => {
+      await startCell.scrollIntoViewIfNeeded({ timeout: 2000 });
+      return [await steadyBox(page, startCell), await steadyBox(page, endCell)];
+    });
+    if (!from || !to) throw new Error(`selectLineRange: lines ${start} and ${end} of ${file} must both be on screen`);
     const x = from.x + 6;
     await page.mouse.move(x, from.y + from.height / 2);
     await page.mouse.down();
+    let miss = null;
     try {
-      await page.mouse.move(x, to.y + to.height / 2, { steps: 8 });
+      const pressed = await lineSelection(page, file);
+      if (!pressed || pressed.start !== start || pressed.end !== start || pressed.side !== pressedSide) {
+        miss = { what: `the press meant for line ${start} (${pressedSide}) selected ${JSON.stringify(pressed)}`, before: from, after: await measureAgain(startCell), selection: pressed };
+      } else {
+        await page.mouse.move(x, to.y + to.height / 2, { steps: 8 });
+      }
     } finally {
       await page.mouse.up();
     }
+    if (miss) return { miss };
     const selection = await lineSelection(page, file);
     if (!selection || selection.start !== first || selection.end !== last) {
-      throw new Error(`selectLineRange: wanted ${first}-${last}, the application reports ${JSON.stringify(selection)}`);
+      return { miss: { what: `wanted ${first}-${last}, the application reports ${JSON.stringify(selection)}`, before: to, after: await measureAgain(endCell), selection } };
     }
-  }).toPass({ timeout: 15000 });
+    return { value: selection };
+  });
+}
+
+/**
+ * A pointer gesture of a test, made at most twice. `attempt()` makes it once
+ * and returns `{value}`, or `{miss: {what, before, after, selection,
+ * pressed}}` when the pointer did not take what it was meant to: `before` is
+ * the box the press (or the release) was aimed at, measured steady, `after`
+ * the same element's box measured again at the miss (measureAgain), and
+ * `pressed: false` a miss found before anything was pressed.
+ *
+ * A miss on a box that had moved is the test racing the layout (contents,
+ * cards or a highlight arriving): the gesture is made once more, and the
+ * retry is recorded twice: a `press-retry` annotation on the test (the JSON
+ * and HTML reports show it) and one line in the run's output, which the
+ * `list` and `github` reporters show (count them with
+ * `grep -c '\[diff-dom\] press-retry' <the run's log>`). So is a row that
+ * was replaced before the press (beforePress). A miss on a box that had not moved is the
+ * application selecting another line than the one pressed: the test fails
+ * at once, with both boxes and the selection. So is a second miss. (These
+ * helpers used to retry the whole gesture for 15 s, which could hide an
+ * intermittent hit-testing miss of the application; #647.)
+ * @param {string} name - the helper, for the messages
+ * @param {Function} attempt - async () => ({value}|{miss})
+ */
+async function pressAtMostTwice(name, attempt) {
+  const box = (b) => (b ? `{x: ${b.x.toFixed(2)}, y: ${b.y.toFixed(2)}, h: ${b.height.toFixed(2)}}` : 'none');
+  for (let round = 1; ; round++) {
+    let outcome;
+    try {
+      outcome = await attempt(round);
+    } catch (err) {
+      // A row replaced before anything was pressed (beforePress): the layout moved.
+      if (!err.replacedBeforePress) throw err;
+      outcome = { miss: { what: `the row was replaced before the press (${err.message.split('\n')[0]})`, before: null, after: null, selection: null } };
+    }
+    if (!outcome.miss) return outcome.value;
+    const { what, before, after, selection, pressed = true } = outcome.miss;
+    const moved = !before || !after || Math.abs(after.x - before.x) >= 0.5 || Math.abs(after.y - before.y) >= 0.5;
+    const detail = `${what}; aimed at ${box(before)}, now ${box(after)}; selection ${JSON.stringify(selection)}`;
+    if (moved && round === 1) {
+      let where = 'outside a test';
+      try {
+        const info = test.info();
+        where = info.titlePath.join(' > ');
+        info.annotations.push({ type: 'press-retry', description: `${name}: ${detail}` });
+      } catch { /* not called from a test: the line below is all there is */ }
+      console.log(`[diff-dom] press-retry: ${name}: ${detail}. ${where}`);
+      continue;
+    }
+    const verdict = moved
+      ? 'The box moved again on the second attempt.'
+      : pressed
+        ? 'The box had not moved: the application took another line than the one pressed.'
+        : 'Nothing was pressed. The box had not moved: the application put the control on another line than the one the pointer rests on.';
+    throw new Error(`${name}: ${detail}. ${verdict}`);
+  }
+}
+
+/**
+ * The box of the element a missed gesture was aimed at, measured again for
+ * pressAtMostTwice: within 2 s, and null (a layout that moved) when it is
+ * gone or not on screen.
+ */
+async function measureAgain(locator) {
+  return locator.boundingBox({ timeout: 2000 }).catch(() => null);
+}
+
+/**
+ * Run the steps of a gesture that come before its press (scroll the row
+ * into view, measure it, hover it). An element detached under them is a row
+ * the viewer re-created meanwhile: that is reported to pressAtMostTwice as
+ * a layout that moved. Any other failure is the test's.
+ */
+async function beforePress(steps) {
+  try {
+    return await steps();
+  } catch (err) {
+    if (/not attached to the DOM|detached/i.test(String(err && err.message))) err.replacedBeforePress = true;
+    throw err;
+  }
 }
 
 /** Wait `count` animation frames of the page. */
@@ -1164,8 +1273,9 @@ async function steadyBox(page, locator, { timeout = 5000 } = {}) {
  * file's contents or cards arriving, the pane settling after a scroll: seen
  * one row off on the first drag after a scroll), so the boxes are taken once
  * they are steady and the press is checked: when the application does not
- * report `from` alone on its side, the pointer is let go and the gesture is
- * made again, as a reader would.
+ * report `from` alone on its side, the pointer is let go, and the gesture is
+ * made once more only if `from`'s row had moved (pressAtMostTwice); a press
+ * on a row that had not moved and took another line fails the test.
  *
  * @param {Object} options
  * @param {string} options.file
@@ -1176,7 +1286,8 @@ async function steadyBox(page, locator, { timeout = 5000 } = {}) {
  * @param {('additions'|'deletions')} [options.toSide=side] - of `to`
  * @param {boolean} [options.context=false] - `file` is a context file
  * @param {boolean} [options.waitForUpgrade] - default: not for a context
- *   file; false for a file whose contents are held by the test
+ *   file (which waits for its highlighted display instead); false for a
+ *   file whose contents are held by the test
  * @param {Function} [options.whileHeld] - async () => void, run with the
  *   pointer held on `to`, before the release
  * @returns {Promise<{held: Object|null, released: Object|null}>} the
@@ -1186,33 +1297,43 @@ async function steadyBox(page, locator, { timeout = 5000 } = {}) {
 async function dragLineNumbers(page, { file, from, to, side = 'additions', toSide = side, context = false, waitForUpgrade = !context, whileHeld }) {
   const scope = context ? contextFile(page, file) : fileWrapper(page, file);
   const cellFor = (line, s) => lineNumberCell(scope, line, { side: s }).first();
-  if (waitForUpgrade) await waitForContentUpgrade(page, file);
+  if (waitForUpgrade) {
+    await waitForContentUpgrade(page, file);
+    // The highlighted display re-creates the rows once more (ledger H186).
+    await waitForHighlightedDisplay(page, file);
+  } else if (context) {
+    // A context file has its contents from the start, and its highlighted
+    // display re-creates its rows as well (H186, H201).
+    await waitForHighlightedContextDisplay(page, file);
+  }
   const pressedSide = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
-  let result = null;
-  await expect(async () => {
-    await cellFor(from, side).scrollIntoViewIfNeeded({ timeout: 2000 });
-    const a = await steadyBox(page, cellFor(from, side));
-    const b = await steadyBox(page, cellFor(to, toSide));
+  return pressAtMostTwice('dragLineNumbers', async () => {
+    const [a, b] = await beforePress(async () => {
+      await cellFor(from, side).scrollIntoViewIfNeeded({ timeout: 2000 });
+      return [await steadyBox(page, cellFor(from, side)), await steadyBox(page, cellFor(to, toSide))];
+    });
     if (!a || !b) throw new Error(`dragLineNumbers: lines ${from} and ${to} of ${file} must both be on screen`);
     await page.mouse.move(a.x + 6, a.y + a.height / 2);
     await page.mouse.down();
     const outcome = {};
+    let miss = null;
     try {
       const pressed = await lineSelection(page, file);
       if (!pressed || pressed.start !== from || pressed.end !== from || pressed.side !== pressedSide) {
-        throw new Error(`dragLineNumbers: the press meant for line ${from} (${pressedSide}) selected ${JSON.stringify(pressed)}`);
+        miss = { what: `the press meant for line ${from} (${pressedSide}) selected ${JSON.stringify(pressed)}`, before: a, after: await measureAgain(cellFor(from, side)), selection: pressed };
+      } else {
+        await page.mouse.move(b.x + 6, b.y + b.height / 2, { steps: 12 });
+        await animationFrames(page, 2);
+        outcome.held = await lineSelection(page, file);
+        if (whileHeld) await whileHeld();
       }
-      await page.mouse.move(b.x + 6, b.y + b.height / 2, { steps: 12 });
-      await animationFrames(page, 2);
-      outcome.held = await lineSelection(page, file);
-      if (whileHeld) await whileHeld();
     } finally {
       await page.mouse.up();
     }
+    if (miss) return { miss };
     outcome.released = await lineSelection(page, file);
-    result = outcome;
-  }).toPass({ timeout: 15000 });
-  return result;
+    return { value: outcome };
+  });
 }
 
 /**
@@ -1236,34 +1357,50 @@ async function shiftClickLineNumber(page, { file, line, side = 'additions' }) {
  * Drag that starts on the comment button of the gutter (the application's
  * own drag, `wrapButton` in pierre-gutter.js): point at `from`'s number,
  * press on the button that appears, drag to `to`'s number, let go. The
- * vendor limits it to two lines (ledger H45, H130). Made again when the
- * button was another row's (the selection then holds neither `from` as an
- * end nor nothing).
+ * vendor limits it to two lines (ledger H45, H130). The button must be on
+ * `from`'s row before the press, and the selection must hold `from` as an
+ * end after the release; when either is not so, the gesture is made once
+ * more only if `from`'s row had moved (pressAtMostTwice).
  * @param {Object} options - `{file, from, to}`; `side` of `from` and `toSide`
  *   of `to` as for dragLineNumbers (default 'additions')
  * @returns {Promise<{held: Object|null, released: Object|null}>}
  */
 async function dragFromCommentButton(page, { file, from, to, side = 'additions', toSide = 'additions' }) {
   const scope = fileWrapper(page, file);
-  let result = null;
-  await expect(async () => {
+  const wanted = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
+  // A changed file (the button is a changed file's gutter): its highlighted
+  // display re-creates the rows once more, as for dragLineNumbers (H186).
+  await waitForHighlightedDisplay(page, file);
+  return pressAtMostTwice('dragFromCommentButton', async () => {
     await clearSelection(page, file);
     await page.mouse.move(0, 0);
     const fromCell = lineNumberCell(scope, from, { side }).first();
-    await fromCell.scrollIntoViewIfNeeded({ timeout: 2000 });
-    await fromCell.hover({ timeout: 2000 });
     const button = scope.locator('.pierre-comment-btn').first();
-    await expect(button).toBeVisible({ timeout: 2000 });
+    const aimed = await beforePress(async () => {
+      await fromCell.scrollIntoViewIfNeeded({ timeout: 2000 });
+      const box = await steadyBox(page, fromCell);
+      // The gutter's buttons are shown once the pane rests (H169: up to eight
+      // frames and 0.12 s with a long file mounted, longer on a loaded
+      // machine). Nothing is pressed yet: the pointer is put on the number
+      // again until they show, as openLineCommentForm does.
+      await expect(async () => {
+        await page.mouse.move(0, 0);
+        await fromCell.hover({ timeout: 2000 });
+        await expect(button).toBeVisible({ timeout: 2000 });
+      }).toPass({ timeout: 15000 });
+      return box;
+    });
     // On `from`'s row: the hover can land on the row next to it (the drag
     // then starts there, and the check after the release cannot tell a
     // range that holds `from` from one that started on it).
     const at = await gutterButtonsLine(page, file);
-    const wanted = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
     if (!at || at.line !== from || at.side !== wanted) {
-      throw new Error(`dragFromCommentButton: the button is on ${JSON.stringify(at)}, not on line ${from} (${wanted})`);
+      return { miss: { what: `the pointer rests on line ${from} (${wanted}) and the comment button is on ${JSON.stringify(at)}`, before: aimed, after: await measureAgain(fromCell), selection: await lineSelection(page, file), pressed: false } };
     }
-    const a = await steadyBox(page, button);
-    const b = await steadyBox(page, lineNumberCell(scope, to, { side: toSide }).first());
+    const [a, b] = await beforePress(async () => [
+      await steadyBox(page, button),
+      await steadyBox(page, lineNumberCell(scope, to, { side: toSide }).first()),
+    ]);
     if (!a || !b) throw new Error(`dragFromCommentButton: the button and line ${to} must be on screen`);
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
     await page.mouse.down();
@@ -1278,11 +1415,11 @@ async function dragFromCommentButton(page, { file, from, to, side = 'additions',
     outcome.released = await lineSelection(page, file);
     const s = outcome.released;
     if (s && s.start !== from && s.end !== from) {
-      throw new Error(`dragFromCommentButton: the button was another row's (selection ${JSON.stringify(s)}, from ${from})`);
+      // The button follows the pointer's row; whether `from`'s row moved is the question.
+      return { miss: { what: `the button was another row's (selection ${JSON.stringify(s)}, from ${from})`, before: aimed, after: await measureAgain(fromCell), selection: s } };
     }
-    result = outcome;
-  }).toPass({ timeout: 15000 });
-  return result;
+    return { value: outcome };
+  });
 }
 
 /** Clear the line selection of `file`, if it has one. */
@@ -1483,6 +1620,18 @@ async function scrollState(page) {
   return inPage(page, (D) => {
     const s = D.scroller();
     return { top: s.scrollTop, height: s.scrollHeight, client: s.clientHeight };
+  });
+}
+
+/**
+ * Which of the application's two loops keeps the pane at its end now:
+ * `'hold'` (after a collapse its end cut short), `'follow'` (after the
+ * reader's own scroll to the end), or null when neither runs.
+ */
+async function paneEndLoop(page) {
+  return page.evaluate(() => {
+    const loop = window.prManager && window.prManager.pierreBridge && window.prManager.pierreBridge._endFollow;
+    return loop ? loop.kind || 'unknown' : null;
   });
 }
 
@@ -2126,19 +2275,22 @@ function contextGapLabel(n) {
 /**
  * The order in which the pane shows `diffFiles` (already in diff order) and
  * `contextFiles`, under the current placement.
+ *
+ * The comparator is the application's own module (the file navigator's
+ * order, `public/js/utils/file-order.js`), not a copy of it.
  * @param {string[]} diffFiles
  * @param {string[]} contextFiles
  * @returns {Array<{file: string, kind: 'diff'|'context'}>}
  */
 function expectedPaneOrder(diffFiles, contextFiles) {
-  const byPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  const context = contextFiles.slice().sort(byPath).map((file) => ({ file, kind: 'context' }));
+  const { compareFilePaths } = FileOrderUtils;
+  const context = contextFiles.slice().sort(compareFilePaths).map((file) => ({ file, kind: 'context' }));
   const diff = diffFiles.map((file) => ({ file, kind: 'diff' }));
   // Interleaved: each context file goes before the first file whose path
-  // sorts after it (pr.js _buildPaneEntries).
+  // sorts after it in the navigator's order (pr.js _buildPaneEntries).
   const out = diff.slice();
   for (const entry of context) {
-    const index = out.findIndex((other) => other.file > entry.file);
+    const index = out.findIndex((other) => compareFilePaths(other.file, entry.file) > 0);
     if (index === -1) out.push(entry);
     else out.splice(index, 0, entry);
   }
@@ -2226,6 +2378,7 @@ module.exports = {
   ensureContentUpgrades,
   setViewedBox,
   waitForHighlightedDisplay,
+  waitForHighlightedContextDisplay,
   upgradeAwaitingDisplay,
   contentsApplied,
   framesWithoutUpgrade,
@@ -2253,6 +2406,7 @@ module.exports = {
   scrollDiffUnderPointer,
   // scrolling
   scrollState,
+  paneEndLoop,
   scrollDiffTo,
   scrollDiffToEdge,
   scrollThroughDiff,

@@ -22,7 +22,10 @@
  *  - a context file as the last item of the pane, by both controls;
  *  - the reader scrolls up after the collapse, by the wheel or a key: the
  *    pane is theirs, and stays where they put it;
- *  - a collapse that does not leave the pane at its end: nothing is held.
+ *  - a collapse that does not leave the pane at its end: nothing is held;
+ *  - the first scenario at a device scale factor of 1.25 and 1.75, where the
+ *    pane's position at its end can read a fraction of a pixel short of it
+ *    (ledger H196): the hold is over once the file above shows its contents.
  */
 
 import { test, expect } from './fixtures.js';
@@ -30,7 +33,7 @@ import { MODES, waitForDiffToRender, mockViewedStateApi, holdFileContents } from
 import { allCorpora, routeDiff } from './fixtures/diffs.js';
 import {
   waitForFileRendered, waitForFileSettled, waitForDiffSettled, waitForContentUpgrade, contentsApplied,
-  scrollState, entryPlace, scrollPaneToEntry, watchEntryHeader, ensureContentUpgrades, setViewedBox
+  scrollState, entryPlace, scrollPaneToEntry, watchEntryHeader, ensureContentUpgrades, setViewedBox, paneEndLoop
 } from './diff-dom.js';
 
 const { many: MANY } = allCorpora();
@@ -261,6 +264,42 @@ for (const mode of MODES) {
       expect(rested.headerTop).toBeCloseTo(landed.headerTop, 0);
     });
   });
+
+  for (const scale of [1.25, 1.75]) {
+    test.describe(`The last file collapsed at the pane's end at a device scale factor of ${scale} (${mode.name})`, () => {
+      test.use({ deviceScaleFactor: scale });
+      const entry = diffEntry(LAST);
+
+      test.beforeEach(async ({ page }) => {
+        await mockViewedStateApi(page);
+        await routeDiff(page, MANY);
+        await page.goto(mode.path);
+        await waitForDiffToRender(page);
+      });
+
+      test('collapsed with its chevron, the pointer taken away: the hold is over once the file above shows its contents, and the header is where the collapse put it', async ({ page }) => {
+        await readToTheEnd(page, entry, LAST);
+        const contents = await holdFileContents(page);
+        await collapseWith(page, entry, 'its chevron');
+
+        const { landed, aboveHeight } = await collapsedAtTheEnd(page, entry, ABOVE_LAST);
+        // How far short of scrollHeight - clientHeight the pane's end reads at this scale.
+        test.info().annotations.push({ type: 'short-of-end', description: `${scale}: ${shortOfEnd(landed)}` });
+        expect(await paneEndLoop(page)).toBe('hold');
+        await page.mouse.move(5, 5);
+        contents.release();
+        await contentsShown(page, ABOVE_LAST);
+
+        expect(await entryHeight(page, diffEntry(ABOVE_LAST))).toBeGreaterThan(aboveHeight + 50);
+        // Twenty frames at rest after the last thing awaited, not the hold's 15 s limit.
+        await expect.poll(() => paneEndLoop(page), { timeout: 2000 }).toBeNull();
+        const rested = await place(page, entry);
+        expect(shortOfEnd(rested)).toBeLessThanOrEqual(1);
+        expect(Math.abs(rested.headerTop - landed.headerTop)).toBeLessThanOrEqual(1);
+        expect(rested.headerBottomInViewport).toBe(true);
+      });
+    });
+  }
 
   test.describe(`A context file as the last item, collapsed at the pane's end, the file above still to get its contents (${mode.name})`, () => {
     const entry = contextEntry(CONTEXT_FILE);

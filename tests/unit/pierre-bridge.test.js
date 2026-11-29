@@ -2893,7 +2893,7 @@ describe('what counts as the reader scrolling toward the end of the pane (H163)'
     Object.defineProperty(root, 'clientHeight', { configurable: true, value: 100 });
     root.scrollTop = top;
   };
-  const running = () => { bridge._endFollow = { still: 0, top: 0, until: Infinity }; bridge._readerScroll = { at: performance.now(), end: 0 }; };
+  const running = () => { bridge._endFollow = { kind: 'follow', still: 0, top: 0, until: Infinity }; bridge._readerScroll = { at: performance.now(), end: 0 }; };
 
   beforeEach(() => {
     create();
@@ -3008,6 +3008,34 @@ describe('what counts as the reader scrolling toward the end of the pane (H163)'
     root.scrollTop = 2300;
     bridge._followEndAfterReaderScroll();
     expect(bridge._endFollow).toBeNull();
+  });
+
+  it('a follow at an end the browser does not let the pane reach writes nothing and ends after its frames at rest (H196)', () => {
+    // At a device scale factor of 1.25 the farthest position can read 0.75 px
+    // short of scrollHeight - clientHeight; the browser clamps a write there.
+    const frames = [];
+    const raf = global.requestAnimationFrame;
+    global.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+    let top = 899.25;
+    let writes = 0;
+    Object.defineProperty(root, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(root, 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(root, 'scrollTop', { configurable: true, get: () => top, set: (value) => { writes++; top = Math.min(value, 899.25); } });
+    try {
+      bridge._startEndFollow();
+      let ran = 0;
+      while (frames.length && ran < 200) {
+        frames.shift()();
+        ran++;
+      }
+      expect(writes).toBe(0);
+      expect(bridge._endFollow).toBeNull();
+      // Twenty frames at rest, the follow's own first look among them.
+      expect(ran).toBe(19);
+    } finally {
+      global.requestAnimationFrame = raf;
+      delete root.scrollTop;
+    }
   });
 
   describe('the pane\'s scrollbar, held and let go', () => {
@@ -3303,7 +3331,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
 
   it('holds the pane at its end when the collapse left it there with the header below the place it had', () => {
     collapseAtTheEnd();
-    expect(bridge._endFollow).toMatchObject({ hold: true, headerPlace: 0, top: 2900, end: 2900 });
+    expect(bridge._endFollow).toMatchObject({ kind: 'hold', headerPlace: 0, top: 2900, end: 2900 });
     // The collapse itself is what it was: one item target, the header's offset in it.
     expect(viewer().last('scrollTo').args[0]).toEqual({ type: 'item', id: 'src/b.js', align: 'start', offset: 0, behavior: 'instant' });
   });
@@ -3321,7 +3349,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
     };
     bridge.setCollapsed('src/b.js', true);
     expect(viewer().count('scrollTo')).toBe(0);
-    expect(bridge._endFollow).toMatchObject({ hold: true, headerPlace: 200 });
+    expect(bridge._endFollow).toMatchObject({ kind: 'hold', headerPlace: 200 });
   });
 
   it('holds nothing when the header is where it was, when the pane is not at its end, for a file that is not mounted, and on an expand', () => {
@@ -3361,7 +3389,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
     expect(bridge._endFollow).toBeNull();
     // An expand ends a hold and starts none.
     viewer().render = render;
-    bridge._endFollow = { hold: true, look: () => true };
+    bridge._endFollow = { kind: 'hold', look: () => true };
     bridge.setCollapsed('src/b.js', false);
     expect(bridge._endFollow).toBeNull();
   });
@@ -3426,7 +3454,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
     };
     bridge.setCollapsed('src/b.js', true);
     viewer().render = render;
-    expect(bridge._endFollow).toMatchObject({ hold: true });
+    expect(bridge._endFollow).toMatchObject({ kind: 'hold' });
     return bridge._endFollow;
   }
 
@@ -3489,6 +3517,50 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
     expect(again.until - performance.now()).toBeGreaterThan(10000);
   });
 
+  describe('a position a fraction of a pixel short of the end, as at a device scale factor of 1.25 or 1.75 (H196)', () => {
+    /** The browser lets the pane go no further than `short` px before scrollHeight - clientHeight. */
+    function clampWritesShortOfEnd(short) {
+      let top = root.scrollTop;
+      Object.defineProperty(root, 'scrollTop', {
+        configurable: true,
+        get: () => top,
+        set: (value) => { top = Math.min(value, root.scrollHeight - root.clientHeight - short); },
+      });
+    }
+    afterEach(() => { delete root.scrollTop; });
+
+    it('the one rule: no more than one pixel short of the end is the end', () => {
+      expect(PierreBridge.AT_END_PX).toBe(1);
+      for (const short of [0, 0.5, 0.57, 0.67, 0.75, 0.8, 1]) expect(PierreBridge.isAtEnd(2900 - short, 2900), `${short}`).toBe(true);
+      expect(PierreBridge.isAtEnd(2900 - 1.01, 2900)).toBe(false);
+      expect(PierreBridge.isAtEnd(2901, 2900)).toBe(true);
+    });
+
+    it('a hold that began there and sees nothing grow ends after its frames at rest, not at its limit', () => {
+      clampWritesShortOfEnd(0.75);
+      collapseAtTheEnd();
+      const hold = bridge._endFollow;
+      expect(hold).toMatchObject({ kind: 'hold', top: 2899.25, end: 2900 });
+      for (let i = 0; i < 19; i++) expect(frame()).toBe(true);
+      expect(frame()).toBe(false);
+      expect(bridge._endFollow).toBeNull();
+      expect(root.scrollTop).toBe(2899.25);
+    });
+
+    it('a hold whose write the browser stops short of a grown end goes on', () => {
+      const { place } = collapseAtTheEnd();
+      clampWritesShortOfEnd(0.75);
+      const hold = bridge._endFollow;
+      // The measured growth (as in "puts the pane at its end again when a file above grew").
+      grow(place, { above: 52, below: 92 });
+      expect(root.scrollTop).toBe(2952);
+      expect(frame()).toBe(true);
+      expect(root.scrollTop).toBe(3043.25);
+      expect(bridge._endFollow).toBe(hold);
+      expect(hold).toMatchObject({ top: 3043.25, end: 3044 });
+    });
+  });
+
   it('a look after a draw counts no frame at rest', () => {
     collapseAtTheEnd();
     const hold = bridge._endFollow;
@@ -3511,7 +3583,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
     expect(look).toHaveBeenCalledWith(false);
     expect(root.scrollTop).toBe(3044);
     // A follow of the reader's own scroll (H163) is not looked at after a draw.
-    bridge._endFollow = { still: 0, top: 0, until: Infinity };
+    bridge._endFollow = { kind: 'follow', still: 0, top: 0, until: Infinity };
     viewer().options.onPostRender(file.host, file.instance, 'update', file.context);
     await Promise.resolve();
     expect(bridge._endFollow).toMatchObject({ still: 0 });
@@ -3533,7 +3605,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
       fresh();
       const { place } = collapseAtTheEnd();
       const hold = bridge._endFollow;
-      expect(hold, `${event.type} ${event.key || event.deltaY || ''}`).toMatchObject({ hold: true });
+      expect(hold, `${event.type} ${event.key || event.deltaY || ''}`).toMatchObject({ kind: 'hold' });
       bridge._noteReaderScrollInput(event);
       expect(bridge._endFollow, `${event.type} ${event.key || event.deltaY || ''}`).toBeNull();
       // What arrives afterwards moves nothing.
@@ -3558,7 +3630,7 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
 
     fresh();
     collapseAtTheEnd();
-    expect(bridge._endFollow).toMatchObject({ hold: true });
+    expect(bridge._endFollow).toMatchObject({ kind: 'hold' });
     // Another file collapsed, out of the pane: the hold of the first is over and none begins.
     bridge.setCollapsed('src/a.js', true);
     expect(bridge._endFollow).toBeNull();
@@ -3576,14 +3648,14 @@ describe('the pane\'s end after a collapse that its end cut short (H174)', () =>
 
   it('a follow of the reader\'s scroll that is running ends at a collapse or an expand', () => {
     pane(5000, 1000);
-    bridge._endFollow = { still: 0, top: 0, until: Infinity };
+    bridge._endFollow = { kind: 'follow', still: 0, top: 0, until: Infinity };
     bridge.setCollapsed('src/a.js', true);
     expect(bridge._endFollow).toBeNull();
-    bridge._endFollow = { still: 0, top: 0, until: Infinity };
+    bridge._endFollow = { kind: 'follow', still: 0, top: 0, until: Infinity };
     bridge.setCollapsed('src/a.js', false);
     expect(bridge._endFollow).toBeNull();
     // A call that changes nothing ends nothing.
-    const follow = bridge._endFollow = { still: 0, top: 0, until: Infinity };
+    const follow = bridge._endFollow = { kind: 'follow', still: 0, top: 0, until: Infinity };
     bridge.setCollapsed('src/a.js', false);
     expect(bridge._endFollow).toBe(follow);
   });

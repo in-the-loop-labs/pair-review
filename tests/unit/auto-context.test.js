@@ -28,7 +28,8 @@ const diffFileListPath = path.join(srcDir, 'utils/diff-file-list.js');
 // --- Create mock functions ---
 const mockGetDiffFileList = vi.fn();
 const mockAdd = vi.fn();
-const mockGetByReviewIdAndFile = vi.fn();
+// Every context row of the review (ContextFileRepository.getByReviewId).
+const mockGetByReviewId = vi.fn();
 const mockUpdateRange = vi.fn();
 const mockWarn = vi.fn();
 
@@ -39,7 +40,7 @@ function resetConstructorCalls() { constructorCalls = 0; }
 // A real constructor function that `new` can invoke without warnings
 function FakeContextFileRepository() {
   constructorCalls++;
-  this.getByReviewIdAndFile = mockGetByReviewIdAndFile;
+  this.getByReviewId = mockGetByReviewId;
   this.add = mockAdd;
   this.updateRange = mockUpdateRange;
 }
@@ -89,7 +90,7 @@ describe('ensureContextFileForComment', () => {
     review = { id: 42 };
 
     // Default mock behaviors
-    mockGetByReviewIdAndFile.mockResolvedValue([]);
+    mockGetByReviewId.mockResolvedValue([]);
     mockAdd.mockResolvedValue({ id: 100 });
     mockUpdateRange.mockResolvedValue(true);
   });
@@ -139,8 +140,8 @@ describe('ensureContextFileForComment', () => {
 
   it('should return no-op when existing context file already covers the desired range', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 77, line_start: 30, line_end: 80 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/covered.js', id: 77, line_start: 30, line_end: 80 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -157,8 +158,8 @@ describe('ensureContextFileForComment', () => {
 
   it('should expand range when existing context file does not cover the desired range', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 77, line_start: 50, line_end: 60 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/partial.js', id: 77, line_start: 50, line_end: 60 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -240,9 +241,9 @@ describe('ensureContextFileForComment', () => {
 
   it('should recognise coverage by a non-first entry when multiple entries exist', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 10, line_start: 1, line_end: 50 },
-      { id: 11, line_start: 90, line_end: 150 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/multi.js', id: 10, line_start: 1, line_end: 50 },
+      { file: 'src/multi.js', id: 11, line_start: 90, line_end: 150 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -259,9 +260,9 @@ describe('ensureContextFileForComment', () => {
 
   it('should expand the overlapping entry when multiple entries exist and none fully covers the range', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 10, line_start: 1, line_end: 50 },
-      { id: 11, line_start: 90, line_end: 120 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/multi-expand.js', id: 10, line_start: 1, line_end: 50 },
+      { file: 'src/multi-expand.js', id: 11, line_start: 90, line_end: 120 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -279,8 +280,8 @@ describe('ensureContextFileForComment', () => {
 
   it('should create a new entry when existing entry does not overlap desired range', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 88, line_start: 1, line_end: 100 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/wide.js', id: 88, line_start: 1, line_end: 100 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -301,8 +302,8 @@ describe('ensureContextFileForComment', () => {
 
   it('should clamp expanded union range to MAX_RANGE for overlapping entries', async () => {
     mockGetDiffFileList.mockResolvedValue([]);
-    mockGetByReviewIdAndFile.mockResolvedValue([
-      { id: 88, line_start: 1, line_end: 400 }
+    mockGetByReviewId.mockResolvedValue([
+      { file: 'src/overlap-clamp.js', id: 88, line_start: 1, line_end: 400 }
     ]);
 
     const result = await ensureContextFileForComment(db, review, {
@@ -317,5 +318,39 @@ describe('ensureContextFileForComment', () => {
     expect(result).toEqual({ created: false, expanded: true, contextFileId: 88 });
     expect(mockUpdateRange).toHaveBeenCalledWith(88, 42, 1, 500);
     expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  // #647: a comment named `./src/app.js` (an agent through the chat API).
+  describe('a path that is not in its canonical form', () => {
+    it('is the changed file it names: no context row', async () => {
+      mockGetDiffFileList.mockResolvedValue(['src/app.js']);
+      const result = await ensureContextFileForComment(db, review, { file: './src/app.js', line_start: 10, line_end: 10 });
+      expect(result).toEqual({ created: false, expanded: false });
+      expect(mockAdd).not.toHaveBeenCalled();
+    });
+
+    it('is stored under its repository-relative path', async () => {
+      mockGetDiffFileList.mockResolvedValue([]);
+      await ensureContextFileForComment(db, review, { file: './lib//b.js', line_start: 30, line_end: 30 });
+      expect(mockAdd).toHaveBeenCalledWith(42, 'lib/b.js', 20, 40, 'Auto-added for comment');
+    });
+
+    it('finds a row stored before paths were normalized, and extends it instead of adding a second', async () => {
+      mockGetDiffFileList.mockResolvedValue([]);
+      mockGetByReviewId.mockResolvedValue([
+        { file: './lib/b.js', id: 5, line_start: 1, line_end: 25 },
+        { file: 'lib/other.js', id: 6, line_start: 1, line_end: 100 }
+      ]);
+      const result = await ensureContextFileForComment(db, review, { file: 'lib/b.js', line_start: 30, line_end: 30 });
+      expect(result).toEqual({ created: false, expanded: true, contextFileId: 5 });
+      expect(mockUpdateRange).toHaveBeenCalledWith(5, 42, 1, 40);
+      expect(mockAdd).not.toHaveBeenCalled();
+    });
+
+    it('a path that is nothing once normalized does nothing', async () => {
+      const result = await ensureContextFileForComment(db, review, { file: './', line_start: 1 });
+      expect(result).toEqual({ created: false, expanded: false });
+      expect(mockGetDiffFileList).not.toHaveBeenCalled();
+    });
   });
 });

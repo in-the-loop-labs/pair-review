@@ -19,7 +19,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const simpleGit = require('simple-git');
 const { GitWorktreeManager } = require('../git/worktree');
-const { normalizeRepository } = require('../utils/paths');
+const { normalizeRepository, normalizePath } = require('../utils/paths');
 const { resolveFormat, formatAdoptedComment: formatComment } = require('../utils/comment-formatter');
 const { safeParseJson } = require('../utils/safe-parse-json');
 const { getPRFileContentSpecs } = require('../utils/pr-file-blob-cache');
@@ -90,7 +90,13 @@ router.get('/api/reviews/:reviewId/comments', validateReviewId, async (req, res)
  */
 router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res) => {
   try {
-    const { file, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title } = req.body;
+    const { file: rawFile, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title } = req.body;
+    // The repository-relative path the diff, the pane and GitHub use. A
+    // comment posted as `./src/a.js` (an agent through the chat API) was
+    // stored so: drawn on a context copy of the changed file, listed as
+    // `./src/a.js`, and posted file-level under a path GitHub does not
+    // know (#647).
+    const file = typeof rawFile === 'string' ? normalizePath(rawFile) : rawFile;
 
     if (!file || !body) {
       return res.status(400).json({
