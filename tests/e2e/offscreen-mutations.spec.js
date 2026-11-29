@@ -52,9 +52,11 @@ const HIDDEN_LINE = Math.floor((TARGET_LINES.hunks[0].newStart + TARGET_LINES.hu
 
 /**
  * A small changed file and an added file of 12,000 lines. The virtualized
- * viewer draws a file of 5,000 rows or more in windows of its rows (5,000
- * at the top of the file, at most two such blocks elsewhere; pinned on the
- * real viewer in tests/contract/bridge/annotations.spec.js). With the
+ * viewer draws a file of 5,000 rows or more in windows of its rows (since
+ * @pierre/diffs 1.7 the block of 5,000 the reader is in and the next,
+ * clamped to the file's end: 1 to 10,000 at the top, 5,001 to 12,000 at the
+ * end; pinned on the real viewer in tests/contract/vendor/row-window.spec.js
+ * and tests/contract/bridge/annotations.spec.js). With the
  * reader at the top of the long file a card on line 11,000 belongs to a
  * file that is mounted and to a row that is not drawn; with the reader on
  * line 11,200 the same holds for the file's comment zone and for a card on
@@ -82,8 +84,9 @@ const LONG = (() => {
 /**
  * The same shape with an added file of 5,006 lines as the last file: six rows
  * more than one block of the rows the viewer draws (the bridge's
- * ROWS_PER_ITEM_WINDOW), ending the pane. The viewer alone never draws those
- * six rows (vendor fact F30, tests/contract/vendor/row-window.spec.js).
+ * ROWS_PER_ITEM_WINDOW), ending the pane. On @pierre/diffs 1.6.4 the viewer
+ * alone never drew those six rows (vendor fact F30); since 1.7 it draws such
+ * a file whole (two blocks, clamped to its end).
  */
 const LONG_TAIL = (() => {
   const small = 'aa/small.js';

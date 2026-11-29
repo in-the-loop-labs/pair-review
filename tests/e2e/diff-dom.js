@@ -2259,11 +2259,13 @@ async function parkPointerOnLine(page, file, line, { side = 'additions' } = {}) 
 /**
  * What the console shows when the highlight worker's script cannot load and
  * highlighting falls back to the main thread: the vendor's `Worker error`
- * line, and the pool's report of the worker it lost. The same viewer goes on
+ * line, and the pool's report of the worker it lost (from @pierre/diffs 1.7,
+ * with a pool of two workers, one report of both: "all 2 worker slots
+ * failed"; measured in the contract harness). The same viewer goes on
  * highlighting on the main thread.
  */
 const WORKER_LOAD_FAILURE_ERROR =
-  /\[console\.error\] (Worker error: Event|WorkerPoolWorkerError: WorkerPoolManager: worker failed: the worker script failed to load)/;
+  /\[console\.error\] (Worker error: Event|WorkerPoolWorkerError: WorkerPoolManager: (worker failed: the worker script failed to load|all \d+ worker slots failed))/;
 
 /**
  * Whether the block the suggestion button inserts into a comment form holds
@@ -2307,9 +2309,13 @@ const BASE_CHANGE_KEEPS_CARDS = false;
  */
 const SMALL_CONTEXT_GAP_LINES = 5;
 
-/** The label of a hidden gap of `n` lines of a context file (the viewer's separator). */
+/**
+ * The label of a hidden gap of `n` lines of a context file (the viewer's
+ * separator). From @pierre/diffs 1.7 the count is formatted for the locale
+ * ('en': "1,234 unmodified lines").
+ */
 function contextGapLabel(n) {
-  return `${n} unmodified line${n === 1 ? '' : 's'}`;
+  return `${new Intl.NumberFormat('en').format(n)} unmodified line${n === 1 ? '' : 's'}`;
 }
 
 /**
