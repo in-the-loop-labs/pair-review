@@ -505,8 +505,10 @@
      * by hand: the lines of its hunks in the given layout, and, where the
      * diff carries the file's contents, every gap between hunks (and after
      * the last) that is small enough to be drawn instead of folded
-     * (COLLAPSED_CONTEXT_THRESHOLD). What decides whether a file is drawn
-     * whole or in windows of its rows (ROWS_PER_ITEM_WINDOW).
+     * (COLLAPSED_CONTEXT_THRESHOLD). Fewer rows than one block
+     * (ROWS_PER_ITEM_WINDOW) means the file is drawn whole. More rows decide
+     * nothing, because the viewer counts the item's layout lines, folded
+     * ones included (F43). _displayWillDraw asks only the first.
      * @param {Object} metadata - the vendor's metadata of a diff
      * @param {string} diffStyle - 'unified' or 'split'
      * @returns {number}
@@ -3806,10 +3808,7 @@
           && typeof renderer.getDiffForNextRender === 'function'
           && renderer.getDiffForNextRender(record.metadata) === record.metadata;
         if (record._instance === instance && record._expansionsOf && ((staged != null && staged !== record._expansionsOf) || nextIsNew)) {
-          this._unwatchNextDiff(record);
-          const of = record._expansionsOf;
-          record._expansionsOf = null;
-          this._carryExpansions(record, of);
+          this._endRetirement(record);
         } else if (record._instance !== instance || !record._expansionsOf) {
           // Nothing left to watch for on this renderer.
           if (renderer.onRenderUpdate === hook) renderer.onRenderUpdate = original;
@@ -3833,8 +3832,25 @@
     }
 
     /**
+     * End the wait for the file's next diff (_retireExpansions): stop
+     * watching the row renderer, and carry what the retired map shows over
+     * to the new diff by line (H146). The one way out of the wait for a
+     * record that keeps its instance: the callback of _watchForNextDiff,
+     * _dropRetiredExpansions and _dropExpansionsOfUnmounted all end here.
+     * @returns {boolean} whether the new diff got a map entry
+     * @private
+     */
+    _endRetirement(record) {
+      const of = record._expansionsOf;
+      this._unwatchNextDiff(record);
+      record._expansionsOf = null;
+      return this._carryExpansions(record, of);
+    }
+
+    /**
      * The record's instance is the viewer's no longer (a new list, a
-     * discarded record): nothing of it is kept or watched.
+     * discarded record): nothing of it is kept or watched, and nothing is
+     * carried (not _endRetirement: there is no next diff on this instance).
      * @private
      */
     _forgetInstance(record) {
@@ -3859,11 +3875,9 @@
       // answer, whatever state the host is in during that pass.
       const drawn = record._instance?.getRenderedDiff?.();
       if (drawn === of) return;
-      this._unwatchNextDiff(record);
-      record._expansionsOf = null;
       const map = this._viewerExpansionMap(record._instance);
       const hadMap = !!(map && map.size);
-      this._carryExpansions(record, of);
+      this._endRetirement(record);
       if (hadMap) this._publish(record.id);
     }
 
@@ -3881,11 +3895,8 @@
      * @private
      */
     _dropExpansionsOfUnmounted(record) {
-      const of = record._expansionsOf;
-      if (!of) return;
-      this._unwatchNextDiff(record);
-      record._expansionsOf = null;
-      this._carryExpansions(record, of);
+      if (!record._expansionsOf) return;
+      this._endRetirement(record);
     }
 
     /** @private */
