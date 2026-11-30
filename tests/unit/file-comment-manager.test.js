@@ -112,6 +112,31 @@ describe('FileCommentManager zone registry', () => {
     expect(fileCommentManager.getZone('src/file.js')).toBe(diffZone);
   });
 
+  it('a context file whose name differs from a changed file\'s only by whitespace keeps its own zone', () => {
+    // The real helpers: the mock above cannot tell the two rules apart.
+    const { DiffRenderer } = require('../../public/js/modules/diff-renderer.js');
+    global.window.DiffRenderer = DiffRenderer;
+    const fileCommentManager = createTestFileCommentManager();
+    const diffZone = zoneFor('sp.js');
+    const contextZone = zoneFor('sp.js ');
+    fileCommentManager._registerZone(diffZone, 'sp.js', false);
+    fileCommentManager._registerZone(contextZone, 'sp.js ', true);
+
+    // The server returns a row stored as './sp.js ' under 'sp.js '
+    // (canonicalCommentRow): whitespace is part of the name.
+    expect(fileCommentManager.getZone('sp.js ')).toBe(contextZone);
+    expect(fileCommentManager.getZone('./sp.js ')).toBe(contextZone);
+    expect(fileCommentManager.getZone('sp.js')).toBe(diffZone);
+    expect(fileCommentManager.getZone('./sp.js')).toBe(diffZone);
+
+    // The tolerant forms still resolve when no zone has the path itself: a
+    // path a model wrote with a stray space, or in git's rename syntax.
+    fileCommentManager._registerZone(zoneFor('src/new/a.js'), 'src/new/a.js', false);
+    expect(fileCommentManager.getZone(' sp.js')).toBe(diffZone);
+    expect(fileCommentManager.getZone('src/{old => new}/a.js')).toBe(fileCommentManager.getZone('src/new/a.js'));
+    expect(fileCommentManager.getZone('src/new/a.js')).not.toBeNull();
+  });
+
   it('returns null for a missing path, an unknown path and an empty registry', () => {
     const fileCommentManager = createTestFileCommentManager();
     expect(fileCommentManager.getZone('src/file.js')).toBeNull();
