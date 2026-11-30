@@ -23,7 +23,7 @@ const {
 } = require('./prompts/line-number-guidance');
 const { resolveTier } = require('./prompts/config');
 const { registerProcess, isAnalysisCancelled, CancellationError } = require('../routes/shared');
-const { AnalysisRunRepository, CommentRepository, query, canonicalCommentRow } = require('../database');
+const { AnalysisRunRepository, CommentRepository } = require('../database');
 const { mergeInstructions } = require('../utils/instructions');
 const { GitWorktreeManager } = require('../git/worktree');
 const { buildSparseCheckoutGuidance } = require('./prompts/sparse-checkout-guidance');
@@ -2138,31 +2138,6 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
     const validPathsSet = new Set(validPaths.map(p => normalizePath(resolveRenamedFile(p))));
     return validPathsSet.has(normalizedSuggestionPath);
   }
-
-  /**
-   * Get AI suggestions for a review (PR or local)
-   * @param {number} reviewId - Review ID from the reviews table
-   * @param {string} [runId] - Optional AI run ID to filter by
-   * @returns {Promise<Array>} Array of AI suggestion comments
-   */
-  async getSuggestions(reviewId, runId = null) {
-    let sql = `
-      SELECT * FROM comments
-      WHERE review_id = ? AND source = 'ai'
-    `;
-    const params = [reviewId];
-
-    if (runId) {
-      sql += ' AND ai_run_id = ?';
-      params.push(runId);
-    }
-
-    sql += ' ORDER BY file, line_start';
-
-    // Under the repository-relative path, like every comment read (#647).
-    return (await query(this.db, sql, params)).map(canonicalCommentRow);
-  }
-
 
   /**
    * Isolated Level 2 analysis (no auto-chaining)

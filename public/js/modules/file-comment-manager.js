@@ -170,13 +170,20 @@ class FileCommentManager {
 
   /**
    * The file-comment zone of a file, attached to the document or not.
-   * Resolves the path the way DiffRenderer.findFileElement does: the exact
-   * path, then its normalized form, then a tolerant path match; a changed
-   * file's zone wins over a context entry's zone for the same path.
+   * Tried in order of trust, and each form against the changed files'
+   * zones and then the context entries' before the next form is tried:
+   * the path as given; its repository-relative form
+   * (DiffRenderer.normalizeRepoPath, the rule the server reads a stored
+   * comment by: whitespace is part of a file name); the tolerant form for
+   * a path a model wrote (DiffRenderer.normalizeFilePath: trimmed, rename
+   * syntax resolved); a suffix match (DiffRenderer.pathsMatch).
    *
-   * A zone that carries exactly the path asked for wins over every tolerant
-   * match, for a context entry too: 'vendor/src/a.js' ends like 'src/a.js'
-   * and is another file, with a zone of its own.
+   * So a zone that carries exactly the path asked for wins over every
+   * tolerant match, for a context entry too: a context file 'sp.js ' is
+   * not the changed file 'sp.js', and 'vendor/src/a.js' ends like
+   * 'src/a.js' and is another file, with a zone of its own. Only for one
+   * and the same path does a changed file's zone win over a context
+   * entry's.
    * @param {string} fileName - The file path
    * @returns {HTMLElement|null}
    */
@@ -184,10 +191,12 @@ class FileCommentManager {
     if (!fileName || !this._zones || this._zones.size === 0) return null;
     const DiffRenderer = window.DiffRenderer;
     const candidates = [fileName];
-    const normalized = DiffRenderer?.normalizeFilePath?.(fileName);
-    if (normalized && normalized !== fileName) candidates.push(normalized);
-    for (const context of [false, true]) {
-      for (const candidate of candidates) {
+    for (const normalize of [DiffRenderer?.normalizeRepoPath, DiffRenderer?.normalizeFilePath]) {
+      const candidate = typeof normalize === 'function' ? normalize(fileName) : '';
+      if (candidate && !candidates.includes(candidate)) candidates.push(candidate);
+    }
+    for (const candidate of candidates) {
+      for (const context of [false, true]) {
         const entry = this._zones.get(this._zoneKey(candidate, context));
         if (entry) return entry.zone;
       }
