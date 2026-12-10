@@ -8,7 +8,7 @@
   "theme": "light",
   "default_provider": "claude",
   "default_model": "opus-5.5-high",
-  "_level_timeout_ms_comment": "Timeout, in milliseconds (up to 86400000, a day), of each AI call of a single-model analysis: the call of each level and the consolidation call. 0 (the default) uses the provider's own timeout: 15 minutes for Pi and OMP, 10 for the others. An in-app setting, then the PAIR_REVIEW_LEVEL_TIMEOUT_MS environment variable, take precedence over it. Council voices (their own 'timeout') and executable providers keep their own timeouts. Applies on the next start.",
+  "_level_timeout_ms_comment": "Timeout, in milliseconds (up to 86400000, a day), of each AI call of a single-model analysis: the call of each level and the consolidation call. 0 (the default) uses the provider's own timeout: 15 minutes for Pi and OMP, 10 for the other built-in providers. An in-app setting, then the PAIR_REVIEW_LEVEL_TIMEOUT_MS environment variable, take precedence over it. Council voices (their own 'timeout') and executable providers keep their own timeouts. Applies on the next start.",
   "level_timeout_ms": 0,
   "_summaries_comment": "Configures the inline natural-language hunk-summary feature. enabled gates the feature entirely; auto_generate controls whether a summary job kicks off automatically on review load (false = require a manual click on the toolbar button). provider/model fall back to default_provider/default_model and the provider's fast-tier model. max_files/max_lines_added are perf caps that skip generation for overly large diffs.",
   "summaries": {

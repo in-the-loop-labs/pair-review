@@ -827,7 +827,7 @@ The key difference from Review Council is consolidation order: Advanced consolid
 
 #### Analysis timeouts
 
-Each AI call of an analysis is stopped when it runs past its timeout. In a Single Model analysis, the call of each level and the consolidation call each get the provider's own timeout: 15 minutes for Pi and OMP, 10 for the others. To give them longer (or shorter), set `level_timeout_ms` (milliseconds, from 1 up to `86400000`, a day; `0`, the default, keeps the provider's timeout) in config, in the **AI Defaults** section of the [global settings page](#global-settings-page), or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable:
+Each AI call of an analysis is stopped when it runs past its timeout. In a Single Model analysis, the call of each level and the consolidation call each get the provider's own timeout: 15 minutes for Pi and OMP, 10 for the other built-in providers. To give them longer (or shorter), set `level_timeout_ms` (milliseconds, from 1 up to `86400000`, a day; `0`, the default, keeps the provider's timeout) in config, in the **AI Defaults** section of the [global settings page](#global-settings-page), or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable:
 
 ```json
 { "level_timeout_ms": 3600000 }

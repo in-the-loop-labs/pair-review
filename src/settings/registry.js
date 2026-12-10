@@ -141,7 +141,7 @@ const REGISTRY = [
     // same in-app > env > config files order as this page's attribution.
     key: 'level_timeout_ms',
     label: 'Level timeout (ms)',
-    description: "Timeout of each AI call of a single-model analysis (each level and the consolidation), in milliseconds, up to a day. 0 uses the provider's own timeout (15 minutes for Pi and OMP, 10 for the others). Council voices and executable providers keep their own timeouts.",
+    description: "Timeout of each AI call of a single-model analysis (each level and the consolidation), in milliseconds, up to a day. 0 uses the provider's own timeout (15 minutes for Pi and OMP, 10 for the other built-in providers). Council voices and executable providers keep their own timeouts.",
     group: 'ai',
     type: 'integer',
     max: MAX_LEVEL_TIMEOUT_MS,
