@@ -1405,6 +1405,36 @@ describe('parseOpenCodeLine', () => {
     expect(result.text).toBe('bash: git diff HEAD~1');
   });
 
+  it('parses an OpenCode 2 tool_use event (shape from the 2.4.3 run renderer)', () => {
+    // OpenCode 2 emits tool_use once the call settles, with partID, id and a
+    // completed/error state; part.tool and part.state.input are where v1 had them.
+    const line = JSON.stringify({
+      type: 'tool_use',
+      timestamp: 1796924120700,
+      sessionID: 'ses_x',
+      part: {
+        partID: 'prt_1',
+        sessionID: 'ses_x',
+        messageID: 'msg_1',
+        type: 'tool',
+        id: 'call_1',
+        tool: 'shell',
+        state: {
+          status: 'completed',
+          input: { command: 'git diff HEAD~1' },
+          output: 'diff --git ...',
+          title: 'shell',
+          metadata: {},
+          time: { start: 1, end: 2 }
+        }
+      }
+    });
+    const result = parseOpenCodeLine(line);
+    expect(result).not.toBeNull();
+    expect(result.type).toBe('tool_use');
+    expect(result.text).toBe('shell: git diff HEAD~1');
+  });
+
   it('parses tool_call event with part.tool and file_path', () => {
     const line = JSON.stringify({
       type: 'tool_call',

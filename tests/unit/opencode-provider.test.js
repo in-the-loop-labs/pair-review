@@ -42,6 +42,8 @@ describe('OpenCodeProvider', () => {
     vi.clearAllMocks();
     // Reset environment for each test
     delete process.env.PAIR_REVIEW_OPENCODE_CMD;
+    // CLI versions are recorded per command for the process lifetime.
+    OpenCodeProvider._resetCliVersions();
   });
 
   afterEach(() => {
@@ -594,13 +596,24 @@ describe('OpenCodeProvider', () => {
       return child;
     }
 
+    beforeEach(() => {
+      // These tests are about the run, not the version probe.
+      vi.spyOn(OpenCodeProvider.prototype, 'resolveCliVersion').mockResolvedValue({ major: 1, raw: '1.19.5' });
+    });
+
+    afterEach(() => {
+      OpenCodeProvider.prototype.resolveCliVersion.mockRestore();
+    });
+
     /**
      * Drive execute() to the extraction fallback: opencode exits 0 having
      * emitted assistant text that is not JSON.
      *
      * @param {EventEmitter} child - Fake child returned by the spawn spy
      */
-    function reachExtractionFallback(child) {
+    async function reachExtractionFallback(child) {
+      // execute() resolves the CLI version before it spawns.
+      await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalled());
       child.stdout.emit('data', JSON.stringify({
         type: 'text',
         part: { type: 'text', text: PROSE }
@@ -618,7 +631,7 @@ describe('OpenCodeProvider', () => {
       const controller = new AbortController();
 
       const promise = provider.execute('prompt', { abortSignal: controller.signal });
-      reachExtractionFallback(child);
+      await reachExtractionFallback(child);
 
       expect(await promise).toEqual({ suggestions: [] });
       // Without the signal the extraction child survives a cancel until its own
@@ -642,7 +655,7 @@ describe('OpenCodeProvider', () => {
 
       const promise = provider.execute('prompt', { abortSignal: controller.signal });
       const failure = promise.then(() => null, (err) => err);
-      reachExtractionFallback(child);
+      await reachExtractionFallback(child);
 
       const error = await failure;
       expect(error).toBeInstanceOf(Error);
@@ -664,7 +677,7 @@ describe('OpenCodeProvider', () => {
 
       const promise = provider.execute('prompt', { abortSignal: controller.signal });
       const failure = promise.then(() => null, (err) => err);
-      reachExtractionFallback(child);
+      await reachExtractionFallback(child);
 
       const error = await failure;
       expect(error.name).toBe('AbortError');
@@ -679,7 +692,7 @@ describe('OpenCodeProvider', () => {
       vi.spyOn(provider, 'extractJSONWithLLM').mockRejectedValue(new Error('extractor blew up'));
 
       const promise = provider.execute('prompt', {});
-      reachExtractionFallback(child);
+      await reachExtractionFallback(child);
 
       expect(await promise).toEqual({ raw: PROSE, parsed: false });
     });
@@ -880,6 +893,323 @@ describe('OpenCodeProvider', () => {
     it('should return empty env when none is configured', () => {
       const provider = new OpenCodeProvider('test-model');
       expect(provider.getExtractionConfig('test-model').env).toEqual({});
+    });
+  });
+
+  describe('CLI version detection (OpenCode 1 and 2)', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const { EventEmitter } = require('events');
+    // Recorded from a live `opencode run --model anthropic/claude-opus-4-8#high
+    // --standalone --archived --format json` on OpenCode 2.4.3, prompt on stdin.
+    const V2_RUN = fs.readFileSync(
+      path.join(__dirname, '..', 'fixtures', 'opencode', 'v2.4.3-run-text.jsonl'), 'utf8'
+    );
+
+    function createChild({ pid = 4242 } = {}) {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.pid = pid;
+      child.kill = vi.fn();
+      const stdin = new EventEmitter();
+      stdin.write = vi.fn((data, cb) => { if (typeof cb === 'function') cb(); return true; });
+      stdin.end = vi.fn();
+      child.stdin = stdin;
+      return child;
+    }
+
+    /** A `--version` child that prints `output` and exits with `code`. */
+    function versionChild(output, code = 0) {
+      const child = createChild();
+      process.nextTick(() => {
+        if (output) child.stdout.emit('data', output);
+        child.emit('close', code);
+      });
+      return child;
+    }
+
+    const isVersionCall = (call) => call[1]?.[0] === '--version';
+    const runCalls = () => mockSpawn.mock.calls.filter(call => !isVersionCall(call));
+
+    describe('parseOpenCodeVersion', () => {
+      it('reads OpenCode 1 output', () => {
+        expect(OpenCodeProvider.parseOpenCodeVersion('1.19.5\n')).toEqual({ major: 1, raw: '1.19.5' });
+      });
+
+      it('reads OpenCode 2 output', () => {
+        expect(OpenCodeProvider.parseOpenCodeVersion('opencode v2.4.3\n')).toEqual({ major: 2, raw: '2.4.3' });
+      });
+
+      it('returns null for empty or versionless output', () => {
+        expect(OpenCodeProvider.parseOpenCodeVersion('')).toBeNull();
+        expect(OpenCodeProvider.parseOpenCodeVersion(undefined)).toBeNull();
+        expect(OpenCodeProvider.parseOpenCodeVersion('command not found')).toBeNull();
+      });
+    });
+
+    describe('buildOpenCodeArgs', () => {
+      const build = OpenCodeProvider.buildOpenCodeArgs;
+
+      it('OpenCode 2: moves --variant into the model string and adds --standalone --archived', () => {
+        expect(build({ model: 'anthropic/claude-opus-4-8', extraArgs: ['--variant', 'high'], major: 2 }))
+          .toEqual(['run', '--model', 'anthropic/claude-opus-4-8#high', '--format', 'json', '--standalone', '--archived']);
+      });
+
+      it('OpenCode 2: accepts --variant=<level>', () => {
+        expect(build({ model: 'openai/gpt-5', extraArgs: ['--variant=max', '--agent', 'plan'], major: 2 }))
+          .toEqual(['run', '--model', 'openai/gpt-5#max', '--format', 'json', '--standalone', '--archived', '--agent', 'plan']);
+      });
+
+      it('OpenCode 2: a model id with #variant keeps it and drops --variant', () => {
+        expect(build({ model: 'anthropic/claude-opus-4-8#high', extraArgs: ['--variant', 'low'], major: 2 }))
+          .toEqual(['run', '--model', 'anthropic/claude-opus-4-8#high', '--format', 'json', '--standalone', '--archived']);
+      });
+
+      it('OpenCode 2: does not repeat --standalone or --archived from extra_args', () => {
+        expect(build({ model: 'a/b#high', extraArgs: ['--standalone', '--archived'], major: 2 }))
+          .toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--standalone', '--archived']);
+      });
+
+      it('OpenCode 2: --server in extra_args suppresses --standalone (they cannot be combined)', () => {
+        expect(build({ model: 'a/b', extraArgs: ['--server', 'http://127.0.0.1:4096'], major: 2 }))
+          .toEqual(['run', '--model', 'a/b', '--format', 'json', '--archived', '--server', 'http://127.0.0.1:4096']);
+        expect(build({ model: 'a/b', extraArgs: ['--server=http://127.0.0.1:4096'], major: 2 }))
+          .not.toContain('--standalone');
+      });
+
+      it('OpenCode 1: sends a #variant model id as --model plus --variant', () => {
+        expect(build({ model: 'anthropic/claude-opus-4-8#high', extraArgs: [], major: 1 }))
+          .toEqual(['run', '--model', 'anthropic/claude-opus-4-8', '--format', 'json', '--variant', 'high']);
+      });
+
+      it('OpenCode 1: an explicit --variant wins over the #variant suffix', () => {
+        expect(build({ model: 'a/b#high', extraArgs: ['--variant', 'max'], major: 1 }))
+          .toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'max']);
+      });
+
+      it('OpenCode 1: leaves configured args alone and adds no OpenCode 2 flags', () => {
+        expect(build({ model: 'a/b', extraArgs: ['--variant', 'high'], major: 1 }))
+          .toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'high']);
+      });
+
+      it('unknown version: sends the args exactly as configured', () => {
+        expect(build({ model: 'a/b#high', extraArgs: ['--variant', 'low'], major: null }))
+          .toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--variant', 'low']);
+      });
+    });
+
+    describe('extractOpenCodeErrors', () => {
+      it('reads an OpenCode 2 error event', () => {
+        const line = JSON.stringify({ type: 'error', timestamp: 1, sessionID: '', error: { type: 'unknown', message: 'Model not found: x/y' } });
+        expect(OpenCodeProvider.extractOpenCodeErrors(`${line}\n`)).toBe('Model not found: x/y');
+      });
+
+      it('reads an OpenCode 1 error event', () => {
+        const line = JSON.stringify({ type: 'error', error: { name: 'APIError', data: { message: 'rate limited' } } });
+        expect(OpenCodeProvider.extractOpenCodeErrors(line)).toBe('rate limited');
+      });
+
+      it('returns an empty string when there are no error events', () => {
+        expect(OpenCodeProvider.extractOpenCodeErrors(V2_RUN)).toBe('');
+        expect(OpenCodeProvider.extractOpenCodeErrors('not json "error"')).toBe('');
+      });
+    });
+
+    it('parses the recorded OpenCode 2 run', () => {
+      const provider = new OpenCodeProvider('anthropic/claude-opus-4-8#high');
+      expect(provider.parseOpenCodeResponse(V2_RUN, 1)).toEqual({ success: true, data: { ok: true } });
+    });
+
+    it('execute() on OpenCode 2: probes the version, sends v2 args, parses the recorded stream', async () => {
+      const run = createChild();
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => run);
+
+      const provider = new OpenCodeProvider('anthropic/claude-opus-4-8', {
+        models: [{ id: 'anthropic/claude-opus-4-8', extra_args: ['--variant', 'high'] }]
+      });
+      const promise = provider.execute('prompt', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+
+      expect(runCalls()[0][1]).toEqual([
+        'run', '--model', 'anthropic/claude-opus-4-8#high', '--format', 'json', '--standalone', '--archived'
+      ]);
+      // Prompt goes on stdin, not argv.
+      expect(run.stdin.write).toHaveBeenCalledWith('prompt', expect.any(Function));
+
+      run.stdout.emit('data', V2_RUN);
+      run.emit('close', 0);
+      expect(await promise).toEqual({ ok: true });
+    });
+
+    it('execute() on OpenCode 1: probes the version and keeps v1 args', async () => {
+      const run = createChild();
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('1.19.5\n'))
+        .mockImplementationOnce(() => run);
+
+      const provider = new OpenCodeProvider('anthropic/claude-opus-4-8#high');
+      const promise = provider.execute('prompt', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+
+      expect(runCalls()[0][1]).toEqual([
+        'run', '--model', 'anthropic/claude-opus-4-8', '--format', 'json', '--variant', 'high'
+      ]);
+      run.stdout.emit('data', V2_RUN);
+      run.emit('close', 0);
+      expect(await promise).toEqual({ ok: true });
+    });
+
+    it('execute() names the error event when OpenCode 2 exits 1 with nothing on stderr', async () => {
+      const run = createChild();
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => run);
+
+      const provider = new OpenCodeProvider('x/unknown');
+      const failure = provider.execute('prompt', {}).then(() => null, (err) => err);
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+
+      run.stdout.emit('data', JSON.stringify({
+        type: 'error', timestamp: 1, sessionID: '', error: { type: 'unknown', message: 'Model not found: x/unknown' }
+      }) + '\n');
+      run.emit('close', 1);
+
+      const error = await failure;
+      expect(error.message).toMatch(/exited with code 1: Model not found: x\/unknown/);
+    });
+
+    it('concurrent runs share one version probe, and later runs reuse its result', async () => {
+      const runs = [createChild(), createChild(), createChild()];
+      let next = 0;
+      mockSpawn.mockImplementation((cmd, args) =>
+        args?.[0] === '--version' ? versionChild('opencode v2.4.3\n') : runs[next++]
+      );
+
+      const provider = new OpenCodeProvider('a/b#high');
+      const first = provider.execute('one', {});
+      const second = provider.execute('two', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(2));
+      const third = provider.execute('three', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(3));
+
+      expect(mockSpawn.mock.calls.filter(isVersionCall)).toHaveLength(1);
+      for (const run of runs) {
+        run.stdout.emit('data', V2_RUN);
+        run.emit('close', 0);
+      }
+      await Promise.all([first, second, third]);
+    });
+
+    it('a failed version probe sends args as configured and is retried on the next run', async () => {
+      const runs = [createChild(), createChild()];
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('', 127))
+        .mockImplementationOnce(() => runs[0])
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => runs[1]);
+
+      const provider = new OpenCodeProvider('a/b', { extra_args: ['--variant', 'high'] });
+      const first = provider.execute('one', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+      expect(runCalls()[0][1]).toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'high']);
+      runs[0].stdout.emit('data', V2_RUN);
+      runs[0].emit('close', 0);
+      await first;
+
+      const second = provider.execute('two', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(2));
+      expect(runCalls()[1][1]).toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--standalone', '--archived']);
+      runs[1].stdout.emit('data', V2_RUN);
+      runs[1].emit('close', 0);
+      await second;
+    });
+
+    it('a cancel that lands during the version probe spawns no run', async () => {
+      const controller = new AbortController();
+      mockSpawn.mockImplementationOnce(() => {
+        const child = versionChild('opencode v2.4.3\n');
+        controller.abort();
+        return child;
+      });
+
+      const provider = new OpenCodeProvider('a/b');
+      const error = await provider.execute('prompt', { abortSignal: controller.signal }).then(() => null, (err) => err);
+
+      expect(error.name).toBe('AbortError');
+      expect(error.isCancellation).toBe(true);
+      expect(runCalls()).toHaveLength(0);
+    });
+
+    it('an analysis cancelled during the version probe spawns no run', async () => {
+      const { activeAnalyses } = require('../../src/routes/shared');
+      activeAnalyses.set('analysis-oc2', { status: 'running' });
+      try {
+        mockSpawn.mockImplementationOnce(() => {
+          const child = versionChild('opencode v2.4.3\n');
+          activeAnalyses.get('analysis-oc2').status = 'cancelled';
+          return child;
+        });
+
+        const provider = new OpenCodeProvider('a/b');
+        const registerProcess = vi.fn();
+        const error = await provider.execute('prompt', { analysisId: 'analysis-oc2', registerProcess })
+          .then(() => null, (err) => err);
+
+        expect(error.name).toBe('CancellationError');
+        expect(registerProcess).not.toHaveBeenCalled();
+        expect(runCalls()).toHaveLength(0);
+      } finally {
+        activeAnalyses.delete('analysis-oc2');
+      }
+    });
+
+    it('testAvailability records the version, so extraction uses the matching args', async () => {
+      mockSpawn.mockImplementationOnce(() => versionChild('opencode v2.4.3\n'));
+      const provider = new OpenCodeProvider('a/b', { extra_args: ['--variant', 'high'] });
+
+      expect(await provider.testAvailability(5000)).toBe(true);
+      expect(provider.getKnownCliVersion()).toEqual({ major: 2, raw: '2.4.3' });
+      expect(provider.getExtractionConfig('a/b').args)
+        .toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--standalone', '--archived']);
+    });
+
+    it('testAvailability replaces the recorded version on each check', async () => {
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => versionChild('wrapper says hi\n'));
+      const provider = new OpenCodeProvider('a/b', { extra_args: ['--variant', 'high'] });
+
+      await provider.testAvailability(5000);
+      expect(provider.getKnownCliVersion()?.major).toBe(2);
+      expect(await provider.testAvailability(5000)).toBe(true);
+      expect(provider.getKnownCliVersion()).toEqual({ major: null, raw: null });
+      expect(provider.buildArgsForModel('a/b')).toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'high']);
+    });
+
+    it('a command that prints no version is not re-probed on every run', async () => {
+      const runs = [createChild(), createChild()];
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('wrapper says hi\n'))
+        .mockImplementationOnce(() => runs[0])
+        .mockImplementationOnce(() => runs[1]);
+
+      const provider = new OpenCodeProvider('a/b#high');
+      for (const run of runs) {
+        const promise = provider.execute('prompt', {});
+        await vi.waitFor(() => expect(run.stdin.write).toHaveBeenCalled());
+        run.stdout.emit('data', V2_RUN);
+        run.emit('close', 0);
+        await promise;
+      }
+
+      expect(mockSpawn.mock.calls.filter(isVersionCall)).toHaveLength(1);
+      expect(runCalls().map(call => call[1])).toEqual([
+        ['run', '--model', 'a/b#high', '--format', 'json'],
+        ['run', '--model', 'a/b#high', '--format', 'json']
+      ]);
     });
   });
 
