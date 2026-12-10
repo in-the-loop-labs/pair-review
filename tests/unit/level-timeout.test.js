@@ -42,6 +42,11 @@ describe('levelTimeoutFromEnv', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('reads 0, the provider\u2019s own timeout', () => {
+    expect(levelTimeoutFromEnv({ [ENV]: '0' })).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('reads 1 ms and a day', () => {
     expect(MAX_LEVEL_TIMEOUT_MS).toBe(86400000);
     expect(levelTimeoutFromEnv({ [ENV]: '1' })).toBe(1);
@@ -54,7 +59,7 @@ describe('levelTimeoutFromEnv', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  for (const value of ['0', '-60000', '1.5', '0.99999999999999999', '1e6', ' 60000', '60m', 'abc', '86400001', '2147483648']) {
+  for (const value of ['-60000', '1.5', '0.99999999999999999', '1e6', ' 60000', '60m', 'abc', '86400001', '2147483648']) {
     it(`ignores "${value}" with a warning`, () => {
       expect(levelTimeoutFromEnv({ [ENV]: value })).toBeNull();
       expect(warn).toHaveBeenCalledTimes(1);
@@ -86,6 +91,10 @@ describe('resolveLevelTimeoutMs', () => {
 
   it('ranks the environment variable above the config files', () => {
     expect(resolveLevelTimeoutMs({ level_timeout_ms: 1800000 }, { [ENV]: '3600000' })).toBe(3600000);
+  });
+
+  it('gives null for an environment 0, over the config files', () => {
+    expect(resolveLevelTimeoutMs({ level_timeout_ms: 1800000 }, { [ENV]: '0' })).toBeNull();
   });
 
   it('falls back to the config files when the environment variable is invalid', () => {
@@ -177,13 +186,19 @@ describe('level_timeout_ms setting', () => {
       expect(used).toBe(3600000);
     });
 
-    for (const env of ['1e6', '0', '86400001', 'abc']) {
+    for (const env of ['1e6', '-1', '86400001', 'abc']) {
       it(`with a rejected environment value "${env}" over the config file`, () => {
         const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, env });
         expect(shown).toEqual({ value: 1800000, source: 'config' });
         expect(used).toBe(1800000);
       });
     }
+
+    it('with an environment 0 over the config file', () => {
+      const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, env: '0' });
+      expect(shown).toEqual({ value: 0, source: 'env' });
+      expect(used).toBeNull();
+    });
 
     it('with a rejected environment value and nothing else set', () => {
       const { shown, used } = bothViews({ env: '1e6' });

@@ -31,7 +31,7 @@ function isValidMs(ms) {
 
 function warnIgnored(source, shown) {
   logger.warn(
-    `${source}=${shown} is not a whole number of milliseconds from 1 to ${MAX_LEVEL_TIMEOUT_MS}, ignoring it`
+    `${source}=${shown} is not a whole number of milliseconds from 0 to ${MAX_LEVEL_TIMEOUT_MS}, ignoring it`
   );
 }
 
@@ -39,20 +39,21 @@ function warnIgnored(source, shown) {
  * Parse a PAIR_REVIEW_LEVEL_TIMEOUT_MS value, without a warning. Also the
  * registry entry's `parseEnv`, so the settings page shows the value used.
  * @param {string} raw - A non-empty value
- * @returns {number|null} The timeout in ms, or null when the value is not a
- *   whole number from 1 to MAX_LEVEL_TIMEOUT_MS in digits only
+ * @returns {number|null} The timeout in ms (0: the provider's own, as for the
+ *   config key), or null when the value is not a whole number from 0 to
+ *   MAX_LEVEL_TIMEOUT_MS in digits only
  */
 function parseLevelTimeoutEnv(raw) {
   const ms = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
-  return isValidMs(ms) ? ms : null;
+  return ms === 0 || isValidMs(ms) ? ms : null;
 }
 
 /**
  * Read PAIR_REVIEW_LEVEL_TIMEOUT_MS.
  * @param {Object} [env=process.env]
- * @returns {number|null|undefined} The timeout in ms; null when the value is
- *   not a whole number from 1 to MAX_LEVEL_TIMEOUT_MS in digits only (with a
- *   warning); undefined when the variable is unset or empty.
+ * @returns {number|null|undefined} The timeout in ms (0: the provider's own);
+ *   null when the value is not a whole number from 0 to MAX_LEVEL_TIMEOUT_MS in
+ *   digits only (with a warning); undefined when the variable is unset or empty.
  */
 function levelTimeoutFromEnv(env = process.env) {
   const raw = env[LEVEL_TIMEOUT_ENV];
@@ -92,9 +93,10 @@ function resolveLevelTimeoutMs(config, env = process.env) {
     return levelTimeoutFromConfigValue(overrides[LEVEL_TIMEOUT_KEY], `in-app setting ${LEVEL_TIMEOUT_KEY}`);
   }
   if (!isFinal) {
-    // An invalid value is ignored (with a warning) as if unset.
+    // 0 asks for the provider's own timeout; an invalid value is ignored
+    // (with a warning) as if unset.
     const fromEnv = levelTimeoutFromEnv(env);
-    if (fromEnv != null) return fromEnv;
+    if (fromEnv != null) return fromEnv === 0 ? null : fromEnv;
   }
   return levelTimeoutFromConfigValue(cfg[LEVEL_TIMEOUT_KEY], `config ${LEVEL_TIMEOUT_KEY}`);
 }
