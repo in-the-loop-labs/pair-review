@@ -25,6 +25,9 @@
  *     restartRequired: true when the value is captured at startup, so an in-app
  *                     change is stored but only takes effect on next launch
  *     envVar:         env var that overrides this value (for source attribution)
+ *     parseEnv:       (optional) raw env string => value, or null when the value's
+ *                     consumer ignores it (attribution then falls through to the
+ *                     files); without it the value is coerced by `type`
  *     sensitive:      mask the value in API/UI (return "configured" only)
  *     badge:          optional 'new' | 'beta' pill for the UI (null default)
  *   }
@@ -40,7 +43,7 @@
  * ChatPanel spinner, theme toggle).
  */
 
-const { MAX_LEVEL_TIMEOUT_MS } = require('../ai/level-timeout');
+const { MAX_LEVEL_TIMEOUT_MS, parseLevelTimeoutEnv } = require('../ai/level-timeout');
 
 const REGISTRY = [
   // ---- General -----------------------------------------------------------
@@ -148,7 +151,8 @@ const REGISTRY = [
     default: 0,
     editable: true,
     restartRequired: true,
-    envVar: 'PAIR_REVIEW_LEVEL_TIMEOUT_MS'
+    envVar: 'PAIR_REVIEW_LEVEL_TIMEOUT_MS',
+    parseEnv: parseLevelTimeoutEnv
   },
 
   // ---- Summaries ---------------------------------------------------------

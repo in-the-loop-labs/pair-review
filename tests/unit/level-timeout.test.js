@@ -177,6 +177,20 @@ describe('level_timeout_ms setting', () => {
       expect(used).toBe(3600000);
     });
 
+    for (const env of ['1e6', '0', '86400001', 'abc']) {
+      it(`with a rejected environment value "${env}" over the config file`, () => {
+        const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, env });
+        expect(shown).toEqual({ value: 1800000, source: 'config' });
+        expect(used).toBe(1800000);
+      });
+    }
+
+    it('with a rejected environment value and nothing else set', () => {
+      const { shown, used } = bothViews({ env: '1e6' });
+      expect(shown).toEqual({ value: 0, source: 'default' });
+      expect(used).toBeNull();
+    });
+
     it('with an in-app setting over the environment variable', () => {
       const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, env: '3600000', app: 1200000 });
       expect(shown).toEqual({ value: 1200000, source: 'app' });

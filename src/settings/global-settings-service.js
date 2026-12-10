@@ -310,11 +310,13 @@ class GlobalSettingsService {
       return { value: overrides[key], source: 'app' };
     }
 
-    // 2. Env var (registry-declared; skipped for final keys). Empty string counts as unset.
+    // 2. Env var (registry-declared; skipped for final keys). Empty string counts as unset,
+    //    and so does a value the entry's parseEnv rejects (its consumer ignores it too).
     if (!isFinal && entry.envVar) {
       const raw = process.env[entry.envVar];
       if (raw !== undefined && raw !== '') {
-        return { value: coerceEnvValue(entry, raw), source: 'env' };
+        const value = entry.parseEnv ? entry.parseEnv(raw) : coerceEnvValue(entry, raw);
+        if (value !== null) return { value, source: 'env' };
       }
     }
 

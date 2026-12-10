@@ -36,6 +36,18 @@ function warnIgnored(source, shown) {
 }
 
 /**
+ * Parse a PAIR_REVIEW_LEVEL_TIMEOUT_MS value, without a warning. Also the
+ * registry entry's `parseEnv`, so the settings page shows the value used.
+ * @param {string} raw - A non-empty value
+ * @returns {number|null} The timeout in ms, or null when the value is not a
+ *   whole number from 1 to MAX_LEVEL_TIMEOUT_MS in digits only
+ */
+function parseLevelTimeoutEnv(raw) {
+  const ms = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  return isValidMs(ms) ? ms : null;
+}
+
+/**
  * Read PAIR_REVIEW_LEVEL_TIMEOUT_MS.
  * @param {Object} [env=process.env]
  * @returns {number|null|undefined} The timeout in ms; null when the value is
@@ -45,8 +57,8 @@ function warnIgnored(source, shown) {
 function levelTimeoutFromEnv(env = process.env) {
   const raw = env[LEVEL_TIMEOUT_ENV];
   if (raw === undefined || raw === '') return undefined;
-  const ms = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
-  if (isValidMs(ms)) return ms;
+  const ms = parseLevelTimeoutEnv(raw);
+  if (ms !== null) return ms;
   warnIgnored(LEVEL_TIMEOUT_ENV, JSON.stringify(raw));
   return null;
 }
@@ -113,6 +125,7 @@ module.exports = {
   LEVEL_TIMEOUT_KEY,
   LEVEL_TIMEOUT_ENV,
   MAX_LEVEL_TIMEOUT_MS,
+  parseLevelTimeoutEnv,
   levelTimeoutFromEnv,
   resolveLevelTimeoutMs,
   applyLevelTimeoutConfig,
