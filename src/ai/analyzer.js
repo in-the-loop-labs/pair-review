@@ -453,6 +453,8 @@ class Analyzer {
    * @param {Object} [options.excludePrevious] - { github: bool, feedback: bool } for dedup
    * @param {number} [options.serverPort] - Server port for dedup API calls
    * @param {Object} [options.githubClient] - GitHubClient used to pre-fetch existing PR review comments for dedup (PR mode only)
+   * @param {number} [options.timeout] - Timeout (ms) of each level's call and the consolidation call; when unset,
+   *   the level timeout (src/ai/level-timeout.js; not for an executable provider), then the provider's default, then 10 minutes
    * @returns {Promise<Object>} Analysis results
    */
   async analyzeAllLevels(prId, worktreePath, prMetadata, progressCallback = null, instructions = null, changedFiles = null, options = {}) {

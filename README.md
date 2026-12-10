@@ -580,6 +580,7 @@ pair-review supports several environment variables for customizing behavior:
 | `PAIR_REVIEW_PI_CMD` | Custom command to invoke Pi CLI | `pi` |
 | `PAIR_REVIEW_OMP_CMD` | Custom command to invoke OMP (Oh My Pi) CLI | `omp` |
 | `PAIR_REVIEW_MUSE_CMD` | Custom command to invoke Muse Code CLI | `muse` |
+| `PAIR_REVIEW_LEVEL_TIMEOUT_MS` | Timeout, in milliseconds, of each AI call of a single-model analysis; overrides `level_timeout_ms` in the config files (see [Analysis timeouts](#analysis-timeouts)) | provider's own |
 
 **Note:** `GITHUB_TOKEN` is the standard environment variable used by many GitHub tools (gh CLI, GitHub Actions, etc.). When set, it takes precedence over the `github_token` field in the config file.
 
@@ -823,6 +824,22 @@ The key difference from Review Council is consolidation order: Advanced consolid
 - **Large changesets with Opus 4.6**: Use review council instructions to tell the model to use a Team — it will spawn sub-agents to divide the work
 - **Multi-model parallel review**: Give each model a specific focus area (security, performance, correctness) via per-model instructions and get combined results
 - **Cross-model perspectives**: Run the same analysis across different providers (e.g., Claude, Antigravity, GPT) — where models agree signals high-confidence findings, but unique outliers from a single model can be equally valuable, catching issue types that only that model excels at spotting
+
+#### Analysis timeouts
+
+Each AI call of an analysis is stopped when it runs past its timeout. In a Single Model analysis, the call of each level and the consolidation call each get the provider's own timeout: 15 minutes for Pi and OMP, 10 for the others. To give them longer (or shorter), set `level_timeout_ms` (milliseconds, from 1 up to `86400000`, a day; `0`, the default, keeps the provider's timeout) in config, in the **AI Defaults** section of the [global settings page](#global-settings-page), or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable:
+
+```json
+{ "level_timeout_ms": 3600000 }
+```
+
+```bash
+PAIR_REVIEW_LEVEL_TIMEOUT_MS=3600000 pair-review 123 --ai-draft --no-server
+```
+
+The usual [precedence](#global-settings-page) picks between them: an in-app setting, then the environment variable, then the config files; a key declared `final` takes the config files' value only. pair-review reads it once at startup, so a change applies on the next start, and a value that is not a whole number in that range is ignored with a warning. The setting applies in the process that runs the analysis: a run that pair-review hands to an already-running server (single-port mode) uses that server's setting, while a headless run with `--no-server` or `--use-checkout` uses its own.
+
+`level_timeout_ms` does not apply to a Review Council or Advanced analysis: each reviewer and each consolidation step keep the timeout set on them in the council (a reviewer defaults to its provider's own timeout). An executable provider keeps its own `timeout` too.
 
 ### Chat
 
