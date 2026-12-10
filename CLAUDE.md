@@ -214,7 +214,7 @@ Test structure:
 ### ACP Chat Provider Configuration
 - For ACP (Agent Client Protocol) providers, use protocol-level methods for configuration, not CLI arguments.
 - CLI arguments like `--model` are for interactive mode; ACP server mode (`opencode acp`, `agent acp`, etc.) ignores them.
-- Use `unstable_setSessionModel({ sessionId, modelId })` after session creation to set the model.
+- Use `unstable_setSessionModel({ sessionId, modelId })` after session creation to set the model. An agent that answers it with "Method not found" (OpenCode 2's `opencode acp`) gets `setSessionConfigOption` on the model config option it returned from session/new or session/load (`AcpBridge._applySessionModel`).
 - Configuration via protocol is more reliable and consistent across different ACP implementations.
 
 ### Team-Based Implementation: Integration Review
