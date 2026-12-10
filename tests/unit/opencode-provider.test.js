@@ -1189,6 +1189,32 @@ describe('OpenCodeProvider', () => {
       expect(provider.buildArgsForModel('a/b')).toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'high']);
     });
 
+    it('a failed run forgets the version, so an upgrade under a running server is picked up', async () => {
+      const runs = [createChild(), createChild()];
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('1.19.5\n'))
+        .mockImplementationOnce(() => runs[0])
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => runs[1]);
+
+      const provider = new OpenCodeProvider('a/b#high');
+      const first = provider.execute('one', {}).then(() => null, (err) => err);
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+      expect(runCalls()[0][1]).toEqual(['run', '--model', 'a/b', '--format', 'json', '--variant', 'high']);
+      // OpenCode was upgraded meanwhile and refuses the v1 args.
+      runs[0].stdout.emit('data', JSON.stringify({ type: 'error', error: { type: 'unknown', message: 'Unknown argument: variant' } }) + '\n');
+      runs[0].emit('close', 1);
+      expect((await first).message).toMatch(/Unknown argument: variant/);
+      expect(provider.getKnownCliVersion()).toBeNull();
+
+      const second = provider.execute('two', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(2));
+      expect(runCalls()[1][1]).toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--standalone', '--archived']);
+      runs[1].stdout.emit('data', V2_RUN);
+      runs[1].emit('close', 0);
+      expect(await second).toEqual({ ok: true });
+    });
+
     it('a command that prints no version is not re-probed on every run', async () => {
       const runs = [createChild(), createChild()];
       mockSpawn

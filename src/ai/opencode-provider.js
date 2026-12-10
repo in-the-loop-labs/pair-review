@@ -50,7 +50,8 @@ const OPENCODE_MODELS = [];
  * CLI versions read from `--version`, per resolved command string. Filled by
  * testAvailability (which already runs `--version`) and by the first execute()
  * that finds none; testAvailability overwrites the entry on every probe, so a
- * re-check after an upgrade picks up the new version. A command that exits 0
+ * re-check after an upgrade picks up the new version, and a run that exits
+ * non-zero drops the entry, so the run after it reads the version again. A command that exits 0
  * but prints no version (a wrapper, say) is recorded as `{major: null}`, so
  * runs don't re-probe it; a probe that fails (non-zero exit, timeout, spawn
  * error) records nothing, so the next run probes again.
@@ -448,6 +449,10 @@ class OpenCodeProvider extends AIProvider {
           // leaves stderr empty, so name both.
           const eventErrors = extractOpenCodeErrors(stdout);
           const detail = [stderr.trim(), eventErrors].filter(Boolean).join('; ');
+          // The CLI may have been upgraded (or downgraded) since its version
+          // was read, and the args built for the old one are a likely cause:
+          // forget it, so the next run reads the version again.
+          cliVersions.delete(this.opencodeCmd);
           logger.error(`${levelPrefix} OpenCode CLI exited with code ${code}${eventErrors ? `: ${eventErrors}` : ''}`);
           settle(reject, new Error(`${levelPrefix} OpenCode CLI exited with code ${code}: ${detail}`));
           return;
