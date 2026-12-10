@@ -18,6 +18,7 @@
  *     group:          general | ai | summaries | tours | chat | advanced | readonly
  *     type:           boolean | string | integer | enum | object
  *     values:         [...] (enum only) — allowed values
+ *     max:            (integer only, optional) — largest value an in-app write may set
  *     default:        built-in default; MUST match DEFAULT_CONFIG / the inline
  *                     default used by the value's consumer
  *     editable:       whether the value can be set in-app (false => read-only row)
@@ -38,6 +39,8 @@
  * actual consumer code (comment-formatter PRESETS, SplitButton actions,
  * ChatPanel spinner, theme toggle).
  */
+
+const { MAX_LEVEL_TIMEOUT_MS } = require('../ai/level-timeout');
 
 const REGISTRY = [
   // ---- General -----------------------------------------------------------
@@ -132,6 +135,20 @@ const REGISTRY = [
     default: 'opus-5.5-high',
     editable: true,
     restartRequired: false
+  },
+  {
+    // Resolved once at startup by src/ai/level-timeout.js, which applies the
+    // same in-app > env > config files order as this page's attribution.
+    key: 'level_timeout_ms',
+    label: 'Level timeout (ms)',
+    description: "Timeout of each AI call of a single-model analysis (each level and the consolidation), in milliseconds, up to a day. 0 uses the provider's own timeout (15 minutes for Pi and OMP, 10 for the others). Council voices and executable providers keep their own timeouts.",
+    group: 'ai',
+    type: 'integer',
+    max: MAX_LEVEL_TIMEOUT_MS,
+    default: 0,
+    editable: true,
+    restartRequired: true,
+    envVar: 'PAIR_REVIEW_LEVEL_TIMEOUT_MS'
   },
 
   // ---- Summaries ---------------------------------------------------------
@@ -602,6 +619,9 @@ function validateValue(entry, value) {
     case 'integer':
       if (!Number.isInteger(value) || value < 0) {
         return { valid: false, error: `${entry.key} must be a non-negative integer` };
+      }
+      if (entry.max != null && value > entry.max) {
+        return { valid: false, error: `${entry.key} must be at most ${entry.max}` };
       }
       return { valid: true };
     case 'enum':

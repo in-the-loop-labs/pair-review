@@ -15,6 +15,7 @@ const logger = require('../utils/logger');
 const { extractJSON } = require('../utils/json-extractor');
 const { killChildSafely, wireAbortToChild, makeAbortError } = require('./abort-signal-wiring');
 const { TIERS, TIER_ALIASES } = require('./prompts/config');
+const { applyLevelTimeoutConfig } = require('./level-timeout');
 
 // Directory containing bin scripts (git-diff-lines, etc.)
 const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
@@ -704,6 +705,10 @@ function applyConfigOverrides(config) {
   if (yoloMode) {
     logger.debug('Yolo mode enabled: skipping fine-grained provider permissions');
   }
+
+  // Timeout of each call of a single-model analysis (level_timeout_ms /
+  // PAIR_REVIEW_LEVEL_TIMEOUT_MS), read by analyzeAllLevels
+  applyLevelTimeoutConfig(config);
 
   const providersConfig = config.providers || {};
 
