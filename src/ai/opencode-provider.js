@@ -305,6 +305,8 @@ class OpenCodeProvider extends AIProvider {
     if (analysisId && isAnalysisCancelled(analysisId)) {
       throw new CancellationError(`${logPrefix || `[Level ${level}]`} Analysis cancelled by user`);
     }
+    // Held on the instance for this run's extraction fallback (getExtractionConfig).
+    this._runVersion = version;
     const runArgs = this.buildArgsForModel(this.model, version?.major ?? null);
     const versionLabel = version?.raw ? ` ${version.raw}` : '';
 
@@ -799,11 +801,11 @@ class OpenCodeProvider extends AIProvider {
    * This ensures consistent arg construction for both execute() and getExtractionConfig().
    *
    * @param {string} model - The model identifier to use
-   * @param {number|null} [major] - CLI major version; defaults to the one last
-   *   read for this command (null, args as configured, if none was)
+   * @param {number|null} [major=null] - CLI major version; null sends the args
+   *   as configured
    * @returns {string[]} Complete args array for the CLI
    */
-  buildArgsForModel(model, major = this.getKnownCliVersion()?.major ?? null) {
+  buildArgsForModel(model, major = null) {
     // Provider-level extra_args (from configOverrides)
     const providerArgs = this.configOverrides?.extra_args || [];
     // Model-specific extra_args (from the model config for the given model)
@@ -841,9 +843,12 @@ class OpenCodeProvider extends AIProvider {
     const useShell = this.useShell;
 
     // Build args consistently using the shared method, applying provider and model extra_args.
-    // Extraction runs after execute() has resolved the CLI version, so the
-    // known version applies here too.
-    const args = this.buildArgsForModel(model);
+    // Extraction runs inside execute(), after it resolved the CLI version: use
+    // that run's version, held on this instance. The process-wide record can be
+    // dropped meanwhile by another instance's failed run (levels run at once).
+    // Outside a run, fall back to the recorded version.
+    const version = this._runVersion !== undefined ? this._runVersion : this.getKnownCliVersion();
+    const args = this.buildArgsForModel(model, version?.major ?? null);
     const env = this._resolveEnvForModel(model);
 
     // For extraction, we pass the prompt via stdin
@@ -904,8 +909,11 @@ class OpenCodeProvider extends AIProvider {
       logger.debug(`OpenCode availability check: ${fullCmd}`);
 
       const opencode = spawn(command, args, {
+        // Same provider env as the run, so a wrapper command whose --version
+        // needs one of those variables reads the version the run will use.
         env: {
           ...process.env,
+          ...(this.configOverrides?.env || {}),
           PATH: `${BIN_DIR}:${process.env.PATH}`
         },
         shell: useShell

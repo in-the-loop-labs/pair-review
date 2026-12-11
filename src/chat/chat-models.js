@@ -166,7 +166,8 @@ function catalogSourcesFor(providerDef) {
  * @param {{builtInModels: Array<Object>, overrides: Object|undefined}} sources
  * @param {Object} entry - A merged catalog entry (supplies the canonical id)
  * @param {string} [selector] - The selector the caller matched with (may be an alias)
- * @returns {{cliModel: string|null, extraArgs: string[], env: Object}}
+ * @returns {{cliModel: string|null, cliModelSet: boolean, extraArgs: string[], env: Object}}
+ *   `cliModelSet` is true when `cliModel` came from a `cli_model` field rather than the id.
  */
 function runtimeFieldsFor(sources, entry, selector) {
   const builtIn = sources.builtInModels.find(bm => modelMatches(bm, entry.id)) || null;
@@ -182,9 +183,32 @@ function runtimeFieldsFor(sources, entry, selector) {
 
   return {
     cliModel: resolveCliModelConfig(builtIn, configModel, entry.id) ?? null,
+    cliModelSet: configModel?.cli_model !== undefined || builtIn?.cli_model !== undefined,
     extraArgs: [...(builtIn?.extra_args || []), ...(configModel?.extra_args || [])],
     env: { ...(builtIn?.env || {}), ...(configModel?.env || {}) },
   };
+}
+
+/**
+ * The model string a chat bridge sends, for chat providers whose session model syntax
+ * differs from their review catalog's ids.
+ *
+ * OpenCode review model ids may carry the effort as `provider/model#variant` (OpenCode
+ * 2's `run --model`), but `opencode acp` takes `provider/model/variant` in both OpenCode
+ * 1 and 2 and refuses the `#` form ("model not found"). So for `opencode-acp`, a model
+ * string that came from an id or a raw selector has its last `#` turned into `/`. A
+ * `cli_model` is sent as written.
+ *
+ * @param {string} chatProviderId - Chat provider id
+ * @param {string|null} cliModel - Resolved model string
+ * @param {boolean} fromCliModel - True when `cliModel` came from a `cli_model` field
+ * @returns {string|null}
+ */
+function toChatCliModel(chatProviderId, cliModel, fromCliModel) {
+  if (chatProviderId !== 'opencode-acp' || fromCliModel || typeof cliModel !== 'string') return cliModel;
+  const hash = cliModel.lastIndexOf('#');
+  if (hash <= 0 || hash === cliModel.length - 1) return cliModel;
+  return `${cliModel.slice(0, hash)}/${cliModel.slice(hash + 1)}`;
 }
 
 /**
@@ -277,8 +301,9 @@ function getChatModelCatalog(chatProviderId, providerDef) {
  * @param {string|null} [selector] - Canonical catalog id, alias, or raw CLI string
  * @param {Object|null} [providerDef] - Pre-resolved definition (avoids a second lookup)
  * @returns {{id: string|null, cliModel: string|null, extraArgs: string[], env: Object, known: boolean}}
- *   `cliModel` is the `cli_model` ladder's result (config override > built-in > id); null
- *   means "omit the model flag" (the bridges already treat a null model that way).
+ *   `cliModel` is the `cli_model` ladder's result (config override > built-in > id), in
+ *   the chat provider's model syntax (see `toChatCliModel`); null means "omit the model
+ *   flag" (the bridges already treat a null model that way).
  *   `known` is false for a passthrough. `id` is exactly what a caller should persist:
  *   the canonical id when known, the raw selector for a passthrough, and null when the
  *   selector resolves to nothing (absent, or an analysis-only model).
@@ -309,13 +334,13 @@ function resolveChatModel(chatProviderId, selector, providerDef) {
       }
       return defaultResolution();
     }
-    return { id: selector, cliModel: selector, extraArgs: [], env: {}, known: false };
+    return { id: selector, cliModel: toChatCliModel(chatProviderId, selector, false), extraArgs: [], env: {}, known: false };
   }
 
   const runtime = runtimeFieldsFor(sources, match, selector);
   return {
     id: match.id,
-    cliModel: runtime.cliModel,
+    cliModel: toChatCliModel(chatProviderId, runtime.cliModel, runtime.cliModelSet),
     extraArgs: runtime.extraArgs,
     env: runtime.env,
     known: true,

@@ -1215,6 +1215,52 @@ describe('OpenCodeProvider', () => {
       expect(await second).toEqual({ ok: true });
     });
 
+    it("another level's failed run does not change this run's extraction args", async () => {
+      const runA = createChild();
+      const runB = createChild();
+      mockSpawn
+        .mockImplementationOnce(() => versionChild('opencode v2.4.3\n'))
+        .mockImplementationOnce(() => runA)
+        .mockImplementationOnce(() => runB);
+
+      const config = { extra_args: ['--variant', 'high'] };
+      const levelA = new OpenCodeProvider('a/b', config);
+      const levelB = new OpenCodeProvider('a/b', config);
+      let extractionArgs = null;
+      vi.spyOn(levelA, 'extractJSONWithLLM').mockImplementation(async () => {
+        extractionArgs = levelA.getExtractionConfig('a/b').args;
+        return { success: true, data: { suggestions: [] } };
+      });
+
+      const a = levelA.execute('one', {});
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(1));
+      const b = levelB.execute('two', {}).then(() => null, (err) => err);
+      await vi.waitFor(() => expect(runCalls()).toHaveLength(2));
+
+      // Level B fails first: the process-wide version record is dropped.
+      runB.emit('close', 1);
+      await b;
+      expect(levelA.getKnownCliVersion()).toBeNull();
+
+      // Level A answers in prose, so it falls back to LLM extraction.
+      runA.stdout.emit('data', JSON.stringify({ type: 'text', part: { type: 'text', text: 'not json' } }) + '\n');
+      runA.emit('close', 0);
+      await a;
+
+      expect(extractionArgs).toEqual(['run', '--model', 'a/b#high', '--format', 'json', '--standalone', '--archived']);
+    });
+
+    it('the version probe runs with the provider env', async () => {
+      mockSpawn.mockImplementationOnce(() => versionChild('opencode v2.4.3\n'));
+      const provider = new OpenCodeProvider('a/b', { env: { OPENCODE_WRAPPER_TOKEN: 'x' } });
+
+      await provider.testAvailability(5000);
+
+      const [, args, options] = mockSpawn.mock.calls[0];
+      expect(args).toEqual(['--version']);
+      expect(options.env.OPENCODE_WRAPPER_TOKEN).toBe('x');
+    });
+
     it('a command that prints no version is not re-probed on every run', async () => {
       const runs = [createChild(), createChild()];
       mockSpawn
