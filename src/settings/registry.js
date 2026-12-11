@@ -28,6 +28,11 @@
  *     parseEnv:       (optional) raw env string => value, or null when the value's
  *                     consumer ignores it (attribution then falls through to the
  *                     files); without it the value is coerced by `type`
+ *     parseFile:      (optional) value from the highest config file that sets it =>
+ *                     value, or null when the value's consumer ignores it (the
+ *                     page then shows the default, which is what is used:
+ *                     files merge before the consumer reads them, so a lower
+ *                     file's value does not apply either)
  *     sensitive:      mask the value in API/UI (return "configured" only)
  *     badge:          optional 'new' | 'beta' pill for the UI (null default)
  *   }
@@ -43,7 +48,7 @@
  * ChatPanel spinner, theme toggle).
  */
 
-const { MAX_LEVEL_TIMEOUT_MS, parseLevelTimeoutEnv } = require('../ai/level-timeout');
+const { MAX_LEVEL_TIMEOUT_MS, parseLevelTimeoutEnv, parseLevelTimeoutConfigValue } = require('../ai/level-timeout');
 
 const REGISTRY = [
   // ---- General -----------------------------------------------------------
@@ -152,7 +157,8 @@ const REGISTRY = [
     editable: true,
     restartRequired: true,
     envVar: 'PAIR_REVIEW_LEVEL_TIMEOUT_MS',
-    parseEnv: parseLevelTimeoutEnv
+    parseEnv: parseLevelTimeoutEnv,
+    parseFile: parseLevelTimeoutConfigValue
   },
 
   // ---- Summaries ---------------------------------------------------------

@@ -65,6 +65,19 @@ function levelTimeoutFromEnv(env = process.env) {
 }
 
 /**
+ * Parse a `level_timeout_ms` value from a config file, without a warning.
+ * Also the registry entry's `parseFile`, so the settings page shows the value
+ * used.
+ * @param {*} value
+ * @returns {number|null} The value (0: the provider's own timeout), or null
+ *   when it is not a whole number (a JSON number, not a string) from 0 to
+ *   MAX_LEVEL_TIMEOUT_MS
+ */
+function parseLevelTimeoutConfigValue(value) {
+  return value === 0 || isValidMs(value) ? value : null;
+}
+
+/**
  * Read a `level_timeout_ms` config value.
  * @param {*} value
  * @param {string} source - Where the value came from, for the warning
@@ -72,8 +85,9 @@ function levelTimeoutFromEnv(env = process.env) {
  *   meaning the provider's own timeout) or invalid (with a warning).
  */
 function levelTimeoutFromConfigValue(value, source) {
-  if (value === undefined || value === null || value === 0) return null;
-  if (isValidMs(value)) return value;
+  if (value === undefined || value === null) return null;
+  const ms = parseLevelTimeoutConfigValue(value);
+  if (ms !== null) return ms === 0 ? null : ms;
   warnIgnored(source, JSON.stringify(value));
   return null;
 }
@@ -128,6 +142,7 @@ module.exports = {
   LEVEL_TIMEOUT_ENV,
   MAX_LEVEL_TIMEOUT_MS,
   parseLevelTimeoutEnv,
+  parseLevelTimeoutConfigValue,
   levelTimeoutFromEnv,
   resolveLevelTimeoutMs,
   applyLevelTimeoutConfig,

@@ -133,6 +133,13 @@ describe('controlHtml — control by type', () => {
     expect(html).toContain('type="number"');
     expect(html).toContain('value="50"');
     expect(html).toContain('min="0"');
+    expect(html).not.toContain('max=');
+  });
+
+  it('integer with a max renders it on the number input', () => {
+    const page = createPage();
+    const html = page.controlHtml(baseSetting({ key: 'level_timeout_ms', type: 'integer', value: 0, max: 86400000 }));
+    expect(html).toContain('max="86400000"');
   });
 
   it('integer with null value renders an empty field (not "null")', () => {

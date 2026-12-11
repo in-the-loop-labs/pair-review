@@ -834,10 +834,10 @@ Each AI call of an analysis is stopped when it runs past its timeout. In a Singl
 ```
 
 ```bash
-PAIR_REVIEW_LEVEL_TIMEOUT_MS=3600000 pair-review 123 --ai-draft --no-server
+PAIR_REVIEW_LEVEL_TIMEOUT_MS=3600000 pair-review 123 --headless --no-server
 ```
 
-The usual [precedence](#global-settings-page) picks between them: an in-app setting, then the environment variable, then the config files; a key declared `final` takes the config files' value only. pair-review reads it once at startup, so a change applies on the next start, and a value that is not a whole number in that range is ignored with a warning, as if it were not set. The setting applies in the process that runs the analysis: a run that pair-review hands to an already-running server (single-port mode) uses that server's setting, while a headless run with `--no-server` or `--use-checkout` uses its own.
+The usual [precedence](#global-settings-page) picks between them: an in-app setting, then the environment variable, then the config files; a key declared `final` takes the config files' value only. pair-review reads it once at startup, so a change applies on the next start. A value that is not a whole number in that range is ignored with a warning, and the settings page shows what applies instead: in the environment variable it counts as unset; in a config file it gives the provider's timeout, even if a lower config file sets a valid value (the files merge first, so the highest one that sets the key decides). The setting applies in the process that runs the analysis: a run that pair-review hands to an already-running server (single-port mode) uses that server's setting, while a headless run with `--no-server` or `--use-checkout` uses its own.
 
 `level_timeout_ms` does not apply to a Review Council or Advanced analysis: each reviewer and each consolidation step keep the timeout set on them in the council (a reviewer defaults to its provider's own timeout). An executable provider keeps its own `timeout` too.
 

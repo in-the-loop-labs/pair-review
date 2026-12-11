@@ -155,13 +155,16 @@ describe('level_timeout_ms setting', () => {
       ];
     }
 
-    function bothViews({ cfg = {}, app, env } = {}) {
+    function bothViews({ cfg = {}, cfgLocal = {}, app, env } = {}) {
       if (env !== undefined) vi.stubEnv(ENV, env);
       if (app !== undefined) new GlobalSettingsRepository(db).set('level_timeout_ms', app);
+      const fileLayers = layers(cfg);
+      fileLayers[3].data = cfgLocal;
       const svc = new GlobalSettingsService({
         db,
-        baseConfig: { ...DEFAULT_CONFIG, ...cfg },
-        layers: layers(cfg)
+        // The files merge as loadConfig() merges them: the higher file wins.
+        baseConfig: { ...DEFAULT_CONFIG, ...cfg, ...cfgLocal },
+        layers: fileLayers
       });
       const shown = svc.resolve('level_timeout_ms');
       const used = resolveLevelTimeoutMs(svc.buildEffectiveConfig(), process.env);
@@ -198,6 +201,32 @@ describe('level_timeout_ms setting', () => {
       const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, env: '0' });
       expect(shown).toEqual({ value: 0, source: 'env' });
       expect(used).toBeNull();
+    });
+
+    for (const value of ['3600000', -1, 86400001, null]) {
+      it(`with a rejected config-file value ${JSON.stringify(value)}`, () => {
+        const { shown, used } = bothViews({ cfg: { level_timeout_ms: value } });
+        expect(shown).toEqual({ value: 0, source: 'default' });
+        expect(used).toBeNull();
+      });
+    }
+
+    it('with a rejected value in a higher config file over a valid lower one', () => {
+      const { shown, used } = bothViews({ cfg: { level_timeout_ms: 1800000 }, cfgLocal: { level_timeout_ms: '3600000' } });
+      expect(shown).toEqual({ value: 0, source: 'default' });
+      expect(used).toBeNull();
+    });
+
+    it('with a rejected config-file value for a final key', () => {
+      const { shown, used } = bothViews({ cfg: { level_timeout_ms: -1, final: ['level_timeout_ms'] }, env: '3600000' });
+      expect(shown).toEqual({ value: 0, source: 'default' });
+      expect(used).toBeNull();
+    });
+
+    it('sends the max to the page', () => {
+      const svc = new GlobalSettingsService({ db, baseConfig: { ...DEFAULT_CONFIG }, layers: layers({}) });
+      expect(svc.describe().find((d) => d.key === 'level_timeout_ms').max).toBe(MAX_LEVEL_TIMEOUT_MS);
+      expect(svc.describe().find((d) => d.key === 'worktree_retention_days').max).toBeNull();
     });
 
     it('with a rejected environment value and nothing else set', () => {
