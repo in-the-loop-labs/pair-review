@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.6.1
+
+### Patch Changes
+
+- ae4eabb: Set the timeout of each AI call of a single-model analysis (each level and the consolidation) with the new `level_timeout_ms` setting, in milliseconds up to a day: in config, in the AI Defaults section of the settings page, or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable. Until now these calls always got the provider's own timeout (15 minutes for Pi and OMP, 10 for the other built-in providers), so a slow headless run had no way to give a level longer. `0`, the default, keeps the provider's timeout. An in-app setting outranks the environment variable, which outranks the config files, and the value applies on the next start. Council reviewers and consolidations keep the timeouts set in the council, and executable providers keep their own.
+- 4f1b787: The OpenCode provider now works with OpenCode 2 as well as OpenCode 1. It reads `opencode --version` and builds the `opencode run` arguments for that version. On OpenCode 2 the reasoning effort goes in the model string (`provider/model#high`), and a configured `--variant high` is moved there; on OpenCode 1 a `#high` model id is sent as `--variant high`. OpenCode 2 runs also get `--standalone` (a private server that sees the provider's `env`) and `--archived` (keeps review sessions out of the session list), unless `extra_args` already chooses a server. When OpenCode 2 exits with an error, the error message it prints on stdout is now included in the failure. OpenCode (ACP) chat now sets its model on OpenCode 2, whose `opencode acp` has no `session/set_model`: when an agent answers that method with "Method not found", the model is set through the session's model config option instead. OpenCode chat sends a `provider/model#variant` model id as `provider/model/variant`, the form `opencode acp` takes.
+
 ## 5.6.0
 
 ### Minor Changes
