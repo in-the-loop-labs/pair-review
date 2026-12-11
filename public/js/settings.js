@@ -425,7 +425,8 @@ class SettingsPage {
 
     if (type === 'integer') {
       const val = setting.value == null ? '' : String(setting.value);
-      return `<input type="number" class="settings-input settings-input--number" data-role="control" min="0" step="1" value="${this.escapeHtml(val)}"${disabled}>`;
+      const max = setting.max == null ? '' : ` max="${this.escapeHtml(String(setting.max))}"`;
+      return `<input type="number" class="settings-input settings-input--number" data-role="control" min="0"${max} step="1" value="${this.escapeHtml(val)}"${disabled}>`;
     }
 
     if (type === 'enum') {

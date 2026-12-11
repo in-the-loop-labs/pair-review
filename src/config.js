@@ -74,6 +74,7 @@ const DEFAULT_CONFIG = {
   theme: "light",
   default_provider: "claude",  // AI provider: 'claude', 'antigravity', 'codex', 'copilot', 'opencode', 'cursor-agent', 'pi', 'omp', 'muse'
   default_model: "opus-5.5-high",  // Model within the provider (e.g., 'opus-5.5-high' for Claude, 'gemini-3.8-flash-high' for Antigravity)
+  level_timeout_ms: 0,  // Timeout (ms, up to a day) of each AI call of a single-model analysis: each level and the consolidation. 0 = the provider's own timeout. An in-app setting, then PAIR_REVIEW_LEVEL_TIMEOUT_MS, override it; council voices and executable providers keep their own
   tours: {
     enabled: false,            // When true, the guided-tour feature is available (toolbar button visible, etc.)
     auto_generate: true,       // When true, a tour generation job is kicked off automatically on review load
