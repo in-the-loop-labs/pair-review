@@ -2031,9 +2031,9 @@ describe('Analyzer timeout threading (source verification)', () => {
   });
 
   it('analyzeAllLevels should extract timeout from options and pass it to level analyzers', () => {
-    // Check that analyzeAllLevels reads options.timeout with provider fallback
+    // Check that analyzeAllLevels reads options.timeout, then the level timeout, with provider fallback
     const allLevelsMatch = analyzerSource.match(
-      /async analyzeAllLevels[^{]*\{[\s\S]*?const executionTimeout = options\.timeout \|\| providerTimeout \|\| 600000/
+      /async analyzeAllLevels[^{]*\{[\s\S]*?const executionTimeout = options\.timeout \|\| levelTimeout \|\| providerTimeout \|\| 600000/
     );
     expect(allLevelsMatch).not.toBeNull();
 

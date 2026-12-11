@@ -310,20 +310,27 @@ class GlobalSettingsService {
       return { value: overrides[key], source: 'app' };
     }
 
-    // 2. Env var (registry-declared; skipped for final keys). Empty string counts as unset.
+    // 2. Env var (registry-declared; skipped for final keys). Empty string counts as unset,
+    //    and so does a value the entry's parseEnv rejects (its consumer ignores it too).
     if (!isFinal && entry.envVar) {
       const raw = process.env[entry.envVar];
       if (raw !== undefined && raw !== '') {
-        return { value: coerceEnvValue(entry, raw), source: 'env' };
+        const value = entry.parseEnv ? entry.parseEnv(raw) : coerceEnvValue(entry, raw);
+        if (value !== null) return { value, source: 'env' };
       }
     }
 
     // 3. File layers, highest precedence first (own-property presence, not
-    //    truthiness, so false/0/'' still attribute correctly).
+    //    truthiness, so false/0/'' still attribute correctly). A value the
+    //    entry's parseFile rejects gives the default, as its consumer uses it:
+    //    the files merge before it reads them, so a lower file does not apply.
     for (const layerName of FILE_LAYER_ORDER) {
       const data = this.layersByName[layerName];
       if (data && hasPath(data, key)) {
-        return { value: getPath(data, key), source: layerName };
+        const raw = getPath(data, key);
+        const value = entry.parseFile ? entry.parseFile(raw) : raw;
+        if (value === null && entry.parseFile) break;
+        return { value, source: layerName };
       }
     }
 
@@ -380,6 +387,7 @@ class GlobalSettingsService {
       group: entry.group,
       type: entry.type,
       values: entry.values || null,
+      max: entry.max ?? null,
       default: entry.default,
       editable: Boolean(entry.editable),
       restartRequired: Boolean(entry.restartRequired),

@@ -1,5 +1,6 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 const { createProvider, getProviderClass } = require('./index');
+const { getLevelTimeoutMs } = require('./level-timeout');
 const os = require('os');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
@@ -452,16 +453,21 @@ class Analyzer {
    * @param {Object} [options.excludePrevious] - { github: bool, feedback: bool } for dedup
    * @param {number} [options.serverPort] - Server port for dedup API calls
    * @param {Object} [options.githubClient] - GitHubClient used to pre-fetch existing PR review comments for dedup (PR mode only)
+   * @param {number} [options.timeout] - Timeout (ms) of each level's call and the consolidation call; when unset,
+   *   the level timeout (src/ai/level-timeout.js; not for an executable provider), then the provider's default, then 10 minutes
    * @returns {Promise<Object>} Analysis results
    */
   async analyzeAllLevels(prId, worktreePath, prMetadata, progressCallback = null, instructions = null, changedFiles = null, options = {}) {
     const runId = options.runId || uuidv4();
     const { analysisId, skipRunCreation, skipLevel3, reviewerNum, excludePrevious, serverPort, githubClient } = options;
     const logPrefix = options.logPrefix || '';
-    // Respect provider-configured timeout (e.g. Pi's 15 min, executable providers)
+    // The caller's timeout (a council voice's), then level_timeout_ms /
+    // PAIR_REVIEW_LEVEL_TIMEOUT_MS, then the provider's own (e.g. Pi's 15 min).
+    // An executable provider keeps its own timeout.
     const ProviderClass = getProviderClass(this.provider);
     const providerTimeout = ProviderClass?.defaultTimeout;
-    const executionTimeout = options.timeout || providerTimeout || 600000; // Default 10 minutes
+    const levelTimeout = ProviderClass?.isExecutable ? null : getLevelTimeoutMs();
+    const executionTimeout = options.timeout || levelTimeout || providerTimeout || 600000; // Default 10 minutes
 
     // Resolve enabledLevels: prefer explicit option, fall back to skipLevel3 compat
     const enabledLevels = options.enabledLevels
