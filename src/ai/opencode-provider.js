@@ -7,13 +7,21 @@
  *
  * OpenCode outputs JSONL with 'text' parts containing the response.
  *
+ * OpenCode 1 and OpenCode 2 differ in their `run` flags, so the provider reads
+ * the CLI's major version from `--version` and builds the args for it (see
+ * buildOpenCodeArgs). The JSONL events this provider reads have the same
+ * shape in both: `text` (part.text), `step_start`/`step_finish`, `tool_use`
+ * (part.tool, part.state.input). `error` carries error.message on OpenCode 2
+ * and error.data.message on OpenCode 1. OpenCode 2 adds `retry`,
+ * `background_wait` and (with --thinking) `reasoning`, which are only logged.
+ *
  * NOTE: OpenCode has no built-in models configured. Models must be
  * specified via config.providers.opencode.models in ~/.pair-review/config.json
  */
 
 const path = require('path');
 const { spawn } = require('child_process');
-const { AIProvider, registerProvider, quoteShellArgs } = require('./provider');
+const { AIProvider, registerProvider, quoteShellArgs, secondsToTimeoutMs } = require('./provider');
 const logger = require('../utils/logger');
 const { extractJSON } = require('../utils/json-extractor');
 const { CancellationError, isAnalysisCancelled } = require('../routes/shared');
@@ -37,6 +45,143 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  *   }
  */
 const OPENCODE_MODELS = [];
+
+/**
+ * CLI versions read from `--version`, per resolved command string. Filled by
+ * testAvailability (which already runs `--version`) and by the first execute()
+ * that finds none; testAvailability overwrites the entry on every probe, so a
+ * re-check after an upgrade picks up the new version, and a run that exits
+ * non-zero drops the entry, so the run after it reads the version again. A command that exits 0
+ * but prints no version (a wrapper, say) is recorded as `{major: null}`, so
+ * runs don't re-probe it; a probe that fails (non-zero exit, timeout, spawn
+ * error) records nothing, so the next run probes again.
+ * @type {Map<string, {major: number|null, raw: string|null}>}
+ */
+const cliVersions = new Map();
+
+/**
+ * In-flight version probes per command, so analysis levels starting together
+ * share one `--version` spawn.
+ * @type {Map<string, Promise<{major: number, raw: string}|null>>}
+ */
+const pendingVersionProbes = new Map();
+
+/**
+ * Read the version from `opencode --version` output.
+ * OpenCode 1 prints `1.19.5`; OpenCode 2 prints `opencode v2.4.3`.
+ *
+ * @param {string} output - stdout of `--version`
+ * @returns {{major: number, raw: string}|null} null when no version is found
+ */
+function parseOpenCodeVersion(output) {
+  const match = /(?:^|[\s v])(\d+)\.(\d+)\.(\d+)/.exec(String(output || ''));
+  if (!match) return null;
+  return { major: Number(match[1]), raw: `${match[1]}.${match[2]}.${match[3]}` };
+}
+
+/**
+ * Find a flag's value in an args array (`--flag value` or `--flag=value`).
+ * @param {string[]} args
+ * @param {string} flag - e.g. '--variant'
+ * @returns {{value: string|undefined, rest: string[]}} the last value given,
+ *   and the args with every occurrence of the flag (and its value) removed
+ */
+function takeFlag(args, flag) {
+  const rest = [];
+  let value;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === flag) {
+      if (i + 1 < args.length) value = args[i + 1];
+      i++;
+    } else if (typeof arg === 'string' && arg.startsWith(`${flag}=`)) {
+      value = arg.slice(flag.length + 1);
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { value, rest };
+}
+
+function hasFlag(args, flag) {
+  return args.some(arg => arg === flag || (typeof arg === 'string' && arg.startsWith(`${flag}=`)));
+}
+
+/**
+ * Build `opencode run` args for the installed CLI's major version.
+ *
+ * - OpenCode 2 has no `--variant`: the effort goes in the model string,
+ *   `provider/model#variant`. A `--variant X` in extra_args is moved there
+ *   (a model id that already has a `#variant` keeps it). Each run also gets
+ *   `--standalone`, a private server that sees this run's env (the shared
+ *   background service keeps the env and config of whatever launch started
+ *   it), unless extra_args already pick a server with `--standalone` or
+ *   `--server`; and `--archived`, which keeps review sessions out of the
+ *   user's session list.
+ * - OpenCode 1 has no `#variant` syntax: a model id `provider/model#X` is sent
+ *   as `--model provider/model --variant X`, unless extra_args already set
+ *   `--variant`.
+ * - Unknown version (no `--version` output could be read): the args are sent
+ *   exactly as configured.
+ *
+ * @param {Object} input
+ * @param {string} input.model - Model id from config
+ * @param {string[]} [input.extraArgs] - Provider extra_args then model extra_args
+ * @param {number|null} [input.major] - CLI major version, or null if unknown
+ * @returns {string[]} Args for the CLI (prompt goes on stdin)
+ */
+function buildOpenCodeArgs({ model, extraArgs = [], major = null }) {
+  let cliModel = model;
+  let args = [...extraArgs];
+  const defaults = [];
+
+  if (major >= 2) {
+    const { value: variant, rest } = takeFlag(args, '--variant');
+    args = rest;
+    if (variant && !cliModel.includes('#')) {
+      cliModel = `${cliModel}#${variant}`;
+    }
+    if (!hasFlag(args, '--standalone') && !hasFlag(args, '--server')) defaults.push('--standalone');
+    if (!hasFlag(args, '--archived')) defaults.push('--archived');
+  } else if (major === 1) {
+    const hash = cliModel.lastIndexOf('#');
+    if (hash > 0) {
+      const variant = cliModel.slice(hash + 1);
+      cliModel = cliModel.slice(0, hash);
+      if (variant && !hasFlag(args, '--variant')) args.push('--variant', variant);
+    }
+  }
+
+  return ['run', '--model', cliModel, '--format', 'json', ...defaults, ...args];
+}
+
+/**
+ * The message of an `error` event in OpenCode's JSONL output. OpenCode 2
+ * reports a failed run this way on stdout (exit code 1, nothing on stderr):
+ * `{"type":"error","error":{"type":"unknown","message":"..."}}`.
+ * OpenCode 1 nests it as `error.data.message`.
+ *
+ * @param {string} stdout - Raw JSONL stdout
+ * @returns {string} The messages joined with '; ', or '' when there are none
+ */
+function extractOpenCodeErrors(stdout) {
+  const messages = [];
+  for (const line of String(stdout || '').split('\n')) {
+    if (!line.includes('"error"')) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event?.type !== 'error') continue;
+      const err = event.error;
+      const message = typeof err === 'string'
+        ? err
+        : err?.message || err?.data?.message || err?.name;
+      if (message) messages.push(message);
+    } catch {
+      // Not JSON; ignore.
+    }
+  }
+  return messages.join('; ');
+}
 
 class OpenCodeProvider extends AIProvider {
   /**
@@ -72,14 +217,11 @@ class OpenCodeProvider extends AIProvider {
     // 1. Prompt engineering: Analysis prompts instruct AI to only read, never modify
     // 2. Worktree isolation: Analysis runs in a git worktree, limiting blast radius
     //
-    // opencode run --model <model> --format json <prompt>
-    // The prompt is passed as the final positional argument
-
-    // Build args: base args + provider extra_args + model extra_args
-    const baseArgs = ['run', '--model', model, '--format', 'json'];
-    const providerArgs = configOverrides.extra_args || [];
+    // opencode run --model <model> --format json   (prompt on stdin)
+    // The exact args depend on the CLI's major version; execute() resolves it
+    // and rebuilds them with buildArgsForModel(). baseArgs below are the args
+    // as configured (no version known yet).
     const modelConfig = configOverrides.models?.find(m => m.id === model);
-    const modelArgs = modelConfig?.extra_args || [];
 
     // Merge env: provider env + model env
     this.extraEnv = {
@@ -87,12 +229,63 @@ class OpenCodeProvider extends AIProvider {
       ...(modelConfig?.env || {})
     };
 
-    // Store base command and args (prompt added in execute)
-    this.opencodeCmd = opencodeCmd;
-    this.baseArgs = [...baseArgs, ...providerArgs, ...modelArgs];
-
     // Store config overrides for getExtractionConfig to use
     this.configOverrides = configOverrides;
+
+    // Store base command and args (prompt goes on stdin in execute)
+    this.opencodeCmd = opencodeCmd;
+    this.baseArgs = this.buildArgsForModel(model, null);
+  }
+
+  /**
+   * The CLI's version as last read for this command, or null if never read.
+   * `major` is null when the command ran but printed no version.
+   * @returns {{major: number|null, raw: string|null}|null}
+   */
+  getKnownCliVersion() {
+    return cliVersions.get(this.opencodeCmd) || null;
+  }
+
+  /**
+   * Resolve the CLI's version, probing `--version` when none is known.
+   * Concurrent callers share one probe. Never rejects: a failed probe gives
+   * null, and the args are then sent as configured.
+   * @returns {Promise<{major: number|null, raw: string|null}|null>}
+   */
+  async resolveCliVersion() {
+    const known = this.getKnownCliVersion();
+    if (known) return known;
+    const cmd = this.opencodeCmd;
+    let probe = pendingVersionProbes.get(cmd);
+    if (!probe) {
+      const timeoutMs = secondsToTimeoutMs(this.configOverrides?.availability_timeout_seconds);
+      probe = this._runVersionProbe(timeoutMs)
+        .then(({ available, stdout }) => {
+          if (!available) {
+            logger.warn(`OpenCode: \`${cmd} --version\` failed; sending args as configured`);
+            return null;
+          }
+          return this._recordVersion(stdout);
+        })
+        .catch(() => null)
+        .finally(() => pendingVersionProbes.delete(cmd));
+      pendingVersionProbes.set(cmd, probe);
+    }
+    return probe;
+  }
+
+  /**
+   * Record the version in `--version` output for this command.
+   * @param {string} stdout
+   * @returns {{major: number|null, raw: string|null}} what was recorded
+   */
+  _recordVersion(stdout) {
+    const version = parseOpenCodeVersion(stdout) || { major: null, raw: null };
+    if (version.major === null) {
+      logger.warn(`OpenCode: no version in \`${this.opencodeCmd} --version\` output; sending args as configured`);
+    }
+    cliVersions.set(this.opencodeCmd, version);
+    return version;
   }
 
   /**
@@ -102,11 +295,26 @@ class OpenCodeProvider extends AIProvider {
    * @returns {Promise<Object>} Parsed response or error
    */
   async execute(prompt, options = {}) {
+    const { level = 'unknown', analysisId, logPrefix, abortSignal } = options;
+    const version = await this.resolveCliVersion();
+    // Nothing is spawned or registered yet, so a cancel that landed during the
+    // version probe has nothing to kill: honour it here.
+    if (abortSignal?.aborted) {
+      throw makeAbortError(`${logPrefix || `[Level ${level}]`} Cancelled by user`);
+    }
+    if (analysisId && isAnalysisCancelled(analysisId)) {
+      throw new CancellationError(`${logPrefix || `[Level ${level}]`} Analysis cancelled by user`);
+    }
+    // Held on the instance for this run's extraction fallback (getExtractionConfig).
+    this._runVersion = version;
+    const runArgs = this.buildArgsForModel(this.model, version?.major ?? null);
+    const versionLabel = version?.raw ? ` ${version.raw}` : '';
+
     return new Promise((resolve, reject) => {
-      const { cwd = process.cwd(), timeout = 300000, level = 'unknown', analysisId, registerProcess, onStreamEvent, logPrefix, abortSignal } = options;
+      const { cwd = process.cwd(), timeout = 300000, registerProcess, onStreamEvent } = options;
 
       const levelPrefix = logPrefix || `[Level ${level}]`;
-      logger.info(`${levelPrefix} Executing OpenCode CLI...`);
+      logger.info(`${levelPrefix} Executing OpenCode CLI${versionLabel}...`);
       logger.info(`${levelPrefix} Writing prompt via stdin: ${prompt.length} bytes`);
 
       // Use stdin for prompt instead of CLI argument (avoids shell escaping issues)
@@ -115,11 +323,11 @@ class OpenCodeProvider extends AIProvider {
       let fullArgs;
 
       if (this.useShell) {
-        fullCommand = `${this.opencodeCmd} ${quoteShellArgs(this.baseArgs).join(' ')}`;
+        fullCommand = `${this.opencodeCmd} ${quoteShellArgs(runArgs).join(' ')}`;
         fullArgs = [];
       } else {
         fullCommand = this.opencodeCmd;
-        fullArgs = [...this.baseArgs];
+        fullArgs = [...runArgs];
       }
 
       const opencode = spawn(fullCommand, fullArgs, {
@@ -239,8 +447,16 @@ class OpenCodeProvider extends AIProvider {
         }
 
         if (code !== 0) {
-          logger.error(`${levelPrefix} OpenCode CLI exited with code ${code}`);
-          settle(reject, new Error(`${levelPrefix} OpenCode CLI exited with code ${code}: ${stderr}`));
+          // OpenCode 2 reports a failed run as an `error` event on stdout and
+          // leaves stderr empty, so name both.
+          const eventErrors = extractOpenCodeErrors(stdout);
+          const detail = [stderr.trim(), eventErrors].filter(Boolean).join('; ');
+          // The CLI may have been upgraded (or downgraded) since its version
+          // was read, and the args built for the old one are a likely cause:
+          // forget it, so the next run reads the version again.
+          cliVersions.delete(this.opencodeCmd);
+          logger.error(`${levelPrefix} OpenCode CLI exited with code ${code}${eventErrors ? `: ${eventErrors}` : ''}`);
+          settle(reject, new Error(`${levelPrefix} OpenCode CLI exited with code ${code}: ${detail}`));
           return;
         }
 
@@ -443,6 +659,29 @@ class OpenCodeProvider extends AIProvider {
           break;
         }
 
+        case 'reasoning': {
+          // Only emitted when --thinking is passed.
+          const text = event.part?.text || '';
+          if (text.trim()) {
+            const preview = text.length > 60 ? text.substring(0, 60) + '...' : text;
+            logger.streamDebug(`${levelPrefix} [#${lineNum}] reasoning: ${preview.replace(/\n/g, '\\n')}`);
+          }
+          break;
+        }
+
+        case 'error': {
+          const message = extractOpenCodeErrors(line) || 'unknown error';
+          logger.streamDebug(`${levelPrefix} [#${lineNum}] error: ${message}`);
+          break;
+        }
+
+        case 'retry': {
+          // OpenCode 2: { attempt, nextRetryAt, error: { message } }
+          const message = event.error?.message || '';
+          logger.streamDebug(`${levelPrefix} [#${lineNum}] retry (attempt ${event.attempt ?? '?'})${message ? `: ${message}` : ''}`);
+          break;
+        }
+
         case 'tool_result': {
           // Enhanced tool result logging with status/preview
           const part = event.part || {};
@@ -562,18 +801,18 @@ class OpenCodeProvider extends AIProvider {
    * This ensures consistent arg construction for both execute() and getExtractionConfig().
    *
    * @param {string} model - The model identifier to use
+   * @param {number|null} [major=null] - CLI major version; null sends the args
+   *   as configured
    * @returns {string[]} Complete args array for the CLI
    */
-  buildArgsForModel(model) {
-    // Base args for opencode run
-    const baseArgs = ['run', '--model', model, '--format', 'json'];
+  buildArgsForModel(model, major = null) {
     // Provider-level extra_args (from configOverrides)
     const providerArgs = this.configOverrides?.extra_args || [];
     // Model-specific extra_args (from the model config for the given model)
     const modelConfig = this.configOverrides?.models?.find(m => m.id === model);
     const modelArgs = modelConfig?.extra_args || [];
 
-    return [...baseArgs, ...providerArgs, ...modelArgs];
+    return buildOpenCodeArgs({ model, extraArgs: [...providerArgs, ...modelArgs], major });
   }
 
   /**
@@ -603,8 +842,13 @@ class OpenCodeProvider extends AIProvider {
     const opencodeCmd = this.opencodeCmd;
     const useShell = this.useShell;
 
-    // Build args consistently using the shared method, applying provider and model extra_args
-    const args = this.buildArgsForModel(model);
+    // Build args consistently using the shared method, applying provider and model extra_args.
+    // Extraction runs inside execute(), after it resolved the CLI version: use
+    // that run's version, held on this instance. The process-wide record can be
+    // dropped meanwhile by another instance's failed run (levels run at once).
+    // Outside a run, fall back to the recorded version.
+    const version = this._runVersion !== undefined ? this._runVersion : this.getKnownCliVersion();
+    const args = this.buildArgsForModel(model, version?.major ?? null);
     const env = this._resolveEnvForModel(model);
 
     // For extraction, we pass the prompt via stdin
@@ -630,11 +874,28 @@ class OpenCodeProvider extends AIProvider {
   /**
    * Test if OpenCode CLI is available
    * Uses the command configured in the instance (respects ENV > config > default precedence)
+   * Also records the CLI version it prints, which execute() builds args for
+   * (replacing any recorded before, so a re-check sees an upgrade).
    * @param {number} [timeoutMs=10000] - Timeout in milliseconds for the probe.
    *   Production passes the per-provider resolved value; the default is only hit by tests.
    * @returns {Promise<boolean>}
    */
   async testAvailability(timeoutMs = 10000) {
+    const { available, stdout } = await this._runVersionProbe(timeoutMs);
+    if (available) {
+      logger.info(`OpenCode CLI available: ${stdout.trim()}`);
+      this._recordVersion(stdout);
+    }
+    return available;
+  }
+
+  /**
+   * Run `<command> --version`, bounded by timeoutMs.
+   * @param {number} timeoutMs
+   * @returns {Promise<{available: boolean, stdout: string}>} available is true
+   *   when the command exited 0. Never rejects.
+   */
+  _runVersionProbe(timeoutMs) {
     return new Promise((resolve) => {
       // For availability test, we just need to check --version
       // Use the already-resolved command from the constructor (this.opencodeCmd)
@@ -648,8 +909,11 @@ class OpenCodeProvider extends AIProvider {
       logger.debug(`OpenCode availability check: ${fullCmd}`);
 
       const opencode = spawn(command, args, {
+        // Same provider env as the run, so a wrapper command whose --version
+        // needs one of those variables reads the version the run will use.
         env: {
           ...process.env,
+          ...(this.configOverrides?.env || {}),
           PATH: `${BIN_DIR}:${process.env.PATH}`
         },
         shell: useShell
@@ -667,7 +931,7 @@ class OpenCodeProvider extends AIProvider {
         // Not `shell: useShell`: the probe spawn is not `detached`, so
         // group-kill would ESRCH and leave the child running.
         killChildSafely(opencode, { logPrefix: '[availability]' });
-        resolve(false);
+        resolve({ available: false, stdout });
       }, timeoutMs);
 
       opencode.stdout.on('data', (data) => {
@@ -679,11 +943,10 @@ class OpenCodeProvider extends AIProvider {
         settled = true;
         clearTimeout(availabilityTimeout);
         if (code === 0) {
-          logger.info(`OpenCode CLI available: ${stdout.trim()}`);
-          resolve(true);
+          resolve({ available: true, stdout });
         } else {
           logger.warn('OpenCode CLI not available or returned unexpected output');
-          resolve(false);
+          resolve({ available: false, stdout });
         }
       });
 
@@ -692,7 +955,7 @@ class OpenCodeProvider extends AIProvider {
         settled = true;
         clearTimeout(availabilityTimeout);
         logger.warn(`OpenCode CLI not available: ${error.message}`);
-        resolve(false);
+        resolve({ available: false, stdout });
       });
     });
   }
@@ -719,3 +982,11 @@ class OpenCodeProvider extends AIProvider {
 registerProvider('opencode', OpenCodeProvider);
 
 module.exports = OpenCodeProvider;
+module.exports.buildOpenCodeArgs = buildOpenCodeArgs;
+module.exports.parseOpenCodeVersion = parseOpenCodeVersion;
+module.exports.extractOpenCodeErrors = extractOpenCodeErrors;
+// Test-only: forget every recorded CLI version.
+module.exports._resetCliVersions = () => {
+  cliVersions.clear();
+  pendingVersionProbes.clear();
+};

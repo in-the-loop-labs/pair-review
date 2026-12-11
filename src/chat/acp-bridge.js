@@ -24,6 +24,25 @@ async function loadAcp() {
   return _acpModule;
 }
 
+// JSON-RPC "Method not found". The ACP SDK rejects a request with the raw
+// `{ code, message, data }` error object the agent sent.
+const METHOD_NOT_FOUND = -32601;
+
+/**
+ * The session's model selector among the ACP config options an agent returned
+ * from session/new or session/load: the `select` option in the `model`
+ * category (by id `model` if none declares the category).
+ * @param {Array<Object>|undefined} configOptions
+ * @returns {Object|null}
+ */
+function findModelConfigOption(configOptions) {
+  if (!Array.isArray(configOptions)) return null;
+  const selects = configOptions.filter(option => option && option.type === 'select' && typeof option.id === 'string');
+  return selects.find(option => option.category === 'model')
+    || selects.find(option => option.id === 'model')
+    || null;
+}
+
 // Default dependencies (overridable for testing)
 const defaults = {
   spawn,
@@ -43,7 +62,8 @@ class AcpBridge extends EventEmitter {
    * @param {Object} [options.env] - Extra env vars for subprocess
    * @param {boolean} [options.useShell] - Use shell mode for multi-word commands
    * @param {string[]} [options.extraArgs] - Model-level catalog args. ACP has no argv
-   *   model surface (the model goes through `unstable_setSessionModel`), so these are
+   *   model surface (the model goes through `unstable_setSessionModel`, or the
+   *   session's `model` config option for agents without it), so these are
    *   accepted and ignored with a debug log rather than silently dropped.
    * @param {string} [options.resumeSessionId] - ACP session ID to resume via loadSession
    * @param {Object} [options._deps] - Dependency injection for testing
@@ -58,6 +78,9 @@ class AcpBridge extends EventEmitter {
     this.env = options.env || {};
     this.useShell = options.useShell || false;
     this.resumeSessionId = options.resumeSessionId || null;
+    // Config options the agent returned for the session (session/new or
+    // session/load); used to find its model selector.
+    this._configOptions = null;
     this.extraArgs = options.extraArgs || [];
 
     if (this.extraArgs.length > 0) {
@@ -234,11 +257,12 @@ class AcpBridge extends EventEmitter {
       this._replayingHistory = true;
       this._replayedUpdateCount = 0;
       try {
-        await this._connection.loadSession({
+        const loaded = await this._connection.loadSession({
           sessionId: this.resumeSessionId,
           cwd: this.cwd,
           mcpServers: [],
         });
+        this._configOptions = loaded?.configOptions;
       } finally {
         this._replayingHistory = false;
       }
@@ -248,29 +272,64 @@ class AcpBridge extends EventEmitter {
         ` (${this._replayedUpdateCount} replayed history update(s) suppressed)`
       );
     } else {
-      const { sessionId } = await this._connection.newSession({
+      const { sessionId, configOptions } = await this._connection.newSession({
         cwd: this.cwd,
         mcpServers: [],
       });
       this._sessionId = sessionId;
+      this._configOptions = configOptions;
       logger.info(`[AcpBridge] Session created: ${sessionId}`);
     }
 
-    // Set model via ACP protocol if configured (unstable API)
-    if (this.model && this._connection.unstable_setSessionModel) {
+    if (this.model) {
+      await this._applySessionModel();
+    }
+
+    // Emit session info once so session-manager can store the agent_session_id
+    this.emit('session', { sessionId: this._sessionId });
+  }
+
+  /**
+   * Set the session's model. Tries `session/set_model` (unstable API) first, as
+   * before. An agent that answers "Method not found" (OpenCode 2's
+   * `opencode acp`, which offers model and effort only as config options)
+   * gets `session/set_config_option` on the model option it advertised in its
+   * session/new or session/load response. Any failure is logged and the
+   * session goes on with the agent's own default model.
+   * @returns {Promise<void>}
+   */
+  async _applySessionModel() {
+    if (this._connection.unstable_setSessionModel) {
       try {
         await this._connection.unstable_setSessionModel({
           sessionId: this._sessionId,
           modelId: this.model,
         });
         logger.info(`[AcpBridge] Model set: ${this.model}`);
+        return;
       } catch (err) {
-        logger.warn(`[AcpBridge] Failed to set model (agent may not support it): ${err.message}`);
+        if (err?.code !== METHOD_NOT_FOUND) {
+          logger.warn(`[AcpBridge] Failed to set model (agent may not support it): ${err?.message}`);
+          return;
+        }
       }
     }
 
-    // Emit session info once so session-manager can store the agent_session_id
-    this.emit('session', { sessionId: this._sessionId });
+    const option = findModelConfigOption(this._configOptions);
+    if (!option || !this._connection.setSessionConfigOption) {
+      logger.warn(`[AcpBridge] Cannot set model ${this.model}: the agent supports neither session/set_model nor a model config option`);
+      return;
+    }
+    try {
+      await this._connection.setSessionConfigOption({
+        sessionId: this._sessionId,
+        configId: option.id,
+        value: this.model,
+      });
+      logger.info(`[AcpBridge] Model set via config option "${option.id}": ${this.model}`);
+    } catch (err) {
+      logger.warn(`[AcpBridge] Failed to set model via config option "${option.id}": ${err?.message}`);
+    }
   }
 
   /**

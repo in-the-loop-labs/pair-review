@@ -44,6 +44,7 @@ function createMockDeps(overrides = {}) {
     prompt: vi.fn().mockResolvedValue({ stopReason: 'end_turn' }),
     cancel: vi.fn().mockResolvedValue(undefined),
     unstable_setSessionModel: vi.fn().mockResolvedValue({}),
+    setSessionConfigOption: vi.fn().mockResolvedValue({ configOptions: [] }),
   };
 
   // Must use a real constructor function so `new` works correctly
@@ -252,6 +253,136 @@ describe('AcpBridge', () => {
       // Should not throw
       await expect(bridge.start()).resolves.toBeUndefined();
       expect(bridge.isReady()).toBe(true);
+    });
+
+    describe('OpenCode 2 (no session/set_model)', () => {
+      // session/new response shape from OpenCode 2.4.3's `opencode acp`
+      // (packages/cli/src/acp/config-option.ts configOptions): model and effort
+      // are config options, and set_model is not a registered method.
+      const V2_CONFIG_OPTIONS = [
+        {
+          id: 'model', name: 'Model', category: 'model', type: 'select',
+          currentValue: 'anthropic/claude-sonnet-4-6',
+          options: [
+            { value: 'anthropic/claude-opus-4-8', name: 'Anthropic / Claude Opus 4.8' },
+            { value: 'anthropic/claude-sonnet-4-6', name: 'Anthropic / Claude Sonnet 4.6' },
+          ],
+        },
+        {
+          id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
+          currentValue: 'default',
+          options: [{ value: 'high', name: 'High' }, { value: 'default', name: 'Default' }],
+        },
+        { id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: 'build', options: [] },
+      ];
+      // What the ACP SDK rejects with when the agent has no handler.
+      const METHOD_NOT_FOUND = { code: -32601, message: '"Method not found": session/set_model' };
+
+      it('falls back to session/set_config_option on the advertised model option', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({ sessionId: 'session-v2', configOptions: V2_CONFIG_OPTIONS });
+        mockConnection.unstable_setSessionModel.mockRejectedValue(METHOD_NOT_FOUND);
+        const bridge = new AcpBridge({
+          model: 'anthropic/claude-opus-4-8/high',
+          acpCommand: 'opencode',
+          acpArgs: ['acp'],
+          _deps: mockDeps,
+        });
+
+        await bridge.start();
+
+        expect(mockConnection.setSessionConfigOption).toHaveBeenCalledWith({
+          sessionId: 'session-v2',
+          configId: 'model',
+          value: 'anthropic/claude-opus-4-8/high',
+        });
+        expect(bridge.isReady()).toBe(true);
+      });
+
+      it('uses the config options from session/load when resuming', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.initialize.mockResolvedValue({ agentCapabilities: { loadSession: true } });
+        mockConnection.loadSession.mockResolvedValue({ configOptions: V2_CONFIG_OPTIONS });
+        mockConnection.unstable_setSessionModel.mockRejectedValue(METHOD_NOT_FOUND);
+        const bridge = new AcpBridge({
+          model: 'anthropic/claude-opus-4-8',
+          acpCommand: 'opencode',
+          acpArgs: ['acp'],
+          resumeSessionId: 'session-old',
+          _deps: mockDeps,
+        });
+
+        await bridge.start();
+
+        expect(mockConnection.setSessionConfigOption).toHaveBeenCalledWith({
+          sessionId: 'session-old',
+          configId: 'model',
+          value: 'anthropic/claude-opus-4-8',
+        });
+      });
+
+      it('does not touch config options when session/set_model works (OpenCode 1 and other agents)', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({ sessionId: 'session-v1', configOptions: V2_CONFIG_OPTIONS });
+        const bridge = new AcpBridge({ model: 'anthropic/claude-opus-4-8', _deps: mockDeps });
+
+        await bridge.start();
+
+        expect(mockConnection.unstable_setSessionModel).toHaveBeenCalledWith({
+          sessionId: 'session-v1',
+          modelId: 'anthropic/claude-opus-4-8',
+        });
+        expect(mockConnection.setSessionConfigOption).not.toHaveBeenCalled();
+      });
+
+      it('does not fall back when session/set_model fails for another reason', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({ sessionId: 's', configOptions: V2_CONFIG_OPTIONS });
+        mockConnection.unstable_setSessionModel.mockRejectedValue({ code: -32602, message: 'model not found' });
+        const bridge = new AcpBridge({ model: 'x/unknown', _deps: mockDeps });
+
+        await expect(bridge.start()).resolves.toBeUndefined();
+        expect(mockConnection.setSessionConfigOption).not.toHaveBeenCalled();
+      });
+
+      it('starts without a model when the agent advertises no model option', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({
+          sessionId: 's',
+          configOptions: V2_CONFIG_OPTIONS.filter(option => option.id === 'mode'),
+        });
+        mockConnection.unstable_setSessionModel.mockRejectedValue(METHOD_NOT_FOUND);
+        const bridge = new AcpBridge({ model: 'a/b', _deps: mockDeps });
+
+        await expect(bridge.start()).resolves.toBeUndefined();
+        expect(mockConnection.setSessionConfigOption).not.toHaveBeenCalled();
+        expect(bridge.isReady()).toBe(true);
+      });
+
+      it('finds the model option by its category, whatever its id', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({
+          sessionId: 's',
+          configOptions: [{ id: 'llm', name: 'Model', category: 'model', type: 'select', currentValue: 'a', options: [] }],
+        });
+        mockConnection.unstable_setSessionModel.mockRejectedValue(METHOD_NOT_FOUND);
+        const bridge = new AcpBridge({ model: 'a/b', _deps: mockDeps });
+
+        await bridge.start();
+
+        expect(mockConnection.setSessionConfigOption).toHaveBeenCalledWith({ sessionId: 's', configId: 'llm', value: 'a/b' });
+      });
+
+      it('starts when set_config_option itself fails', async () => {
+        const { mockDeps, mockConnection } = createMockDeps();
+        mockConnection.newSession.mockResolvedValue({ sessionId: 's', configOptions: V2_CONFIG_OPTIONS });
+        mockConnection.unstable_setSessionModel.mockRejectedValue(METHOD_NOT_FOUND);
+        mockConnection.setSessionConfigOption.mockRejectedValue({ code: -32602, message: 'model not found: a/b#high' });
+        const bridge = new AcpBridge({ model: 'a/b#high', _deps: mockDeps });
+
+        await expect(bridge.start()).resolves.toBeUndefined();
+        expect(bridge.isReady()).toBe(true);
+      });
     });
 
     it('should create ndJsonStream with process stdin/stdout', async () => {
