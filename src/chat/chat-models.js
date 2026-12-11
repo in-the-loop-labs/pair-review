@@ -195,17 +195,19 @@ function runtimeFieldsFor(sources, entry, selector) {
  *
  * OpenCode review model ids may carry the effort as `provider/model#variant` (OpenCode
  * 2's `run --model`), but `opencode acp` takes `provider/model/variant` in both OpenCode
- * 1 and 2 and refuses the `#` form ("model not found"). So for `opencode-acp`, a model
- * string that came from an id or a raw selector has its last `#` turned into `/`. A
- * `cli_model` is sent as written.
+ * 1 and 2 and refuses the `#` form ("model not found"). So for an ACP chat provider
+ * whose catalog is OpenCode's (built-in `opencode-acp`, or a custom one with
+ * `models_from: 'opencode'`), a model string that came from an id or a raw selector has
+ * its last `#` turned into `/`. A `cli_model` is sent as written.
  *
- * @param {string} chatProviderId - Chat provider id
+ * @param {Object|null} providerDef - Chat provider definition
  * @param {string|null} cliModel - Resolved model string
  * @param {boolean} fromCliModel - True when `cliModel` came from a `cli_model` field
  * @returns {string|null}
  */
-function toChatCliModel(chatProviderId, cliModel, fromCliModel) {
-  if (chatProviderId !== 'opencode-acp' || fromCliModel || typeof cliModel !== 'string') return cliModel;
+function toChatCliModel(providerDef, cliModel, fromCliModel) {
+  if (fromCliModel || typeof cliModel !== 'string') return cliModel;
+  if (providerDef?.type !== 'acp' || resolveChatCatalogProviderId(providerDef) !== 'opencode') return cliModel;
   const hash = cliModel.lastIndexOf('#');
   if (hash <= 0 || hash === cliModel.length - 1) return cliModel;
   return `${cliModel.slice(0, hash)}/${cliModel.slice(hash + 1)}`;
@@ -334,13 +336,13 @@ function resolveChatModel(chatProviderId, selector, providerDef) {
       }
       return defaultResolution();
     }
-    return { id: selector, cliModel: toChatCliModel(chatProviderId, selector, false), extraArgs: [], env: {}, known: false };
+    return { id: selector, cliModel: toChatCliModel(def, selector, false), extraArgs: [], env: {}, known: false };
   }
 
   const runtime = runtimeFieldsFor(sources, match, selector);
   return {
     id: match.id,
-    cliModel: toChatCliModel(chatProviderId, runtime.cliModel, runtime.cliModelSet),
+    cliModel: toChatCliModel(def, runtime.cliModel, runtime.cliModelSet),
     extraArgs: runtime.extraArgs,
     env: runtime.env,
     known: true,

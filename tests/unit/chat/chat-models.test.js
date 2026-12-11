@@ -424,8 +424,20 @@ describe('chat-models', () => {
         });
       });
 
+      it('translates for a custom ACP chat provider on the opencode catalog', () => {
+        applyChatConfigOverrides({ 'my-opencode': { type: 'acp', command: 'oc-wrapper', models_from: 'opencode' } });
+        expect(resolveChatModel('my-opencode', 'anthropic/claude-opus-4-8#high').cliModel)
+          .toBe('anthropic/claude-opus-4-8/high');
+      });
+
       it('does not translate for other chat providers', () => {
         expect(resolveChatModel('claude', 'some/model#high').cliModel).toBe('some/model#high');
+        applyChatConfigOverrides({ 'my-codex': { type: 'acp', command: 'x', models_from: 'codex' } });
+        expect(resolveChatModel('my-codex', 'some/model#high').cliModel).toBe('some/model#high');
+        // Not ACP: only `opencode acp` refuses the `#` form.
+        applyChatConfigOverrides({ 'my-pi': { type: 'pi', models_from: 'opencode' } });
+        expect(resolveChatModel('my-pi', 'anthropic/claude-opus-4-8#high').cliModel)
+          .toBe('anthropic/claude-opus-4-8#high');
       });
     });
 
