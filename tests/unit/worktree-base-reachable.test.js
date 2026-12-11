@@ -5,7 +5,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+const simpleGit = require('simple-git');
 const { GitWorktreeManager, MISSING_COMMIT_ERROR_CODE } = require('../../src/git/worktree');
+const { WorktreePoolLifecycle } = require('../../src/git/worktree-pool-lifecycle');
 
 // Real git repositories: the failure this covers is git's, not a mock's.
 // "up" is the remote; "down" is a clone that fell behind and then received
@@ -118,8 +120,90 @@ describe('GitWorktreeManager base reachability (real git)', () => {
 
   it('does not fetch when the base is already reachable from the base branch', async () => {
     git(down, 'fetch', '-q', 'origin', 'main');
+    const repoGit = manager._gitFor(down);
+    const fetchBaseBranch = vi.spyOn(manager, 'fetchBaseBranch');
+    const raw = vi.spyOn(repoGit, 'raw');
+
+    await expect(manager.ensureBaseShaAvailable(repoGit, prData(), 'origin')).resolves.toBeUndefined();
+
+    expect(fetchBaseBranch).not.toHaveBeenCalled();
+    expect(raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
+  });
+
+  it('repairs the history with the SHA fetch when the base branch no longer reaches the base', async () => {
+    git(up, 'branch', 'keep', base);
+    git(up, 'reset', '-q', '--hard', 'HEAD~3');
+    commit(up, 'rewritten');
+    git(down, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+    receiveBaseWithoutParent();
+
+    await manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin');
+
+    expect(git(down, 'rev-parse', `${base}~1`)).toBe(git(up, 'rev-parse', `${base}~1`));
+    expect(git(down, 'log', '--format=%s', base)).toContain('three');
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('is not on origin/main'));
+  });
+
+  describe('pool worktree switch', () => {
+    // A real GitWorktreeManager on a real pool clone (`down`); only the PR head
+    // fetch and the database are stubbed.
+    function switchPool() {
+      const fetchBaseBranch = vi.spyOn(GitWorktreeManager.prototype, 'fetchBaseBranch');
+      class Manager extends GitWorktreeManager {
+        async resolveRemoteForPR() { return 'origin'; }
+        async fetchPRHead() { return { checkoutTarget: base }; }
+      }
+      const lifecycle = new WorktreePoolLifecycle(null, {}, {
+        GitWorktreeManager: Manager,
+        simpleGit,
+        poolRepo: { markInUse: vi.fn().mockResolvedValue(true), abandonSwitch: vi.fn().mockResolvedValue(true) },
+        worktreeRepo: { switchPR: vi.fn().mockResolvedValue([]) },
+        usageTracker: { clearWorktree: vi.fn() },
+      });
+      const poolEntry = { id: 'pool-1', path: down };
+      const run = lifecycle._switchPoolWorktree(
+        poolEntry,
+        { id: 'pool-1', path: down },
+        { owner: 'o', repo: 'r', prNumber: 7 },
+        { base: { sha: base, ref: 'main' }, head: { sha: base, ref: 'feature' } },
+        {}
+      );
+      return { run, fetchBaseBranch };
+    }
+
+    it('makes no base fetch when the base is reachable from the base branch', async () => {
+      git(down, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+      const { run, fetchBaseBranch } = switchPool();
+
+      await run;
+
+      expect(fetchBaseBranch).not.toHaveBeenCalled();
+      expect(git(down, 'rev-parse', 'HEAD')).toBe(base);
+    });
+
+    it('fetches the base branch when the base is not reachable, and repairs it', async () => {
+      receiveBaseWithoutParent();
+      const { run, fetchBaseBranch } = switchPool();
+
+      await run;
+
+      expect(fetchBaseBranch).toHaveBeenCalledTimes(1);
+      expect(fetchBaseBranch).toHaveBeenCalledWith(expect.anything(), 'origin', 'main');
+      expect(git(down, 'merge-base', base, 'origin/main')).toBe(base);
+    });
+  });
+
+  it('fails when the base branch has no remote-tracking ref and the SHA fetch fails', async () => {
+    // (For a complete base, `git fetch <remote> <sha>` succeeds without the
+    // remote, so this needs the half-fetched base.)
+    receiveBaseWithoutParent();
+    git(down, 'update-ref', '-d', 'refs/remotes/origin/main');
     git(down, 'remote', 'set-url', 'origin', path.join(tmp, 'gone'));
 
-    await expect(manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin')).resolves.toBeUndefined();
+    const error = await manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin').catch((err) => err);
+
+    expect(error.code).toBe(MISSING_COMMIT_ERROR_CODE);
+    expect(error.message).toContain('origin/main does not exist locally');
+    expect(error.message).toMatch(new RegExp(`fetching ${base} failed: .*gone`, 's'));
   });
 });

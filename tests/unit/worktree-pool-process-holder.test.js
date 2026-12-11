@@ -74,7 +74,6 @@ describe('pool worktrees across two processes sharing one database', () => {
       resolveRemoteForPR: vi.fn().mockResolvedValue('origin'),
       fetchPRHead: vi.fn().mockResolvedValue({ remote: 'origin', checkoutTarget: 'head-sha' }),
       ensureBaseShaAvailable: vi.fn().mockResolvedValue(undefined),
-      fetchBaseBranch: vi.fn().mockResolvedValue(undefined),
       getPRHeadSha: vi.fn((data) => data?.head?.sha || ''),
       getPRBaseSha: vi.fn((data) => data?.base?.sha || ''),
       executeCheckoutScript: vi.fn().mockResolvedValue(undefined),
