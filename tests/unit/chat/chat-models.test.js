@@ -382,6 +382,65 @@ describe('chat-models', () => {
       });
     });
 
+    describe('opencode-acp: #variant ids in opencode acp syntax', () => {
+      // `opencode acp` (OpenCode 1.19.5 and 2.4.3) takes `provider/model/variant` and
+      // refuses `provider/model#variant`, the form OpenCode 2's `run --model` takes.
+      beforeEach(() => {
+        applyProviderConfigOverrides({
+          providers: {
+            opencode: {
+              models: [
+                { id: 'anthropic/claude-opus-4-8#high', tier: 'thorough' },
+                { id: 'anthropic/claude-sonnet-4-6', tier: 'balanced' },
+                { id: 'openai/gpt-5#max', tier: 'thorough', cli_model: 'openai/gpt-5#max' },
+              ],
+            },
+          },
+        });
+      });
+
+      it('sends a #variant id as provider/model/variant', () => {
+        expect(resolveChatModel('opencode-acp', 'anthropic/claude-opus-4-8#high')).toMatchObject({
+          id: 'anthropic/claude-opus-4-8#high',
+          cliModel: 'anthropic/claude-opus-4-8/high',
+          known: true,
+        });
+      });
+
+      it('leaves an id without # as it is', () => {
+        expect(resolveChatModel('opencode-acp', 'anthropic/claude-sonnet-4-6').cliModel)
+          .toBe('anthropic/claude-sonnet-4-6');
+      });
+
+      it('sends a cli_model as written', () => {
+        expect(resolveChatModel('opencode-acp', 'openai/gpt-5#max').cliModel).toBe('openai/gpt-5#max');
+      });
+
+      it('translates a raw selector the catalog does not list', () => {
+        expect(resolveChatModel('opencode-acp', 'google/gemini-3#low')).toMatchObject({
+          id: 'google/gemini-3#low',
+          cliModel: 'google/gemini-3/low',
+          known: false,
+        });
+      });
+
+      it('translates for a custom ACP chat provider on the opencode catalog', () => {
+        applyChatConfigOverrides({ 'my-opencode': { type: 'acp', command: 'oc-wrapper', models_from: 'opencode' } });
+        expect(resolveChatModel('my-opencode', 'anthropic/claude-opus-4-8#high').cliModel)
+          .toBe('anthropic/claude-opus-4-8/high');
+      });
+
+      it('does not translate for other chat providers', () => {
+        expect(resolveChatModel('claude', 'some/model#high').cliModel).toBe('some/model#high');
+        applyChatConfigOverrides({ 'my-codex': { type: 'acp', command: 'x', models_from: 'codex' } });
+        expect(resolveChatModel('my-codex', 'some/model#high').cliModel).toBe('some/model#high');
+        // Not ACP: only `opencode acp` refuses the `#` form.
+        applyChatConfigOverrides({ 'my-pi': { type: 'pi', models_from: 'opencode' } });
+        expect(resolveChatModel('my-pi', 'anthropic/claude-opus-4-8#high').cliModel)
+          .toBe('anthropic/claude-opus-4-8#high');
+      });
+    });
+
     it('falls back to the canonical id when cli_model is not set', () => {
       applyProviderConfigOverrides({
         providers: { claude: { models: [{ id: 'plain-model', tier: 'balanced' }] } },
