@@ -295,6 +295,20 @@ class WorktreePoolLifecycle {
         number: prInfo.prNumber,
       }, prData, { remote: remoteName });
 
+      // Fetch the PR's base branch, as createWorktreeForPR, updateWorktree and
+      // refreshWorktree do, so the pool's `<remote>/<base>` stays current (pools
+      // may run with background fetches off). ensureBaseShaAvailable below is the
+      // correctness check if this fetch fails.
+      const baseBranch = prData.base?.ref || prData.base_branch || null;
+      if (baseBranch) {
+        logger.info(`Fetching base branch ${baseBranch} from ${remoteName} into pool worktree ${poolEntry.id}`);
+        try {
+          await worktreeManager.fetchBaseBranch(git, remoteName, baseBranch);
+        } catch (fetchError) {
+          logger.warn(`Base-branch fetch failed for pool worktree ${poolEntry.id}, will rely on existing refs: ${fetchError.message}`);
+        }
+      }
+
       await worktreeManager.ensureBaseShaAvailable(git, prData, remoteName);
 
       // Clean the working tree before switching PRs. Without this, untracked

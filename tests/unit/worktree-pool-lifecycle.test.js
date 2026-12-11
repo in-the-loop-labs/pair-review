@@ -23,6 +23,7 @@ function createMockDeps() {
     executeCheckoutScript: vi.fn().mockResolvedValue(undefined),
     cleanupWorktree: vi.fn().mockResolvedValue(undefined),
     ensureBaseShaAvailable: vi.fn().mockResolvedValue(undefined),
+    fetchBaseBranch: vi.fn().mockResolvedValue(undefined),
     resolveRemoteForPR: vi.fn().mockResolvedValue('origin'),
     getPRHeadSha: vi.fn((data) => data?.head?.sha || data?.head_sha || ''),
     getPRBaseSha: vi.fn((data) => data?.base?.sha || data?.base_sha || ''),
@@ -464,6 +465,10 @@ describe('WorktreePoolLifecycle', () => {
           checkoutTarget: 'abc123',
         });
       });
+      deps._mockWorktreeManagerInstance.fetchBaseBranch.mockImplementation(() => {
+        callOrder.push('fetchBaseBranch');
+        return Promise.resolve();
+      });
       deps._mockWorktreeManagerInstance.ensureBaseShaAvailable.mockImplementation(() => {
         callOrder.push('ensureBaseShaAvailable');
         return Promise.resolve();
@@ -477,7 +482,30 @@ describe('WorktreePoolLifecycle', () => {
 
       await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
 
-      expect(callOrder).toEqual(['resolveRemoteForPR', 'fetchPRHead', 'ensureBaseShaAvailable', 'reset', 'clean', 'checkout', 'switchPR', 'clearWorktree', 'markInUse']);
+      expect(callOrder).toEqual(['resolveRemoteForPR', 'fetchPRHead', 'fetchBaseBranch', 'ensureBaseShaAvailable', 'reset', 'clean', 'checkout', 'switchPR', 'clearWorktree', 'markInUse']);
+    });
+
+    it('fetches the base branch on each switch, as the other setup paths do', async () => {
+      await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
+
+      expect(deps._mockWorktreeManagerInstance.fetchBaseBranch).toHaveBeenCalledWith(deps._mockGit, 'origin', 'main');
+    });
+
+    it('fetches the base branch named by stored (flat) PR data', async () => {
+      const prDataFlat = { head_sha: 'abc123', head_branch: 'feature-branch', base_sha: 'def456', base_branch: 'release' };
+
+      await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prDataFlat, options);
+
+      expect(deps._mockWorktreeManagerInstance.fetchBaseBranch).toHaveBeenCalledWith(deps._mockGit, 'origin', 'release');
+    });
+
+    it('still switches when the base-branch fetch fails, leaving the check to ensureBaseShaAvailable', async () => {
+      deps._mockWorktreeManagerInstance.fetchBaseBranch.mockRejectedValueOnce(new Error('network down'));
+
+      await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
+
+      expect(deps._mockWorktreeManagerInstance.ensureBaseShaAvailable).toHaveBeenCalledWith(deps._mockGit, prData, 'origin');
+      expect(deps.poolRepo.markInUse).toHaveBeenCalled();
     });
 
     it('ensures the base SHA is available before switching the pool worktree', async () => {

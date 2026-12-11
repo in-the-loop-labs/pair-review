@@ -377,6 +377,9 @@ describe('GitWorktreeManager base SHA availability', () => {
     const worktreeGit = createMockGit({
       raw: vi.fn(async (args) => {
         if (args[0] === 'cat-file') return 'commit\n';
+        // The base is reachable from fork-remote/main, so no base fetch happens.
+        if (args[0] === 'rev-parse' && args[3] === 'refs/remotes/fork-remote/main^{commit}') return 'main-sha\n';
+        if (args[0] === 'merge-base') return 'base-sha\n';
         return '';
       }),
       fetch: vi.fn()

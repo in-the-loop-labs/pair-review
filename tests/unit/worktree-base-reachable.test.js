@@ -1,0 +1,125 @@
+// Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+const { GitWorktreeManager, MISSING_COMMIT_ERROR_CODE } = require('../../src/git/worktree');
+
+// Real git repositories: the failure this covers is git's, not a mock's.
+// "up" is the remote; "down" is a clone that fell behind and then received
+// the base commit without its parent, as a fetch that stopped after its
+// inline pack (but before its packfile-URI packs) leaves it.
+
+function git(cwd, ...args) {
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function commit(cwd, content) {
+  fs.writeFileSync(path.join(cwd, 'f.txt'), content);
+  git(cwd, 'add', 'f.txt');
+  git(cwd, 'commit', '-q', '-m', content);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+/** Copy one loose object from repo `from` into repo `to`. */
+function copyLooseObject(from, to, sha) {
+  const rel = path.join('.git', 'objects', sha.slice(0, 2), sha.slice(2));
+  fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true });
+  fs.copyFileSync(path.join(from, rel), path.join(to, rel));
+}
+
+describe('GitWorktreeManager base reachability (real git)', () => {
+  let tmp;
+  let up;
+  let down;
+  let base;
+  let manager;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-base-reachable-'));
+    up = path.join(tmp, 'up');
+    down = path.join(tmp, 'down');
+    fs.mkdirSync(up);
+    git(up, 'init', '-q', '-b', 'main');
+    commit(up, 'one');
+    commit(up, 'two');
+    git(tmp, 'clone', '-q', up, down);
+    commit(up, 'three');
+    base = commit(up, 'four');
+    commit(up, 'five');
+    manager = new GitWorktreeManager(null, { worktreeBaseDir: path.join(tmp, 'worktrees') });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const prData = () => ({ base_sha: base, base_branch: 'main', head_sha: 'unused' });
+
+  function receiveBaseWithoutParent() {
+    copyLooseObject(up, down, base);
+    expect(git(down, 'cat-file', '-t', base)).toBe('commit');
+    expect(() => git(down, 'merge-base', base, 'origin/main')).toThrow(/Could not read/);
+  }
+
+  it('repairs a base commit that is present but whose parent is missing', async () => {
+    receiveBaseWithoutParent();
+
+    await manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin');
+
+    // What a checkout script's merge-base needs now works.
+    expect(git(down, 'merge-base', base, 'origin/main')).toBe(base);
+  });
+
+  it('fails with git\'s own error when the base history cannot be repaired', async () => {
+    receiveBaseWithoutParent();
+    git(down, 'remote', 'set-url', 'origin', path.join(tmp, 'gone'));
+
+    const error = await manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin').catch((err) => err);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).toBe(MISSING_COMMIT_ERROR_CODE);
+    expect(error.commitSha).toBe(base);
+    expect(error.message).toContain(`Base SHA ${base} is not reachable from origin/main`);
+    expect(error.message).toMatch(/Could not read [0-9a-f]{40}/);
+    expect(error.message).toMatch(/fetching main failed: .*gone/s);
+    expect(error.message).toMatch(new RegExp(`fetching ${base} failed: .*gone`, 's'));
+  });
+
+  it('fetches the base branch when its remote-tracking ref does not exist yet', async () => {
+    git(down, 'fetch', '-q', 'origin', base);
+    git(down, 'update-ref', '-d', 'refs/remotes/origin/main');
+
+    await manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin');
+
+    expect(git(down, 'rev-parse', 'refs/remotes/origin/main')).toBe(git(up, 'rev-parse', 'main'));
+  });
+
+  it('accepts a complete base that is no longer on the base branch (force-pushed)', async () => {
+    git(down, 'fetch', '-q', 'origin', 'main');
+    git(up, 'reset', '-q', '--hard', 'HEAD~3');
+    commit(up, 'rewritten');
+    git(down, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main');
+    // up no longer advertises the base, so the SHA fetch fails; git still reads
+    // the base's whole history, so the base is usable.
+
+    await expect(manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin')).resolves.toBeUndefined();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('is not on origin/main'));
+  });
+
+  it('does not fetch when the base is already reachable from the base branch', async () => {
+    git(down, 'fetch', '-q', 'origin', 'main');
+    git(down, 'remote', 'set-url', 'origin', path.join(tmp, 'gone'));
+
+    await expect(manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin')).resolves.toBeUndefined();
+  });
+});
