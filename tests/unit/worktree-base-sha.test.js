@@ -6,15 +6,44 @@ const os = require('os');
 const path = require('path');
 const { GitWorktreeManager, MISSING_COMMIT_ERROR_CODE } = require('../../src/git/worktree');
 
+/**
+ * Mock git whose base-branch remote-tracking refs exist and whose base commit
+ * git can read whenever `cat-file` finds it: `rev-parse --verify` answers a ref
+ * SHA, and `merge-base <sha> <ref>` answers `<sha>` (reachable) when the
+ * test's own `raw` answers `cat-file -t <sha>` with `commit`, else fails as git does for a
+ * missing object. Everything else goes to the test's `raw`.
+ */
+function withReadableBase(innerRaw) {
+  return vi.fn(async (args) => {
+    if (args[0] === 'rev-parse' && args[1] === '--verify') {
+      return 'ref-sha\n';
+    }
+    if (args[0] === 'merge-base') {
+      let type = '';
+      try {
+        type = String(await innerRaw(['cat-file', '-t', args[1]])).trim();
+      } catch {
+        type = '';
+      }
+      if (type !== 'commit') {
+        throw new Error(`fatal: Not a valid object name ${args[1]}`);
+      }
+      return `${args[1]}\n`;
+    }
+    return innerRaw(args);
+  });
+}
+
 function createMockGit(overrides = {}) {
+  const { raw, ...rest } = overrides;
   return {
     fetch: vi.fn().mockResolvedValue(undefined),
-    raw: vi.fn().mockResolvedValue(''),
+    raw: withReadableBase(raw || (async () => '')),
     checkout: vi.fn().mockResolvedValue(undefined),
     revparse: vi.fn().mockResolvedValue('head-sha\n'),
     branch: vi.fn().mockResolvedValue(undefined),
     diff: vi.fn().mockResolvedValue('diff --git a/file.js b/file.js'),
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -155,12 +184,12 @@ describe('GitWorktreeManager base SHA availability', () => {
       { base_sha: 'base-sha', head_sha: 'head-sha', base_branch: 'main' }
     );
 
-    expect(worktreeGit.fetch).toHaveBeenCalledWith([
-      '--no-tags',
-      'fork-remote',
-      '+refs/heads/main:refs/remotes/fork-remote/main',
+    // Exactly one base fetch: the base is readable, so no second branch fetch
+    // and no SHA fetch.
+    expect(worktreeGit.fetch.mock.calls).toEqual([
+      [['--no-tags', 'fork-remote', '+refs/heads/main:refs/remotes/fork-remote/main']],
     ]);
-    expect(worktreeGit.fetch).not.toHaveBeenCalledWith(['--no-tags', '--prune', 'fork-remote']);
+    expect(worktreeGit.raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
     expect(worktreeGit.checkout).toHaveBeenCalledWith(['refs/remotes/fork-remote/pr-42']);
   });
 
@@ -184,11 +213,13 @@ describe('GitWorktreeManager base SHA availability', () => {
     );
 
     expect(worktreeGit.raw).toHaveBeenCalledWith(['remote', 'prune', 'fork-remote']);
+    expect(worktreeGit.fetch).toHaveBeenCalledTimes(2);
     expect(worktreeGit.fetch).toHaveBeenNthCalledWith(2, [
       '--no-tags',
       'fork-remote',
       '+refs/heads/main:refs/remotes/fork-remote/main',
     ]);
+    expect(worktreeGit.raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
     expect(worktreeGit.checkout).toHaveBeenCalledWith(['refs/remotes/fork-remote/pr-42']);
   });
 
@@ -212,6 +243,10 @@ describe('GitWorktreeManager base SHA availability', () => {
     )).resolves.toBeDefined();
 
     expect(worktreeGit.raw).not.toHaveBeenCalledWith(['remote', 'prune', 'fork-remote']);
+    // It goes on with the existing ref: the failed fetch is not retried, and
+    // the base (readable from that ref) is not fetched by SHA.
+    expect(worktreeGit.fetch).toHaveBeenCalledTimes(1);
+    expect(worktreeGit.raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
     expect(worktreeGit.checkout).toHaveBeenCalledWith(['refs/remotes/fork-remote/pr-42']);
   });
 
@@ -298,6 +333,12 @@ describe('GitWorktreeManager base SHA availability', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining('Could not fetch base branch main')
     );
+    // The base is readable from the existing ref: no further base fetches.
+    expect(repoGit.fetch).toHaveBeenCalledTimes(1);
+    expect(worktreeGit.fetch).not.toHaveBeenCalledWith(
+      expect.arrayContaining(['+refs/heads/main:refs/remotes/fork-remote/main'])
+    );
+    expect(worktreeGit.raw).not.toHaveBeenCalledWith(['fetch', '--no-tags', 'fork-remote', 'base-sha']);
     // The flow continues: the worktree is still created from the existing ref.
     expect(repoGit.raw).toHaveBeenCalledWith(
       expect.arrayContaining(['worktree', 'add'])
@@ -377,9 +418,6 @@ describe('GitWorktreeManager base SHA availability', () => {
     const worktreeGit = createMockGit({
       raw: vi.fn(async (args) => {
         if (args[0] === 'cat-file') return 'commit\n';
-        // The base is reachable from fork-remote/main, so no base fetch happens.
-        if (args[0] === 'rev-parse' && args[3] === 'refs/remotes/fork-remote/main^{commit}') return 'main-sha\n';
-        if (args[0] === 'merge-base') return 'base-sha\n';
         return '';
       }),
       fetch: vi.fn()
@@ -451,11 +489,10 @@ describe('GitWorktreeManager base SHA availability', () => {
       { owner: 'owner', repo: 'repo', number: 42 }
     );
 
-    expect(worktreeGit.fetch).toHaveBeenCalledWith([
-      '--no-tags',
-      'fork-remote',
-      '+refs/heads/main:refs/remotes/fork-remote/main',
+    expect(worktreeGit.fetch.mock.calls).toEqual([
+      [['--no-tags', 'fork-remote', '+refs/heads/main:refs/remotes/fork-remote/main']],
     ]);
+    expect(worktreeGit.raw).not.toHaveBeenCalledWith(['fetch', '--no-tags', 'fork-remote', 'base-sha']);
     expect(worktreeGit.raw).toHaveBeenCalledWith(['reset', '--hard', 'refs/remotes/fork-remote/pr-42']);
   });
 

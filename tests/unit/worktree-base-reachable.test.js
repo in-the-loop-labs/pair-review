@@ -111,11 +111,32 @@ describe('GitWorktreeManager base reachability (real git)', () => {
     git(up, 'reset', '-q', '--hard', 'HEAD~3');
     commit(up, 'rewritten');
     git(down, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main');
-    // up no longer advertises the base, so the SHA fetch fails; git still reads
-    // the base's whole history, so the base is usable.
+    const repoGit = manager._gitFor(down);
+    const fetchBaseBranch = vi.spyOn(manager, 'fetchBaseBranch');
+    const raw = vi.spyOn(repoGit, 'raw');
 
-    await expect(manager.ensureBaseShaAvailable(manager._gitFor(down), prData(), 'origin')).resolves.toBeUndefined();
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('is not on origin/main'));
+    // git reads the base's whole history, so the base is used without a fetch.
+    await expect(manager.ensureBaseShaAvailable(repoGit, prData(), 'origin')).resolves.toBeUndefined();
+
+    expect(fetchBaseBranch).not.toHaveBeenCalled();
+    expect(raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('is not on the local origin/main (behind, or force-pushed)'));
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('makes no fetch for a complete base newer than a stale origin/main', async () => {
+    // The head fetch brought the base's whole history; origin/main is behind it.
+    git(down, 'fetch', '-q', 'origin', base);
+    expect(git(down, 'rev-parse', 'origin/main')).not.toBe(git(up, 'rev-parse', 'main'));
+    const repoGit = manager._gitFor(down);
+    const fetchBaseBranch = vi.spyOn(manager, 'fetchBaseBranch');
+    const raw = vi.spyOn(repoGit, 'raw');
+
+    await expect(manager.ensureBaseShaAvailable(repoGit, prData(), 'origin')).resolves.toBeUndefined();
+
+    expect(fetchBaseBranch).not.toHaveBeenCalled();
+    expect(raw).not.toHaveBeenCalledWith(expect.arrayContaining(['fetch']));
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it('does not fetch when the base is already reachable from the base branch', async () => {
@@ -141,7 +162,7 @@ describe('GitWorktreeManager base reachability (real git)', () => {
 
     expect(git(down, 'rev-parse', `${base}~1`)).toBe(git(up, 'rev-parse', `${base}~1`));
     expect(git(down, 'log', '--format=%s', base)).toContain('three');
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('is not on origin/main'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('is not on the local origin/main'));
   });
 
   describe('pool worktree switch', () => {
@@ -181,7 +202,17 @@ describe('GitWorktreeManager base reachability (real git)', () => {
       expect(git(down, 'rev-parse', 'HEAD')).toBe(base);
     });
 
-    it('fetches the base branch when the base is not reachable, and repairs it', async () => {
+    it('makes no base fetch for a complete base newer than a stale origin/main', async () => {
+      git(down, 'fetch', '-q', 'origin', base);
+      const { run, fetchBaseBranch } = switchPool();
+
+      await run;
+
+      expect(fetchBaseBranch).not.toHaveBeenCalled();
+      expect(git(down, 'rev-parse', 'HEAD')).toBe(base);
+    });
+
+    it('fetches the base branch when git cannot read the base history, and repairs it', async () => {
       receiveBaseWithoutParent();
       const { run, fetchBaseBranch } = switchPool();
 

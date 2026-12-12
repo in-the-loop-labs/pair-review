@@ -323,13 +323,16 @@ class GitWorktreeManager {
    *
    * With `branch`, presence is not enough: a fetch that stopped part-way can
    * leave the commit without its parents, and `git merge-base` then fails on
-   * it. The commit must be an ancestor of `<remote>/<branch>`. If it is not,
-   * the branch is fetched; if that does not reach it, the SHA is fetched (git
-   * refetches a present commit whose history is incomplete). If git still
-   * cannot read its history, this fails with git's own error. A commit whose
-   * history git reads but which is not on the branch (the branch was
-   * force-pushed) is accepted, as is a present commit when the branch has no
-   * remote-tracking ref and the SHA fetch succeeded.
+   * it. So `git merge-base <sha> <remote>/<branch>` must succeed: then git has
+   * read the commit's history down to a common ancestor with the branch (or
+   * to its roots, if there is none), and
+   * the commit is used, whether or not it is on the local `<remote>/<branch>`
+   * (that ref may be behind, or the branch force-pushed). Only when git cannot
+   * read that history (or the commit is absent), or `<remote>/<branch>` does
+   * not exist locally, is the branch fetched, then the SHA (git refetches a
+   * present commit whose history is incomplete). If git still cannot read the
+   * history, this fails with git's own error. With no `<remote>/<branch>` even
+   * then, a present commit is accepted when the SHA fetch succeeded.
    * @param {Object} git - simple-git instance
    * @param {string} sha
    * @param {string} remote
@@ -387,12 +390,25 @@ class GitWorktreeManager {
    */
   async _ensureCommitReachable(git, sha, remote, label, branch) {
     const ref = `refs/remotes/${remote}/${branch}`;
+    // 'reachable' and 'unreachable' both mean git read the history down to a
+    // common ancestor with the branch (or to its roots), so the commit is
+    // usable as it is.
+    const readable = (result) => {
+      if (result.state === 'reachable') return true;
+      if (result.state === 'unreachable') {
+        console.log(`${label} ${sha} is not on the local ${remote}/${branch} (behind, or force-pushed); its history is readable, using it`);
+        return true;
+      }
+      return false;
+    };
+
     let check = await this.checkCommitReachable(git, sha, ref);
-    if (check.state === 'reachable') {
+    if (readable(check)) {
       return;
     }
 
-    console.log(`${label} ${sha} is not reachable from ${remote}/${branch}; fetching ${branch} from ${remote}...`);
+    const why = check.state === 'no-ref' ? `${remote}/${branch} does not exist locally` : `git cannot read ${label} ${sha} or its history`;
+    console.log(`${why}; fetching ${branch} from ${remote}...`);
     let branchFetchError = null;
     try {
       await this.fetchBaseBranch(git, remote, branch);
@@ -400,11 +416,11 @@ class GitWorktreeManager {
       branchFetchError = error;
     }
     check = await this.checkCommitReachable(git, sha, ref);
-    if (check.state === 'reachable') {
+    if (readable(check)) {
       return;
     }
 
-    console.log(`${label} ${sha} is still not reachable from ${remote}/${branch}; fetching it from ${remote}...`);
+    console.log(`${label} ${sha} is still not readable from ${remote}/${branch}; fetching it from ${remote}...`);
     let shaFetchError = null;
     try {
       await rawFetchNoTags(git, [remote, sha]);
@@ -412,11 +428,7 @@ class GitWorktreeManager {
       shaFetchError = error;
     }
     check = await this.checkCommitReachable(git, sha, ref);
-    if (check.state === 'reachable') {
-      return;
-    }
-    if (check.state === 'unreachable') {
-      console.warn(`${label} ${sha} is not on ${remote}/${branch} (was ${branch} force-pushed?); using it as is`);
+    if (readable(check)) {
       return;
     }
     if (check.state === 'no-ref' && !shaFetchError && await this.hasCommitLocally(git, sha)) {
