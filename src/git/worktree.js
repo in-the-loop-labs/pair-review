@@ -244,6 +244,27 @@ class GitWorktreeManager {
   }
 
   /**
+   * Extract the PR base branch from either REST or stored PR metadata.
+   * @param {Object|null} prData
+   * @returns {string|null}
+   */
+  getPRBaseBranch(prData) {
+    return prData?.base_branch || prData?.base?.ref || null;
+  }
+
+  /**
+   * Fetch one base branch into its remote-tracking ref (`<remote>/<branch>`),
+   * recovering from ref hierarchy conflicts. Throws git's error on failure.
+   * @param {Object} git - simple-git instance
+   * @param {string} remote
+   * @param {string} baseBranch
+   * @returns {Promise<void>}
+   */
+  async fetchBaseBranch(git, remote, baseBranch) {
+    await fetchWithPruneRecovery(git, remote, `+refs/heads/${baseBranch}:refs/remotes/${remote}/${baseBranch}`);
+  }
+
+  /**
    * Check whether the given commit object is already available locally.
    * @param {Object} git - simple-git instance
    * @param {string} sha
@@ -263,15 +284,70 @@ class GitWorktreeManager {
   }
 
   /**
-   * Ensure a specific commit object exists locally, fetching it directly when needed.
+   * Check whether `sha` is an ancestor of the remote-tracking branch `ref`.
+   * Uses `git merge-base`, which reads the commits behind `sha`: a commit that is
+   * present without its parents (a fetch that stopped part-way) is an error here,
+   * not reachable. (`merge-base --is-ancestor` would do, but simple-git resolves
+   * its silent exit 1 as success, so the two answers could not be told apart.)
+   * @param {Object} git - simple-git instance
+   * @param {string} sha
+   * @param {string} ref - e.g. refs/remotes/origin/main
+   * @returns {Promise<{state: 'reachable'|'unreachable'|'no-ref'|'error', error?: Error}>}
+   *   unreachable: git read the history and `sha` is not on `ref`;
+   *   no-ref: `ref` does not exist; error: git could not answer (its error attached).
+   */
+  async checkCommitReachable(git, sha, ref) {
+    let refSha = '';
+    try {
+      refSha = (await git.raw(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim();
+    } catch {
+      refSha = '';
+    }
+    if (!refSha) {
+      return { state: 'no-ref' };
+    }
+
+    try {
+      const mergeBase = (await git.raw(['merge-base', sha, refSha])).trim().toLowerCase();
+      return { state: mergeBase && mergeBase.startsWith(sha.toLowerCase()) ? 'reachable' : 'unreachable' };
+    } catch (error) {
+      return { state: 'error', error };
+    }
+  }
+
+  /**
+   * Ensure a specific commit is available locally, fetching when needed.
+   *
+   * Without `branch`, presence of the commit object is enough; otherwise it is
+   * fetched by SHA.
+   *
+   * With `branch`, presence is not enough: a fetch that stopped part-way can
+   * leave the commit without its parents, and `git merge-base` then fails on
+   * it. So `git merge-base <sha> <remote>/<branch>` must succeed: then git has
+   * read the commit's history down to a common ancestor with the branch (or
+   * to its roots, if there is none), and
+   * the commit is used, whether or not it is on the local `<remote>/<branch>`
+   * (that ref may be behind, or the branch force-pushed). Only when git cannot
+   * read that history (or the commit is absent), or `<remote>/<branch>` does
+   * not exist locally, is the branch fetched, then the SHA (git refetches a
+   * present commit whose history is incomplete). If git still cannot read the
+   * history, this fails with git's own error. With no `<remote>/<branch>` even
+   * then, a present commit is accepted when the SHA fetch succeeded.
    * @param {Object} git - simple-git instance
    * @param {string} sha
    * @param {string} remote
    * @param {string} label
+   * @param {Object} [options]
+   * @param {string|null} [options.branch] - Branch on `remote` that should contain `sha`
    * @returns {Promise<void>}
    */
-  async ensureCommitAvailable(git, sha, remote, label = 'Commit') {
+  async ensureCommitAvailable(git, sha, remote, label = 'Commit', { branch = null } = {}) {
     if (!sha) {
+      return;
+    }
+
+    if (branch) {
+      await this._ensureCommitReachable(git, sha, remote, label, branch);
       return;
     }
 
@@ -309,6 +385,75 @@ class GitWorktreeManager {
   }
 
   /**
+   * The `branch` case of ensureCommitAvailable.
+   * @private
+   */
+  async _ensureCommitReachable(git, sha, remote, label, branch) {
+    const ref = `refs/remotes/${remote}/${branch}`;
+    // 'reachable' and 'unreachable' both mean git read the history down to a
+    // common ancestor with the branch (or to its roots), so the commit is
+    // usable as it is.
+    const readable = (result) => {
+      if (result.state === 'reachable') return true;
+      if (result.state === 'unreachable') {
+        console.log(`${label} ${sha} is not on the local ${remote}/${branch} (behind, or force-pushed); its history is readable, using it`);
+        return true;
+      }
+      return false;
+    };
+
+    let check = await this.checkCommitReachable(git, sha, ref);
+    if (readable(check)) {
+      return;
+    }
+
+    const why = check.state === 'no-ref' ? `${remote}/${branch} does not exist locally` : `git cannot read ${label} ${sha} or its history`;
+    console.log(`${why}; fetching ${branch} from ${remote}...`);
+    let branchFetchError = null;
+    try {
+      await this.fetchBaseBranch(git, remote, branch);
+    } catch (error) {
+      branchFetchError = error;
+    }
+    check = await this.checkCommitReachable(git, sha, ref);
+    if (readable(check)) {
+      return;
+    }
+
+    console.log(`${label} ${sha} is still not readable from ${remote}/${branch}; fetching it from ${remote}...`);
+    let shaFetchError = null;
+    try {
+      await rawFetchNoTags(git, [remote, sha]);
+    } catch (error) {
+      shaFetchError = error;
+    }
+    check = await this.checkCommitReachable(git, sha, ref);
+    if (readable(check)) {
+      return;
+    }
+    if (check.state === 'no-ref' && !shaFetchError && await this.hasCommitLocally(git, sha)) {
+      console.warn(`${remote}/${branch} does not exist locally; using ${label} ${sha} as fetched`);
+      return;
+    }
+
+    const reasons = [];
+    if (check.state === 'error') {
+      reasons.push(`git cannot read its history: ${check.error.message.trim()}`);
+    } else {
+      reasons.push(`${remote}/${branch} does not exist locally`);
+    }
+    if (branchFetchError) reasons.push(`fetching ${branch} failed: ${branchFetchError.message.trim()}`);
+    if (shaFetchError) reasons.push(`fetching ${sha} failed: ${shaFetchError.message.trim()}`);
+    const error = new Error(`${label} ${sha} is not reachable from ${remote}/${branch}; ${reasons.join('; ')}`);
+    error.code = MISSING_COMMIT_ERROR_CODE;
+    error.commitSha = sha;
+    error.commitLabel = label;
+    error.remote = remote;
+    error.cause = check.error || shaFetchError || branchFetchError;
+    throw error;
+  }
+
+  /**
    * Ensure the PR base commit is available in the local repository before diffing.
    * @param {Object} git - simple-git instance
    * @param {Object|null} prData
@@ -322,7 +467,7 @@ class GitWorktreeManager {
     }
 
     console.log(`Ensuring base commit ${baseSha} is available...`);
-    await this.ensureCommitAvailable(git, baseSha, remote, 'Base SHA');
+    await this.ensureCommitAvailable(git, baseSha, remote, 'Base SHA', { branch: this.getPRBaseBranch(prData) });
   }
 
   /**
@@ -630,7 +775,7 @@ class GitWorktreeManager {
       // Fetch only the specific base branch we need, recovering from ref hierarchy
       // conflicts. Nested REST payloads carry the ref under base.ref rather than
       // base_branch, so accept either form.
-      const baseBranch = prData?.base_branch || prData?.base?.ref || null;
+      const baseBranch = this.getPRBaseBranch(prData);
       // Start point for `git worktree add`. Normally the remote-tracking base
       // branch; PR payloads carrying only a base SHA fall back to the bare SHA,
       // which must already exist in the source repo's object store — the worktree
@@ -640,7 +785,7 @@ class GitWorktreeManager {
         startPoint = `${remote}/${baseBranch}`;
         console.log(`Fetching base branch ${baseBranch} from ${remote}...`);
         try {
-          await fetchWithPruneRecovery(git, remote, `+refs/heads/${baseBranch}:refs/remotes/${remote}/${baseBranch}`);
+          await this.fetchBaseBranch(git, remote, baseBranch);
         } catch (fetchError) {
           // Continue anyway - the branch might already be available locally
           console.warn(`Could not fetch base branch ${baseBranch} (${fetchError.message}), will try to use existing ref`);
@@ -811,11 +956,11 @@ class GitWorktreeManager {
       // reject (they require uploadpack.allowReachableSHA1InWant). This mirrors the
       // targeted fetch used in createWorktreeForPR; ensureBaseShaAvailable below is
       // the correctness backstop if the ref cannot be updated.
-      const baseBranch = prData?.base_branch || prData?.base?.ref || null;
+      const baseBranch = this.getPRBaseBranch(prData);
       if (baseBranch) {
         console.log(`Fetching base branch ${baseBranch} from ${remote}...`);
         try {
-          await fetchWithPruneRecovery(worktreeGit, remote, `+refs/heads/${baseBranch}:refs/remotes/${remote}/${baseBranch}`);
+          await this.fetchBaseBranch(worktreeGit, remote, baseBranch);
         } catch (fetchError) {
           console.warn(`Targeted base-branch fetch failed, will rely on existing refs: ${fetchError.message}`);
         }
@@ -1188,11 +1333,11 @@ class GitWorktreeManager {
       // Fetch the PR's base branch first, exactly as createWorktreeForPR and
       // updateWorktree do, so ensureBaseShaAvailable does not have to fall back
       // to `git fetch <remote> <sha>` — a form some servers and mirrors reject.
-      const baseBranch = prData?.base_branch || prData?.base?.ref || null;
+      const baseBranch = this.getPRBaseBranch(prData);
       if (baseBranch) {
         console.log(`Fetching base branch ${baseBranch} from ${remote}...`);
         try {
-          await fetchWithPruneRecovery(git, remote, `+refs/heads/${baseBranch}:refs/remotes/${remote}/${baseBranch}`);
+          await this.fetchBaseBranch(git, remote, baseBranch);
         } catch (fetchError) {
           console.warn(`Targeted base-branch fetch failed, will rely on existing refs: ${fetchError.message}`);
         }

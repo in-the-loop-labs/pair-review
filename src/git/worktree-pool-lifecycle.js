@@ -295,6 +295,11 @@ class WorktreePoolLifecycle {
         number: prInfo.prNumber,
       }, prData, { remote: remoteName });
 
+      // No unconditional base-branch fetch here (it can be slow on a large
+      // repo): ensureBaseShaAvailable fetches the base branch, then the SHA,
+      // only when git cannot read the base's history or `<remote>/<base>` is
+      // missing locally. A base newer than a stale `<remote>/<base>` (the head
+      // fetch already brought its history) makes no fetch.
       await worktreeManager.ensureBaseShaAvailable(git, prData, remoteName);
 
       // Clean the working tree before switching PRs. Without this, untracked
