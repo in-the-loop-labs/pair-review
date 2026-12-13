@@ -72,11 +72,13 @@ describe('CodexProvider', () => {
     it('should return array of models with expected structure', () => {
       const models = CodexProvider.getModels();
       expect(Array.isArray(models)).toBe(true);
-      expect(models.length).toBe(18);
+      expect(models.length).toBe(20);
 
       // Check that we have the expected model IDs, ordered thorough → balanced → fast
       const modelIds = models.map(m => m.id);
       expect(modelIds).toEqual([
+        'gpt-6.3-astra-high',
+        'gpt-6.3-astra-xhigh',
         'gpt-6.2-sol-high',
         'gpt-6.2-sol-xhigh',
         'gpt-6.2-astra-high',
@@ -96,9 +98,10 @@ describe('CodexProvider', () => {
         'gpt-5.6-luna-low',
         'gpt-6-luna-low'
       ]);
-      // Bare GPT-6.2 / GPT-6.1 / GPT-6 / GPT-5.6 (unspecified reasoning effort)
-      // are not exposed as picker entries — users pick an explicit reasoning
-      // variant instead.
+      // Bare GPT-6.3 / GPT-6.2 / GPT-6.1 / GPT-6 / GPT-5.6 (unspecified reasoning
+      // effort) are not exposed as picker entries — users pick an explicit
+      // reasoning variant instead.
+      expect(modelIds).not.toContain('gpt-6.3-astra');
       expect(modelIds).not.toContain('gpt-6.2-sol');
       expect(modelIds).not.toContain('gpt-6.2-astra');
       expect(modelIds).not.toContain('gpt-6.1-sol');
@@ -123,8 +126,33 @@ describe('CodexProvider', () => {
         expect(models.some(m => m.aliases?.includes(retired)), `${retired} should not be aliased`).toBe(false);
       }
 
-      // GPT-6.2 Sol and Astra (2026-11-17) lead the thorough tier as explicit
-      // opt-ins; neither is the default.
+      // GPT-6.3 Astra (2026-12-11) leads the thorough tier as an explicit opt-in,
+      // even though Codex CLI 0.177.3 makes it Codex's own default.
+      expect(models.find(m => m.id === 'gpt-6.3-astra-high')).toMatchObject({
+        cli_model: 'gpt-6.3-astra',
+        extra_args: ['-c', 'model_reasoning_effort="high"'],
+        name: 'GPT-6.3 Astra High',
+        tier: 'thorough',
+        tagline: 'Most Capable',
+        badge: 'Most Capable',
+        badgeClass: 'badge-power'
+      });
+      expect(models.find(m => m.id === 'gpt-6.3-astra-xhigh')).toMatchObject({
+        cli_model: 'gpt-6.3-astra',
+        extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
+        name: 'GPT-6.3 Astra XHigh',
+        tier: 'thorough',
+        tagline: 'Maximum Depth',
+        badge: 'Extra High',
+        badgeClass: 'badge-power'
+      });
+      for (const model of models.filter(m => m.cli_model === 'gpt-6.3-astra')) {
+        expect(model.description, model.id).toContain('Requires GPT-6.3 Astra access and Codex CLI 0.177.3 or later');
+        expect(model.description, model.id).toContain('Enterprise access depends on workspace administrator controls');
+      }
+
+      // GPT-6.2 Sol and Astra (2026-11-17) follow as explicit opt-ins; neither
+      // is the default. GPT-6.2 Astra is now the previous generation frontier model.
       expect(models.find(m => m.id === 'gpt-6.2-sol-high')).toMatchObject({
         cli_model: 'gpt-6.2-sol',
         extra_args: ['-c', 'model_reasoning_effort="high"'],
@@ -148,8 +176,8 @@ describe('CodexProvider', () => {
         extra_args: ['-c', 'model_reasoning_effort="high"'],
         name: 'GPT-6.2 Astra High',
         tier: 'thorough',
-        tagline: 'Most Capable',
-        badge: 'Most Capable',
+        tagline: 'Previous Gen',
+        badge: 'Previous Gen',
         badgeClass: 'badge-power'
       });
       expect(models.find(m => m.id === 'gpt-6.2-astra-xhigh')).toMatchObject({
@@ -157,7 +185,7 @@ describe('CodexProvider', () => {
         extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
         name: 'GPT-6.2 Astra XHigh',
         tier: 'thorough',
-        tagline: 'Maximum Depth',
+        tagline: 'Previous Gen Depth',
         badge: 'Extra High',
         badgeClass: 'badge-power'
       });
@@ -166,26 +194,28 @@ describe('CodexProvider', () => {
         expect(model.description, model.id).toContain(`Requires GPT-6.2 ${line} access and Codex CLI 0.170.0 or later`);
         expect(model.description, model.id).toContain('Enterprise and Edu administrators must enable it');
       }
+      expect(models.find(m => m.id === 'gpt-6.2-astra-high').description).toContain('Previous generation frontier model');
 
-      // GPT-6 Astra stays available as the previous generation frontier model.
+      // GPT-6 Astra is two generations behind 6.3 Astra, so it is labeled older,
+      // matching GPT-6 Sol; "Previous" is reserved for GPT-6.2 Astra.
       const astraHigh = models.find(m => m.id === 'gpt-6-astra-high');
       expect(astraHigh).toMatchObject({
         cli_model: 'gpt-6-astra',
         extra_args: ['-c', 'model_reasoning_effort="high"'],
         name: 'GPT-6 Astra High',
         tier: 'thorough',
-        tagline: 'Previous Gen',
-        badge: 'Previous Gen',
+        tagline: 'Older Gen',
+        badge: 'Older Gen',
         badgeClass: 'badge-power'
       });
-      expect(astraHigh.description).toContain('Previous generation frontier model');
+      expect(astraHigh.description).toContain('Older generation frontier model');
       expect(astraHigh.default).toBeUndefined();
       const astraXhigh = models.find(m => m.id === 'gpt-6-astra-xhigh');
       expect(astraXhigh).toMatchObject({
         cli_model: 'gpt-6-astra',
         extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
         tier: 'thorough',
-        tagline: 'Previous Gen Depth',
+        tagline: 'Older Gen Depth',
         badge: 'Extra High'
       });
 
@@ -246,7 +276,7 @@ describe('CodexProvider', () => {
         badgeClass: 'badge-recommended',
         default: true
       });
-      expect(defaultModel.description).toContain('The default while GPT-6, GPT-6.1, and GPT-6.2 access rolls out');
+      expect(defaultModel.description).toContain('The default while GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 access rolls out');
       expect(models.find(m => m.id === 'gpt-6.1-sol-high')).toMatchObject({
         name: 'GPT-6.1 Sol High',
         tier: 'thorough',
@@ -284,7 +314,7 @@ describe('CodexProvider', () => {
       expect(models.find(m => m.id === 'gpt-5.6-sol-high').description).toContain('Older generation workhorse model');
     });
 
-    it('the first balanced and fast entries do not need GPT-6, GPT-6.1, or GPT-6.2 access', () => {
+    it('the first balanced and fast entries do not need GPT-6, GPT-6.1, GPT-6.2, or GPT-6.3 access', () => {
       // Provider switching, resolver fallback, extraction, and hunk summaries
       // must work for accounts without access to the newer models.
       const models = CodexProvider.getModels();
@@ -313,6 +343,8 @@ describe('CodexProvider', () => {
     it('reasoning-effort variants should declare cli_model and -c reasoning effort', () => {
       const models = CodexProvider.getModels();
       const variants = [
+        { id: 'gpt-6.3-astra-high', cliModel: 'gpt-6.3-astra', effort: 'high', tier: 'thorough' },
+        { id: 'gpt-6.3-astra-xhigh', cliModel: 'gpt-6.3-astra', effort: 'xhigh', tier: 'thorough' },
         { id: 'gpt-6.2-sol-high', cliModel: 'gpt-6.2-sol', effort: 'high', tier: 'thorough' },
         { id: 'gpt-6.2-sol-xhigh', cliModel: 'gpt-6.2-sol', effort: 'xhigh', tier: 'thorough' },
         { id: 'gpt-6.2-astra-high', cliModel: 'gpt-6.2-astra', effort: 'high', tier: 'thorough' },
@@ -445,6 +477,8 @@ describe('CodexProvider', () => {
       });
 
       it.each([
+        ['gpt-6.3-astra-high', 'gpt-6.3-astra', 'high'],
+        ['gpt-6.3-astra-xhigh', 'gpt-6.3-astra', 'xhigh'],
         ['gpt-6.2-sol-high', 'gpt-6.2-sol', 'high'],
         ['gpt-6.2-sol-xhigh', 'gpt-6.2-sol', 'xhigh'],
         ['gpt-6.2-astra-high', 'gpt-6.2-astra', 'high'],

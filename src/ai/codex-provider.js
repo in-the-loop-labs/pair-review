@@ -31,9 +31,12 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  * tokens; Codex CLI >= 0.170.0, which older CLIs reject as model_not_found) run
  * on Plus, Pro, Enterprise, and Edu, with Enterprise and Edu off by default
  * until an administrator enables them.
+ * GPT-6.3 Astra (2026-12-11; Codex CLI >= 0.177.3, whose bundled catalog makes
+ * it Codex's own default; pricing not yet recorded here) is the newest frontier
+ * model. Enterprise access depends on workspace administrator controls.
  * Selecting a model locally does not grant access. testAvailability() checks
  * only `codex --version`, and model rejection does not trigger a fallback,
- * so GPT-6, GPT-6.1, and GPT-6.2 remain explicit choices.
+ * so GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 remain explicit choices.
  * Each picker entry specifies a reasoning effort explicitly.
  *
  * Entries are ordered thorough → balanced → fast. The first balanced entry
@@ -69,6 +72,28 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
 const CODEX_MODELS = [
   // ── Thorough tier ───────────────────────────────────────────────────────
   {
+    id: 'gpt-6.3-astra-high',
+    cli_model: 'gpt-6.3-astra',
+    extra_args: ['-c', 'model_reasoning_effort="high"'],
+    name: 'GPT-6.3 Astra High',
+    tier: 'thorough',
+    tagline: 'Most Capable',
+    description: 'Most capable frontier model for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.3 Astra access and Codex CLI 0.177.3 or later; Enterprise access depends on workspace administrator controls.',
+    badge: 'Most Capable',
+    badgeClass: 'badge-power'
+  },
+  {
+    id: 'gpt-6.3-astra-xhigh',
+    cli_model: 'gpt-6.3-astra',
+    extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
+    name: 'GPT-6.3 Astra XHigh',
+    tier: 'thorough',
+    tagline: 'Maximum Depth',
+    description: 'Most capable frontier model for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.3 Astra access and Codex CLI 0.177.3 or later; Enterprise access depends on workspace administrator controls.',
+    badge: 'Extra High',
+    badgeClass: 'badge-power'
+  },
+  {
     id: 'gpt-6.2-sol-high',
     cli_model: 'gpt-6.2-sol',
     extra_args: ['-c', 'model_reasoning_effort="high"'],
@@ -96,9 +121,9 @@ const CODEX_MODELS = [
     extra_args: ['-c', 'model_reasoning_effort="high"'],
     name: 'GPT-6.2 Astra High',
     tier: 'thorough',
-    tagline: 'Most Capable',
-    description: 'Frontier intelligence for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
-    badge: 'Most Capable',
+    tagline: 'Previous Gen',
+    description: 'Previous generation frontier model for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
+    badge: 'Previous Gen',
     badgeClass: 'badge-power'
   },
   {
@@ -107,8 +132,8 @@ const CODEX_MODELS = [
     extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
     name: 'GPT-6.2 Astra XHigh',
     tier: 'thorough',
-    tagline: 'Maximum Depth',
-    description: 'Frontier intelligence for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
+    tagline: 'Previous Gen Depth',
+    description: 'Previous generation frontier model for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
     badge: 'Extra High',
     badgeClass: 'badge-power'
   },
@@ -140,9 +165,9 @@ const CODEX_MODELS = [
     extra_args: ['-c', 'model_reasoning_effort="high"'],
     name: 'GPT-6 Astra High',
     tier: 'thorough',
-    tagline: 'Previous Gen',
-    description: 'Previous generation frontier model for the most demanding work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews.',
-    badge: 'Previous Gen',
+    tagline: 'Older Gen',
+    description: 'Older generation frontier model for the most demanding work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews.',
+    badge: 'Older Gen',
     badgeClass: 'badge-power'
   },
   {
@@ -151,8 +176,8 @@ const CODEX_MODELS = [
     extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
     name: 'GPT-6 Astra XHigh',
     tier: 'thorough',
-    tagline: 'Previous Gen Depth',
-    description: 'Previous generation frontier model for the most demanding work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context.',
+    tagline: 'Older Gen Depth',
+    description: 'Older generation frontier model for the most demanding work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context.',
     badge: 'Extra High',
     badgeClass: 'badge-power'
   },
@@ -185,7 +210,7 @@ const CODEX_MODELS = [
     name: 'GPT-5.6 Sol High',
     tier: 'thorough',
     tagline: 'Older Workhorse',
-    description: 'Older generation workhorse model, with high reasoning effort for demanding reviews and cross-file analysis. The default while GPT-6, GPT-6.1, and GPT-6.2 access rolls out.',
+    description: 'Older generation workhorse model, with high reasoning effort for demanding reviews and cross-file analysis. The default while GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 access rolls out.',
     badge: 'Recommended',
     badgeClass: 'badge-recommended',
     default: true

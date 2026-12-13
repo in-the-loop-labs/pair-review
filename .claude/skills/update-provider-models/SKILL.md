@@ -268,20 +268,25 @@ does not trigger a fallback, so an inaccessible default fails automatic analyses
 Codex keeps `gpt-5.6-sol-high` as the default, `gpt-5.6-terra-xhigh` as the first
 balanced entry (provider-switch selection and resolver fallback), and
 `gpt-5.6-luna-low` as the first fast entry (JSON extraction and hunk summaries).
-GPT-6, GPT-6.1, and GPT-6.2 models remain explicit choices with access requirements in
-their descriptions. The same access bar applies to the first balanced and fast
-entries. GPT-6.1 Terra (2026-10-26, $1/$5) is likewise an explicit balanced choice:
-it is not offered on Free or Go, and Enterprise access depends on workspace
-administrator controls. GPT-6.2 Sol ($2/$10) and GPT-6.2 Astra ($8/$40) were
-added on 2026-11-17 as explicit thorough entries; they need Codex CLI 0.170.0 or
-later (see the Codex probe step for the old-CLI 400). The next default is
+GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 models remain explicit choices with access
+requirements in their descriptions. The same access bar applies to the first
+balanced and fast entries. GPT-6.1 Terra (2026-10-26, $1/$5) is likewise an
+explicit balanced choice: it is not offered on Free or Go, and Enterprise access
+depends on workspace administrator controls. GPT-6.2 Sol ($2/$10) and GPT-6.2
+Astra ($8/$40) were added on 2026-11-17 as explicit thorough entries; they need
+Codex CLI 0.170.0 or later (see the Codex probe step for the old-CLI 400). The
+next default is
 `gpt-6.2-sol-high`: it is newer than and as cheap as GPT-6.1 Sol, and cheaper
 than GPT-5.6 Sol ($4/$20). Move it once the workspace-availability page no longer
 requires admin enablement AND Codex CLI 0.170.0 is widely installed, since an old
 CLI rejects the default and breaks automatic analyses. If admin enablement is
 lifted but that CLI floor is still too high, `gpt-6.1-sol-high` is the fallback
-target. GPT-5.5 was retired from Codex with ChatGPT sign-in on 2026-10-14 (API keys
-unaffected); its entries were removed on 2026-11-12.
+target. GPT-6.3 Astra was added on 2026-12-11 as explicit thorough entries; it
+needs Codex CLI 0.177.3 or later. That CLI makes it Codex's own default, but
+pair-review does not follow: Astra is the expensive line, and the default plan
+above stands. Its price was not recorded when it was added (GPT-6.2 Astra is
+$8/$40); add it on the next run. GPT-5.5 was retired from Codex with ChatGPT
+sign-in on 2026-10-14 (API keys unaffected); its entries were removed on 2026-11-12.
 
 ## Notes
 
