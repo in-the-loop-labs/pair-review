@@ -87,23 +87,28 @@ function isAllowedRequest(hostHeader, requestUrl, allowedHosts) {
  * Whether a WebSocket handshake's Origin header is acceptable. Browsers always
  * send Origin on a WebSocket handshake, and WebSockets are not covered by the
  * same-origin policy, so a page on any site could otherwise connect to
- * ws://localhost:<port>/ws and read its events. Non-browser clients send no
- * Origin and are allowed.
+ * ws://localhost:<port>/ws and read its events. A browser handshake is
+ * accepted only from the server's own origin: an `http:` Origin whose host and port
+ * match the Host header (pages on other loopback ports are refused too).
+ * Non-browser clients send no Origin and are allowed. Check the Host header
+ * with isAllowedRequest first.
  * @param {string|undefined} origin - The handshake's Origin header
- * @param {Set<string>} allowedHosts - From buildAllowedHosts()
+ * @param {string|undefined} hostHeader - The handshake's Host header
  * @returns {boolean}
  */
-function isAllowedOrigin(origin, allowedHosts) {
+function isAllowedOrigin(origin, hostHeader) {
   if (origin === undefined) return true;
-  if (typeof origin !== 'string') return false;
-  let url;
+  if (typeof origin !== 'string' || typeof hostHeader !== 'string' || !HOST_HEADER_RE.test(hostHeader)) return false;
+  let originUrl;
+  let hostUrl;
   try {
-    url = new URL(origin);
+    originUrl = new URL(origin);
+    hostUrl = new URL(`http://${hostHeader}/`);
   } catch {
     return false; // includes the opaque origin "null"
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-  return allowedHosts.has(url.hostname);
+  // `host` is hostname[:port], canonicalized, with the default port 80 dropped
+  return originUrl.protocol === 'http:' && originUrl.host === hostUrl.host;
 }
 
 /**

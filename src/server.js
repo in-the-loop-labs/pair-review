@@ -242,6 +242,10 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     // read-only settings) stay correct.
     const globalSettings = new GlobalSettingsService({ db, baseConfig: config, layers });
     Object.assign(config, globalSettings.buildEffectiveConfig());
+    // loadConfig() applies PAIR_REVIEW_HOST unconditionally; re-resolve so a
+    // host locked as `final` by configuration ignores the env var, and the
+    // address we bind is the one the settings page reports.
+    config.host = globalSettings.resolve('host').value;
 
     // Apply provider configuration overrides (custom models, commands, etc.)
     applyConfigOverrides(config);
@@ -296,7 +300,7 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     // DNS-rebinding guard: reject any request whose Host header is not a
     // loopback name or the configured bind host. Mounted before every other
     // middleware and route so no handler (static files included) runs first.
-    const host = config.host || '127.0.0.1';
+    const host = config.host;
     const allowedHosts = buildAllowedHosts(host);
     app.use(hostAllowlistMiddleware(allowedHosts));
 

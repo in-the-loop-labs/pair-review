@@ -24,10 +24,10 @@ function attachWebSocket(httpServer, db, poolLifecycle, options = {}) {
 
   httpServer.on('upgrade', (request, socket, head) => {
     // DNS-rebinding and cross-site guard: the same Host check as the HTTP
-    // middleware, plus an Origin check, since browsers let any page open a
-    // WebSocket to localhost.
+    // middleware, plus a same-origin check on Origin, since browsers let any page
+    // open a WebSocket to localhost.
     if (!isAllowedRequest(request.headers.host, request.url, allowedHosts)
-        || !isAllowedOrigin(request.headers.origin, allowedHosts)) {
+        || !isAllowedOrigin(request.headers.origin, request.headers.host)) {
       logger.warn(`WS: rejected upgrade with Host ${JSON.stringify(request.headers.host ?? null)} and Origin ${JSON.stringify(request.headers.origin ?? null)}`);
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;

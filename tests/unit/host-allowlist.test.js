@@ -107,25 +107,36 @@ describe('host allowlist', () => {
   });
 
   describe('isAllowedOrigin', () => {
-    const allowed = buildAllowedHosts('127.0.0.1');
-
     it('allows a missing Origin (non-browser clients)', () => {
-      expect(isAllowedOrigin(undefined, allowed)).toBe(true);
+      expect(isAllowedOrigin(undefined, 'localhost:7247')).toBe(true);
     });
 
-    it('allows loopback origins on any port', () => {
-      expect(isAllowedOrigin('http://localhost:7247', allowed)).toBe(true);
-      expect(isAllowedOrigin('http://127.0.0.1:3000', allowed)).toBe(true);
-      expect(isAllowedOrigin('http://[::1]:7247', allowed)).toBe(true);
+    it('allows the server\'s own origin', () => {
+      expect(isAllowedOrigin('http://localhost:7247', 'localhost:7247')).toBe(true);
+      expect(isAllowedOrigin('http://localhost:7247', 'LOCALHOST:7247')).toBe(true);
+      expect(isAllowedOrigin('http://127.0.0.1:7247', '127.0.0.1:7247')).toBe(true);
+      expect(isAllowedOrigin('http://[::1]:7247', '[::1]:7247')).toBe(true);
+      expect(isAllowedOrigin('http://localhost', 'localhost:80')).toBe(true);
+    });
+
+    it('rejects other loopback ports, other loopback names and https', () => {
+      expect(isAllowedOrigin('http://localhost:3000', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('http://127.0.0.1:7247', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('https://localhost:7247', 'localhost:7247')).toBe(false);
     });
 
     it('rejects other sites, opaque and non-http origins', () => {
-      expect(isAllowedOrigin('https://attacker.example', allowed)).toBe(false);
-      expect(isAllowedOrigin('http://localhost.attacker.example', allowed)).toBe(false);
-      expect(isAllowedOrigin('null', allowed)).toBe(false);
-      expect(isAllowedOrigin('file://', allowed)).toBe(false);
-      expect(isAllowedOrigin('chrome-extension://abc', allowed)).toBe(false);
-      expect(isAllowedOrigin('', allowed)).toBe(false);
+      expect(isAllowedOrigin('https://attacker.example', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('http://localhost.attacker.example:7247', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('null', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('file://', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('chrome-extension://abc', 'localhost:7247')).toBe(false);
+      expect(isAllowedOrigin('', 'localhost:7247')).toBe(false);
+    });
+
+    it('rejects any Origin when the Host header is missing or malformed', () => {
+      expect(isAllowedOrigin('http://localhost:7247', undefined)).toBe(false);
+      expect(isAllowedOrigin('http://localhost:7247', 'evil@localhost:7247')).toBe(false);
     });
   });
 
@@ -218,11 +229,12 @@ describe('WebSocket upgrade host and origin checks', () => {
     });
   }
 
-  it('accepts loopback hosts with no Origin or a loopback Origin', async () => {
+  it('accepts loopback hosts with no Origin or the server\'s own Origin', async () => {
     wsServer.attachWebSocket(httpServer);
     expect(await connect()).toBe('open');
     expect(await connect({ headers: { Host: `localhost:${port}` } })).toBe('open');
-    expect(await connect({ headers: { Host: `[::1]:${port}` }, origin: `http://localhost:${port}` })).toBe('open');
+    expect(await connect({ headers: { Host: `[::1]:${port}` }, origin: `http://[::1]:${port}` })).toBe('open');
+    expect(await connect({ origin: `http://127.0.0.1:${port}` })).toBe('open');
   });
 
   it('rejects a DNS-rebound Host with 403', async () => {
@@ -234,6 +246,8 @@ describe('WebSocket upgrade host and origin checks', () => {
     wsServer.attachWebSocket(httpServer);
     expect(await connect({ origin: 'https://attacker.example' })).toBe(403);
     expect(await connect({ origin: 'null' })).toBe(403);
+    // A page on another loopback port (a dev server, another local tool)
+    expect(await connect({ origin: `http://127.0.0.1:${port + 1}` })).toBe(403);
   });
 
   it('accepts the configured bind host when passed allowedHosts', async () => {

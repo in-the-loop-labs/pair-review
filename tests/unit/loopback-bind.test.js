@@ -10,6 +10,8 @@ const { DEFAULT_CONFIG, validateHost, loadConfig } = require('../../src/config')
 const { getEntry } = require('../../src/settings/registry');
 const { findAvailablePort } = require('../../src/server');
 const { detectRunningServer } = require('../../src/single-port');
+const { GlobalSettingsService } = require('../../src/settings/global-settings-service');
+const { createTestDatabase, closeTestDatabase } = require('../utils/schema');
 
 describe('loopback bind configuration', () => {
   it('defaults host to 127.0.0.1 in DEFAULT_CONFIG and settings registry', () => {
@@ -110,6 +112,44 @@ describe('loopback bind configuration', () => {
     it('exits on invalid host in config', async () => {
       mockGlobalConfig({ port: 7247, host: ' ' });
       await expect(loadConfig()).rejects.toThrow('process.exit(1)');
+    });
+  });
+
+  // startServer binds globalSettings.resolve('host'), so these pin the host it binds.
+  describe('effective host (GlobalSettingsService.resolve)', () => {
+    let db;
+    let originalHostEnv;
+
+    beforeEach(() => {
+      db = createTestDatabase();
+      originalHostEnv = process.env.PAIR_REVIEW_HOST;
+      delete process.env.PAIR_REVIEW_HOST;
+    });
+
+    afterEach(() => {
+      if (originalHostEnv === undefined) delete process.env.PAIR_REVIEW_HOST;
+      else process.env.PAIR_REVIEW_HOST = originalHostEnv;
+      closeTestDatabase(db);
+    });
+
+    function resolveHost(layerData) {
+      const layers = [
+        { name: 'default', data: { ...DEFAULT_CONFIG } },
+        { name: 'managed', data: layerData }
+      ];
+      const svc = new GlobalSettingsService({ db, baseConfig: { ...DEFAULT_CONFIG, ...layerData }, layers });
+      return svc.resolve('host');
+    }
+
+    it('lets PAIR_REVIEW_HOST override the config files', () => {
+      process.env.PAIR_REVIEW_HOST = '0.0.0.0';
+      expect(resolveHost({ host: '::1' })).toEqual({ value: '0.0.0.0', source: 'env' });
+    });
+
+    it('ignores PAIR_REVIEW_HOST when host is locked as final', () => {
+      process.env.PAIR_REVIEW_HOST = '0.0.0.0';
+      expect(resolveHost({ host: '127.0.0.1', final: ['host'] })).toEqual({ value: '127.0.0.1', source: 'managed' });
+      expect(resolveHost({ host: '127.0.0.1', final: ['readonly'] })).toEqual({ value: '127.0.0.1', source: 'managed' });
     });
   });
 
