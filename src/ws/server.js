@@ -1,6 +1,7 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 const { WebSocketServer } = require('ws');
 const logger = require('../utils/logger');
+const { buildAllowedHosts, isAllowedRequest, isAllowedOrigin } = require('../utils/host-allowlist');
 
 const HEARTBEAT_INTERVAL = 30000;
 
@@ -13,12 +14,26 @@ let heartbeatTimer = null;
  * @param {import('http').Server} httpServer
  * @param {Object} [db] - Database instance (unused, kept for signature compatibility)
  * @param {Object} [poolLifecycle] - WorktreePoolLifecycle instance for pool session management
+ * @param {Object} [options]
+ * @param {Set<string>} [options.allowedHosts] - Host names to accept (from
+ *   buildAllowedHosts); defaults to the loopback names only
  */
-function attachWebSocket(httpServer, db, poolLifecycle) {
+function attachWebSocket(httpServer, db, poolLifecycle, options = {}) {
   wss = new WebSocketServer({ noServer: true });
+  const allowedHosts = options.allowedHosts || buildAllowedHosts();
 
   httpServer.on('upgrade', (request, socket, head) => {
-    const { pathname } = new URL(request.url, `http://${request.headers.host}`);
+    // DNS-rebinding and cross-site guard: the same Host check as the HTTP
+    // middleware, plus an Origin check, since browsers let any page open a
+    // WebSocket to localhost.
+    if (!isAllowedRequest(request.headers.host, request.url, allowedHosts)
+        || !isAllowedOrigin(request.headers.origin, allowedHosts)) {
+      logger.warn(`WS: rejected upgrade with Host ${JSON.stringify(request.headers.host ?? null)} and Origin ${JSON.stringify(request.headers.origin ?? null)}`);
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+
+    const { pathname } = new URL(request.url, 'http://localhost');
     if (pathname !== '/ws') {
       socket.destroy();
       return;

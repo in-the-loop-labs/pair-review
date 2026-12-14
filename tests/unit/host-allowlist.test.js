@@ -1,0 +1,248 @@
+// Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+const http = require('http');
+const net = require('net');
+const WebSocket = require('ws');
+const express = require('express');
+
+const {
+  buildAllowedHosts,
+  parseHostHeader,
+  isAllowedRequest,
+  isAllowedOrigin,
+  hostAllowlistMiddleware
+} = require('../../src/utils/host-allowlist');
+const { listenOnLoopback, closeServer } = require('../utils/loopback-server');
+
+/**
+ * Send one raw HTTP/1.1 request over a fresh socket so the test controls the
+ * request line and the Host header byte for byte (http.request normalizes
+ * neither in the ways we need, e.g. absolute-form targets).
+ */
+function rawRequest(port, requestText) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write(requestText));
+    let data = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => { data += chunk; });
+    socket.on('end', () => resolve(data));
+    socket.on('error', reject);
+  });
+}
+
+function statusOf(responseText) {
+  return Number(responseText.split('\r\n', 1)[0].split(' ')[1]);
+}
+
+describe('host allowlist', () => {
+  describe('buildAllowedHosts', () => {
+    it('always includes the loopback names', () => {
+      expect([...buildAllowedHosts()].sort()).toEqual(['127.0.0.1', '[::1]', 'localhost']);
+    });
+
+    it('adds the configured bind host in canonical form', () => {
+      expect(buildAllowedHosts('MyBox.Local').has('mybox.local')).toBe(true);
+      expect(buildAllowedHosts('192.168.1.5').has('192.168.1.5')).toBe(true);
+      // A bare IPv6 bind address is bracketed and compressed, as a browser sends it
+      expect(buildAllowedHosts('fe80:0:0:0:0:0:0:1').has('[fe80::1]')).toBe(true);
+      expect(buildAllowedHosts('[fe80::1]').has('[fe80::1]')).toBe(true);
+    });
+
+    it('ignores an unparseable bind host', () => {
+      expect(buildAllowedHosts('bad host').size).toBe(3);
+    });
+  });
+
+  describe('parseHostHeader', () => {
+    it('strips any port and lowercases', () => {
+      expect(parseHostHeader('localhost:7247')).toBe('localhost');
+      expect(parseHostHeader('LOCALHOST:7247')).toBe('localhost');
+      expect(parseHostHeader('127.0.0.1')).toBe('127.0.0.1');
+      expect(parseHostHeader('[::1]:7247')).toBe('[::1]');
+      expect(parseHostHeader('[0:0:0:0:0:0:0:1]:80')).toBe('[::1]');
+    });
+
+    it('rejects missing and malformed values', () => {
+      expect(parseHostHeader(undefined)).toBeNull();
+      expect(parseHostHeader('')).toBeNull();
+      expect(parseHostHeader('::1')).toBeNull(); // IPv6 must be bracketed
+      expect(parseHostHeader('evil.example@localhost')).toBeNull();
+      expect(parseHostHeader('localhost/evil')).toBeNull();
+      expect(parseHostHeader('localhost:7247:1')).toBeNull();
+      expect(parseHostHeader('localhost:99999')).toBeNull();
+      expect(parseHostHeader('local host')).toBeNull();
+    });
+  });
+
+  describe('isAllowedRequest', () => {
+    const allowed = buildAllowedHosts('127.0.0.1');
+
+    it('accepts loopback names on any port', () => {
+      expect(isAllowedRequest('localhost:7247', '/', allowed)).toBe(true);
+      expect(isAllowedRequest('localhost:9000', '/api/config', allowed)).toBe(true);
+      expect(isAllowedRequest('127.0.0.1:7247', '/', allowed)).toBe(true);
+      expect(isAllowedRequest('[::1]:7247', '/', allowed)).toBe(true);
+      expect(isAllowedRequest('LocalHost', '/', allowed)).toBe(true);
+    });
+
+    it('rejects other hosts, including look-alikes', () => {
+      expect(isAllowedRequest('attacker.example:7247', '/', allowed)).toBe(false);
+      expect(isAllowedRequest('localhost.attacker.example', '/', allowed)).toBe(false);
+      expect(isAllowedRequest('localhost.', '/', allowed)).toBe(false);
+      expect(isAllowedRequest('127.0.0.2', '/', allowed)).toBe(false);
+      expect(isAllowedRequest('0.0.0.0', '/', allowed)).toBe(false);
+      expect(isAllowedRequest(undefined, '/', allowed)).toBe(false);
+    });
+
+    it('accepts the configured bind host', () => {
+      expect(isAllowedRequest('mybox.local:7247', '/', buildAllowedHosts('mybox.local'))).toBe(true);
+      expect(isAllowedRequest('mybox.local:7247', '/', allowed)).toBe(false);
+    });
+
+    it('rejects non-origin-form request targets', () => {
+      expect(isAllowedRequest('localhost', 'http://attacker.example/', allowed)).toBe(false);
+      expect(isAllowedRequest('localhost', '*', allowed)).toBe(false);
+      expect(isAllowedRequest('localhost', undefined, allowed)).toBe(false);
+    });
+  });
+
+  describe('isAllowedOrigin', () => {
+    const allowed = buildAllowedHosts('127.0.0.1');
+
+    it('allows a missing Origin (non-browser clients)', () => {
+      expect(isAllowedOrigin(undefined, allowed)).toBe(true);
+    });
+
+    it('allows loopback origins on any port', () => {
+      expect(isAllowedOrigin('http://localhost:7247', allowed)).toBe(true);
+      expect(isAllowedOrigin('http://127.0.0.1:3000', allowed)).toBe(true);
+      expect(isAllowedOrigin('http://[::1]:7247', allowed)).toBe(true);
+    });
+
+    it('rejects other sites, opaque and non-http origins', () => {
+      expect(isAllowedOrigin('https://attacker.example', allowed)).toBe(false);
+      expect(isAllowedOrigin('http://localhost.attacker.example', allowed)).toBe(false);
+      expect(isAllowedOrigin('null', allowed)).toBe(false);
+      expect(isAllowedOrigin('file://', allowed)).toBe(false);
+      expect(isAllowedOrigin('chrome-extension://abc', allowed)).toBe(false);
+      expect(isAllowedOrigin('', allowed)).toBe(false);
+    });
+  });
+
+  describe('hostAllowlistMiddleware on a live server', () => {
+    let server;
+    let port;
+
+    beforeEach(async () => {
+      const app = express();
+      app.use(hostAllowlistMiddleware(buildAllowedHosts('127.0.0.1')));
+      app.get('/api/secret', (_req, res) => res.json({ secret: 'token' }));
+      server = await listenOnLoopback(app);
+      port = server.address().port;
+    });
+
+    afterEach(async () => {
+      await closeServer(server);
+    });
+
+    const get = (target, hostLine) => rawRequest(
+      port,
+      `GET ${target} HTTP/1.1\r\n${hostLine}Connection: close\r\n\r\n`
+    );
+
+    it('serves requests addressed to a loopback name', async () => {
+      for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`, `LOCALHOST:${port}`]) {
+        const res = await get('/api/secret', `Host: ${host}\r\n`);
+        expect(statusOf(res), host).toBe(200);
+        expect(res).toContain('"secret":"token"');
+      }
+    });
+
+    it('rejects a DNS-rebound Host with 403 before any route runs', async () => {
+      const res = await get('/api/secret', `Host: attacker.example:${port}\r\n`);
+      expect(statusOf(res)).toBe(403);
+      expect(res).not.toContain('token');
+    });
+
+    it('ignores X-Forwarded-Host', async () => {
+      const rejected = await get('/api/secret', `Host: attacker.example\r\nX-Forwarded-Host: localhost\r\n`);
+      expect(statusOf(rejected)).toBe(403);
+      const allowed = await get('/api/secret', `Host: localhost\r\nX-Forwarded-Host: attacker.example\r\n`);
+      expect(statusOf(allowed)).toBe(200);
+    });
+
+    it('rejects an absolute-form request target even with a loopback Host', async () => {
+      const res = await get('http://attacker.example/api/secret', 'Host: localhost\r\n');
+      expect(statusOf(res)).toBe(403);
+      expect(res).not.toContain('token');
+    });
+
+    it('rejects an HTTP/1.0 request with no Host', async () => {
+      const res = await rawRequest(port, 'GET /api/secret HTTP/1.0\r\n\r\n');
+      expect(statusOf(res)).toBe(403);
+    });
+  });
+});
+
+describe('WebSocket upgrade host and origin checks', () => {
+  let wsServer;
+  let httpServer;
+  let port;
+
+  beforeEach(async () => {
+    delete require.cache[require.resolve('../../src/ws/server')];
+    wsServer = require('../../src/ws/server');
+    httpServer = http.createServer();
+    await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    port = httpServer.address().port;
+  });
+
+  afterEach(async () => {
+    wsServer.closeAll();
+    await new Promise((resolve) => httpServer.close(resolve));
+  });
+
+  /** Resolve with 'open' or the HTTP status of a refused handshake. */
+  function connect(options = {}) {
+    return new Promise((resolve, reject) => {
+      const client = new WebSocket(`ws://127.0.0.1:${port}/ws`, options);
+      client.on('open', () => {
+        client.close();
+        resolve('open');
+      });
+      client.on('unexpected-response', (_req, res) => {
+        resolve(res.statusCode);
+        client.terminate();
+      });
+      client.on('error', reject);
+    });
+  }
+
+  it('accepts loopback hosts with no Origin or a loopback Origin', async () => {
+    wsServer.attachWebSocket(httpServer);
+    expect(await connect()).toBe('open');
+    expect(await connect({ headers: { Host: `localhost:${port}` } })).toBe('open');
+    expect(await connect({ headers: { Host: `[::1]:${port}` }, origin: `http://localhost:${port}` })).toBe('open');
+  });
+
+  it('rejects a DNS-rebound Host with 403', async () => {
+    wsServer.attachWebSocket(httpServer);
+    expect(await connect({ headers: { Host: `attacker.example:${port}` } })).toBe(403);
+  });
+
+  it('rejects a cross-site Origin with 403 even with a loopback Host', async () => {
+    wsServer.attachWebSocket(httpServer);
+    expect(await connect({ origin: 'https://attacker.example' })).toBe(403);
+    expect(await connect({ origin: 'null' })).toBe(403);
+  });
+
+  it('accepts the configured bind host when passed allowedHosts', async () => {
+    wsServer.attachWebSocket(httpServer, null, null, { allowedHosts: buildAllowedHosts('mybox.local') });
+    expect(await connect({ headers: { Host: `mybox.local:${port}` }, origin: `http://mybox.local:${port}` })).toBe('open');
+  });
+
+  it('defaults to loopback-only when no allowedHosts are passed', async () => {
+    wsServer.attachWebSocket(httpServer);
+    expect(await connect({ headers: { Host: `mybox.local:${port}` } })).toBe(403);
+  });
+});
