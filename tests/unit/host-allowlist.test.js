@@ -37,19 +37,32 @@ function statusOf(responseText) {
 describe('host allowlist', () => {
   describe('buildAllowedHosts', () => {
     it('always includes the loopback names', () => {
-      expect([...buildAllowedHosts()].sort()).toEqual(['127.0.0.1', '[::1]', 'localhost']);
+      const allowed = buildAllowedHosts();
+      expect([...allowed.hostnames].sort()).toEqual(['127.0.0.1', '[::1]', 'localhost']);
+      expect(allowed.anyIpAddress).toBe(false);
     });
 
     it('adds the configured bind host in canonical form', () => {
-      expect(buildAllowedHosts('MyBox.Local').has('mybox.local')).toBe(true);
-      expect(buildAllowedHosts('192.168.1.5').has('192.168.1.5')).toBe(true);
+      expect(buildAllowedHosts('MyBox.Local').hostnames.has('mybox.local')).toBe(true);
+      expect(buildAllowedHosts('192.168.1.5').hostnames.has('192.168.1.5')).toBe(true);
       // A bare IPv6 bind address is bracketed and compressed, as a browser sends it
-      expect(buildAllowedHosts('fe80:0:0:0:0:0:0:1').has('[fe80::1]')).toBe(true);
-      expect(buildAllowedHosts('[fe80::1]').has('[fe80::1]')).toBe(true);
+      expect(buildAllowedHosts('fe80:0:0:0:0:0:0:1').hostnames.has('[fe80::1]')).toBe(true);
+      expect(buildAllowedHosts('[fe80::1]').hostnames.has('[fe80::1]')).toBe(true);
+      expect(buildAllowedHosts('192.168.1.5').anyIpAddress).toBe(false);
+    });
+
+    it('accepts any IP address for a wildcard bind host', () => {
+      for (const wildcard of ['0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0']) {
+        const allowed = buildAllowedHosts(wildcard);
+        expect(allowed.anyIpAddress, wildcard).toBe(true);
+        expect(allowed.hostnames.size, wildcard).toBe(3);
+      }
     });
 
     it('ignores an unparseable bind host', () => {
-      expect(buildAllowedHosts('bad host').size).toBe(3);
+      const allowed = buildAllowedHosts('bad host');
+      expect(allowed.hostnames.size).toBe(3);
+      expect(allowed.anyIpAddress).toBe(false);
     });
   });
 
@@ -97,6 +110,19 @@ describe('host allowlist', () => {
     it('accepts the configured bind host', () => {
       expect(isAllowedRequest('mybox.local:7247', '/', buildAllowedHosts('mybox.local'))).toBe(true);
       expect(isAllowedRequest('mybox.local:7247', '/', allowed)).toBe(false);
+    });
+
+    it('with a wildcard bind, accepts IP-address Hosts but no other hostnames', () => {
+      const wildcard = buildAllowedHosts('0.0.0.0');
+      expect(isAllowedRequest('192.168.1.5:7247', '/', wildcard)).toBe(true);
+      expect(isAllowedRequest('10.0.0.2', '/', wildcard)).toBe(true);
+      expect(isAllowedRequest('[fe80::1]:7247', '/', wildcard)).toBe(true);
+      expect(isAllowedRequest('localhost:7247', '/', wildcard)).toBe(true);
+      expect(isAllowedRequest('attacker.example:7247', '/', wildcard)).toBe(false);
+      expect(isAllowedRequest('mybox.local:7247', '/', wildcard)).toBe(false);
+      expect(isAllowedRequest('192.168.1.5.nip.io:7247', '/', wildcard)).toBe(false);
+      // Without a wildcard bind, a LAN IP is refused
+      expect(isAllowedRequest('192.168.1.5:7247', '/', allowed)).toBe(false);
     });
 
     it('rejects non-origin-form request targets', () => {
@@ -258,5 +284,47 @@ describe('WebSocket upgrade host and origin checks', () => {
   it('defaults to loopback-only when no allowedHosts are passed', async () => {
     wsServer.attachWebSocket(httpServer);
     expect(await connect({ headers: { Host: `mybox.local:${port}` } })).toBe(403);
+  });
+
+  it('accepts a LAN IP Host and same-origin Origin with a wildcard bind host', async () => {
+    wsServer.attachWebSocket(httpServer, null, null, { allowedHosts: buildAllowedHosts('0.0.0.0') });
+    expect(await connect({ headers: { Host: `192.168.1.5:${port}` }, origin: `http://192.168.1.5:${port}` })).toBe('open');
+    expect(await connect({ headers: { Host: `attacker.example:${port}` } })).toBe(403);
+  });
+
+  /** Send a raw upgrade request for `target`; resolve with the response text ('' if the socket was destroyed). */
+  function rawUpgrade(target) {
+    return rawRequest(
+      port,
+      `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+      'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
+    );
+  }
+
+  it('refuses scheme-relative-looking paths without throwing', async () => {
+    wsServer.attachWebSocket(httpServer);
+    // `new URL('//:80', base)` throws; `new URL('//anything/ws', base).pathname` is '/ws'
+    expect(await rawUpgrade('//:80')).toBe('');
+    expect(await rawUpgrade('//anything/ws')).toBe('');
+    // The server is still up and still upgrades the real path
+    expect(await connect()).toBe('open');
+  });
+
+  it('keeps an error listener on a refused upgrade socket', async () => {
+    wsServer.attachWebSocket(httpServer);
+    // Runs after the production handler: emit what a peer reset would. With no
+    // 'error' listener on the socket, emit() throws (an uncaught exception).
+    const emitted = new Promise((resolve) => {
+      httpServer.on('upgrade', (_req, socket) => {
+        try {
+          socket.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+          resolve(null);
+        } catch (err) {
+          resolve(err);
+        }
+      });
+    });
+    await rawUpgrade('/not-ws');
+    expect(await emitted).toBeNull();
   });
 });

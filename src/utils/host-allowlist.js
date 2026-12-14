@@ -10,12 +10,19 @@
  * `Host: attacker.example:7247`. Rejecting every request whose Host names
  * anything but a loopback name (or the configured bind host) closes that hole.
  *
+ * With a wildcard bind (`0.0.0.0` or `::`), a Host that is an IP address is
+ * accepted too, so the server can be reached over the LAN by IP. That does not
+ * reopen the hole: rebinding needs an attacker-controlled hostname, since a
+ * browser sets Host from the page's URL, and a page on attacker.example can
+ * never send `Host: 192.168.1.5`.
+ *
  * Only the Host header is read. X-Forwarded-Host and similar proxy headers are
  * ignored (no proxy is trusted), and absolute-form request targets
  * (`GET http://other/ HTTP/1.1`), whose authority would override Host, are
  * rejected outright.
  */
 
+const net = require('net');
 const logger = require('./logger');
 
 /** Hostnames always accepted, in the canonical form `canonicalHostname` returns. */
@@ -39,21 +46,62 @@ function canonicalHostname(hostname) {
   }
 }
 
+/** Wildcard bind addresses, in canonical form. */
+const WILDCARD_HOSTNAMES = new Set(['0.0.0.0', '[::]']);
+
 /**
- * Build the set of Host names the server accepts: the loopback names plus the
- * configured bind host, if any.
- * @param {string} [bindHost] - The `host` config value (e.g. '127.0.0.1', '::1', 'mybox.local')
- * @returns {Set<string>} Canonical hostnames
+ * Whether a canonical hostname is an IP address (IPv4, or bracketed IPv6).
+ * @param {string} hostname - From canonicalHostname()
+ * @returns {boolean}
+ */
+function isIpAddress(hostname) {
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return net.isIPv6(hostname.slice(1, -1));
+  return net.isIPv4(hostname);
+}
+
+/**
+ * @typedef {Object} AllowedHosts
+ * @property {Set<string>} hostnames - Canonical hostnames always accepted
+ * @property {boolean} anyIpAddress - Also accept any IP address (wildcard bind)
+ */
+
+/**
+ * Build the Host names the server accepts: the loopback names plus the
+ * configured bind host, if any; with a wildcard bind host, any IP address too.
+ * @param {string} [bindHost] - The `host` config value (e.g. '127.0.0.1', '::1', '0.0.0.0', 'mybox.local')
+ * @returns {AllowedHosts}
  */
 function buildAllowedHosts(bindHost) {
-  const allowed = new Set(LOOPBACK_HOSTNAMES);
+  const hostnames = new Set(LOOPBACK_HOSTNAMES);
+  let anyIpAddress = false;
   if (typeof bindHost === 'string' && bindHost !== '') {
     // A bare IPv6 address (the form `listen()` takes) appears bracketed in Host.
     const bracketed = bindHost.includes(':') && !bindHost.startsWith('[') ? `[${bindHost}]` : bindHost;
     const canonical = canonicalHostname(bracketed);
-    if (canonical) allowed.add(canonical);
+    if (canonical && WILDCARD_HOSTNAMES.has(canonical)) anyIpAddress = true;
+    else if (canonical) hostnames.add(canonical);
   }
-  return allowed;
+  return { hostnames, anyIpAddress };
+}
+
+/**
+ * Whether a canonical hostname is accepted.
+ * @param {string} hostname - From parseHostHeader()
+ * @param {AllowedHosts} allowedHosts - From buildAllowedHosts()
+ * @returns {boolean}
+ */
+function isAllowedHostname(hostname, allowedHosts) {
+  return allowedHosts.hostnames.has(hostname) || (allowedHosts.anyIpAddress && isIpAddress(hostname));
+}
+
+/**
+ * Describe what allowedHosts accepts, for log messages.
+ * @param {AllowedHosts} allowedHosts
+ * @returns {string}
+ */
+function describeAllowedHosts(allowedHosts) {
+  const names = [...allowedHosts.hostnames].join(', ');
+  return allowedHosts.anyIpAddress ? `${names} or any IP address` : names;
 }
 
 /**
@@ -74,13 +122,13 @@ function parseHostHeader(hostHeader) {
  * and its Host header names an allowed host, on any port.
  * @param {string|undefined} hostHeader - The request's Host header
  * @param {string|undefined} requestUrl - The request target (`req.url`)
- * @param {Set<string>} allowedHosts - From buildAllowedHosts()
+ * @param {AllowedHosts} allowedHosts - From buildAllowedHosts()
  * @returns {boolean}
  */
 function isAllowedRequest(hostHeader, requestUrl, allowedHosts) {
   if (typeof requestUrl !== 'string' || !requestUrl.startsWith('/')) return false;
   const hostname = parseHostHeader(hostHeader);
-  return hostname !== null && allowedHosts.has(hostname);
+  return hostname !== null && isAllowedHostname(hostname, allowedHosts);
 }
 
 /**
@@ -114,7 +162,7 @@ function isAllowedOrigin(origin, hostHeader) {
 /**
  * Express middleware that rejects, with 403, any request `isAllowedRequest`
  * refuses. Mount it before every other middleware and route.
- * @param {Set<string>} allowedHosts - From buildAllowedHosts()
+ * @param {AllowedHosts} allowedHosts - From buildAllowedHosts()
  * @returns {import('express').RequestHandler}
  */
 function hostAllowlistMiddleware(allowedHosts) {
@@ -123,7 +171,7 @@ function hostAllowlistMiddleware(allowedHosts) {
       next();
       return;
     }
-    logger.warn(`Rejected request with Host ${JSON.stringify(req.headers.host ?? null)}: pair-review only answers requests addressed to ${[...allowedHosts].join(', ')}`);
+    logger.warn(`Rejected request with Host ${JSON.stringify(req.headers.host ?? null)}: pair-review only answers requests addressed to ${describeAllowedHosts(allowedHosts)}`);
     res.status(403).type('text/plain').send('Forbidden: Host header not allowed');
   };
 }

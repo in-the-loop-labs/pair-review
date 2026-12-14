@@ -15,14 +15,20 @@ let heartbeatTimer = null;
  * @param {Object} [db] - Database instance (unused, kept for signature compatibility)
  * @param {Object} [poolLifecycle] - WorktreePoolLifecycle instance for pool session management
  * @param {Object} [options]
- * @param {Set<string>} [options.allowedHosts] - Host names to accept (from
- *   buildAllowedHosts); defaults to the loopback names only
+ * @param {import('../utils/host-allowlist').AllowedHosts} [options.allowedHosts] -
+ *   Hosts to accept (from buildAllowedHosts); defaults to the loopback names only
  */
 function attachWebSocket(httpServer, db, poolLifecycle, options = {}) {
   wss = new WebSocketServer({ noServer: true });
   const allowedHosts = options.allowedHosts || buildAllowedHosts();
 
   httpServer.on('upgrade', (request, socket, head) => {
+    // http.Server removes its own socket error listener before emitting
+    // 'upgrade', so until handleUpgrade adds one, a peer reset (EPIPE,
+    // ECONNRESET) on this socket would be an uncaught exception.
+    const onSocketError = (err) => logger.debug(`WS: upgrade socket error: ${err.message}`);
+    socket.on('error', onSocketError);
+
     // DNS-rebinding and cross-site guard: the same Host check as the HTTP
     // middleware, plus a same-origin check on Origin, since browsers let any page
     // open a WebSocket to localhost.
@@ -33,12 +39,15 @@ function attachWebSocket(httpServer, db, poolLifecycle, options = {}) {
       return;
     }
 
-    const { pathname } = new URL(request.url, 'http://localhost');
+    // Compare the raw path: `new URL()` would read a `//host/...` target as
+    // scheme-relative (throwing on `//:80`, or turning `//x/ws` into `/ws`).
+    const pathname = request.url.split('?')[0];
     if (pathname !== '/ws') {
       socket.destroy();
       return;
     }
 
+    socket.removeListener('error', onSocketError);
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request);
     });
