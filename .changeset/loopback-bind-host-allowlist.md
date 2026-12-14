@@ -1,5 +1,5 @@
 ---
-"@in-the-loop-labs/pair-review": minor
+"@in-the-loop-labs/pair-review": patch
 ---
 
 The server now listens on `127.0.0.1` by default instead of every network interface, so other machines can no longer connect to it. Set the new `host` config key, or the `PAIR_REVIEW_HOST` environment variable, to listen on another address (for example `0.0.0.0` to listen on every interface); it shows read-only on the settings page and applies on the next start. The server also rejects, with `403`, any HTTP request or WebSocket connection whose `Host` header names anything but `localhost`, `127.0.0.1`, `[::1]` or the configured `host`, so a web page cannot reach it through DNS rebinding, and it accepts a WebSocket connection from a browser page only when the page is pair-review's own (its `Origin` matches the `Host` header). To reach pair-review from other machines as before, set `host` to `0.0.0.0` (or `::`): with a wildcard `host` the server also accepts any IP address in `Host`, so LAN access by IP works and pair-review's own `localhost` clients keep working. To reach it by a LAN hostname, set `host` to that name. Neither change adds authentication: any program on the same machine can still call the API, and with a non-loopback `host` so can any machine that reaches it.
