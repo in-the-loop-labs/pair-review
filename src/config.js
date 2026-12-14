@@ -483,19 +483,22 @@ async function loadConfig() {
     process.exit(1);
   }
 
-  // PAIR_REVIEW_HOST env var overrides all config layers
+  // Validate the config files' host BEFORE the env override: a host locked as
+  // `final` ignores PAIR_REVIEW_HOST (startServer binds
+  // GlobalSettingsService.resolve('host')), so the file value must be valid
+  // even when the env var would mask it here.
+  if (!validateHost(mergedConfig.host)) {
+    logger.error(`Invalid host "${mergedConfig.host}"`);
+    process.exit(1);
+  }
+
+  // PAIR_REVIEW_HOST env var overrides the config files (unless host is final)
   if (process.env.PAIR_REVIEW_HOST !== undefined && process.env.PAIR_REVIEW_HOST !== '') {
     if (!validateHost(process.env.PAIR_REVIEW_HOST)) {
       logger.error(`Invalid PAIR_REVIEW_HOST env var "${process.env.PAIR_REVIEW_HOST}" (must be a non-empty host or IP address with no whitespace)`);
       process.exit(1);
     }
     mergedConfig.host = process.env.PAIR_REVIEW_HOST;
-  }
-
-  // Validate host
-  if (!validateHost(mergedConfig.host)) {
-    logger.error(`Invalid host "${mergedConfig.host}"`);
-    process.exit(1);
   }
 
   // Load global instructions from ~/.pair-review/global-instructions.md

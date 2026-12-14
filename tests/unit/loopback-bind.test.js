@@ -113,6 +113,13 @@ describe('loopback bind configuration', () => {
       mockGlobalConfig({ port: 7247, host: ' ' });
       await expect(loadConfig()).rejects.toThrow('process.exit(1)');
     });
+
+    it('exits on an invalid host in config even when PAIR_REVIEW_HOST is valid', async () => {
+      // A final host ignores the env var, so the file value must be valid on its own.
+      process.env.PAIR_REVIEW_HOST = '127.0.0.1';
+      mockGlobalConfig({ port: 7247, host: '', final: ['host'] });
+      await expect(loadConfig()).rejects.toThrow('process.exit(1)');
+    });
   });
 
   // startServer binds globalSettings.resolve('host'), so these pin the host it binds.
