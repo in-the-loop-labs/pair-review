@@ -19,7 +19,9 @@
  * Only the Host header is read. X-Forwarded-Host and similar proxy headers are
  * ignored (no proxy is trusted), and absolute-form request targets
  * (`GET http://other/ HTTP/1.1`), whose authority would override Host, are
- * rejected outright.
+ * rejected outright. The one proxy header read is X-Forwarded-Proto, and only
+ * by the WebSocket Origin check, to choose the scheme it expects (see
+ * isAllowedOrigin); it never widens which hosts are accepted.
  */
 
 const net = require('net');
@@ -136,27 +138,37 @@ function isAllowedRequest(hostHeader, requestUrl, allowedHosts) {
  * send Origin on a WebSocket handshake, and WebSockets are not covered by the
  * same-origin policy, so a page on any site could otherwise connect to
  * ws://localhost:<port>/ws and read its events. A browser handshake is
- * accepted only from the server's own origin: an `http:` Origin whose host and port
- * match the Host header (pages on other loopback ports are refused too).
+ * accepted only from the server's own origin: an Origin whose host and port
+ * match the Host header (pages on other loopback ports are refused too), with
+ * scheme `http:`, or `https:` when the first X-Forwarded-Proto value is
+ * `https` (a page served through a local HTTPS reverse proxy that keeps Host).
+ * Any other X-Forwarded-Proto value, or none, means `http:`. A browser page
+ * cannot set X-Forwarded-Proto on a WebSocket handshake (the WebSocket API sets
+ * no custom headers), so honouring it lets no other page in.
  * Non-browser clients send no Origin and are allowed. Check the Host header
  * with isAllowedRequest first.
  * @param {string|undefined} origin - The handshake's Origin header
  * @param {string|undefined} hostHeader - The handshake's Host header
+ * @param {string|undefined} [forwardedProto] - The handshake's X-Forwarded-Proto header
  * @returns {boolean}
  */
-function isAllowedOrigin(origin, hostHeader) {
+function isAllowedOrigin(origin, hostHeader, forwardedProto) {
   if (origin === undefined) return true;
   if (typeof origin !== 'string' || typeof hostHeader !== 'string' || !HOST_HEADER_RE.test(hostHeader)) return false;
+  // Node joins repeated headers with ', '; the first value is what the outermost
+  // proxy (or the client) sent. Only the scheme it picks changes, never the host.
+  const proto = typeof forwardedProto === 'string' ? forwardedProto.split(',')[0].trim().toLowerCase() : '';
+  const scheme = proto === 'https' ? 'https:' : 'http:';
   let originUrl;
   let hostUrl;
   try {
     originUrl = new URL(origin);
-    hostUrl = new URL(`http://${hostHeader}/`);
+    hostUrl = new URL(`${scheme}//${hostHeader}/`);
   } catch {
     return false; // includes the opaque origin "null"
   }
-  // `host` is hostname[:port], canonicalized, with the default port 80 dropped
-  return originUrl.protocol === 'http:' && originUrl.host === hostUrl.host;
+  // `host` is hostname[:port], canonicalized, with the scheme's default port dropped
+  return originUrl.protocol === scheme && originUrl.host === hostUrl.host;
 }
 
 /**
