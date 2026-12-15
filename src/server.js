@@ -12,6 +12,7 @@ const logger = require('./utils/logger');
 const { attachWebSocket, closeAll: closeAllWS } = require('./ws');
 const { WorktreePoolLifecycle } = require('./git/worktree-pool-lifecycle');
 const { resolveDbPath, computeDbId } = require('./utils/db-identity');
+const { buildAllowedHosts, hostAllowlistMiddleware } = require('./utils/host-allowlist');
 
 let db = null;
 let server = null;
@@ -135,15 +136,16 @@ function requestLogger(req, res, next) {
  * @param {express.Application} app - Express app instance
  * @param {number} startPort - Starting port number
  * @param {number} maxAttempts - Maximum number of ports to try
+ * @param {string} [host='127.0.0.1'] - Interface address to bind to
  * @returns {Promise<number>} - Available port number
  */
-function findAvailablePort(app, startPort, maxAttempts = 20) {
+function findAvailablePort(app, startPort, maxAttempts = 20, host = '127.0.0.1') {
   return new Promise((resolve, reject) => {
     let attempts = 0;
     let currentPort = startPort;
     
     function tryPort() {
-      const testServer = app.listen(currentPort, (error) => {
+      const testServer = app.listen(currentPort, host, (error) => {
         if (error) {
           testServer.close();
           console.log(`Port ${currentPort} is already in use`);
@@ -240,6 +242,10 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     // read-only settings) stay correct.
     const globalSettings = new GlobalSettingsService({ db, baseConfig: config, layers });
     Object.assign(config, globalSettings.buildEffectiveConfig());
+    // loadConfig() applies PAIR_REVIEW_HOST unconditionally; re-resolve so a
+    // host locked as `final` by configuration ignores the env var, and the
+    // address we bind is the one the settings page reports.
+    config.host = globalSettings.resolve('host').value;
 
     // Apply provider configuration overrides (custom models, commands, etc.)
     applyConfigOverrides(config);
@@ -290,7 +296,14 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     
     // Create Express app
     const app = express();
-    
+
+    // DNS-rebinding guard: reject any request whose Host header is not a
+    // loopback name or the configured bind host. Mounted before every other
+    // middleware and route so no handler (static files included) runs first.
+    const host = config.host;
+    const allowedHosts = buildAllowedHosts(host);
+    app.use(hostAllowlistMiddleware(allowedHosts));
+
     // Middleware
     app.use(requestLogger);
     app.use(express.json());
@@ -541,7 +554,7 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     // Find available port and start server
     const port = config.single_port !== false
       ? config.port  // single-port mode: use exact port, fail if unavailable
-      : await findAvailablePort(app, config.port);
+      : await findAvailablePort(app, config.port, 20, host);
 
     // Check provider availability before accepting requests so /api/config
     // returns accurate pi_available on the very first request (avoids race
@@ -558,9 +571,12 @@ async function startServer(sharedDb = null, sharedPoolLifecycle = null, options 
     }
 
     await new Promise((resolve, reject) => {
-      server = app.listen(port, () => {
-        console.log(`Server running on http://localhost:${port}`);
-        attachWebSocket(server, db, poolLifecycle);
+      server = app.listen(port, host, () => {
+        const displayHost = (host === '127.0.0.1' || host === '0.0.0.0' || host === '::')
+          ? 'localhost'
+          : (host.includes(':') ? `[${host}]` : host);
+        console.log(`Server running on http://${displayHost}:${port}`);
+        attachWebSocket(server, db, poolLifecycle, { allowedHosts });
         resolve();
       });
 
@@ -667,4 +683,4 @@ if (require.main === module) {
   startServer();
 }
 
-module.exports = { startServer, applyEnvOverrides, applyHostQueryCorrection, buildHealthPayload };
+module.exports = { startServer, findAvailablePort, applyEnvOverrides, applyHostQueryCorrection, buildHealthPayload };

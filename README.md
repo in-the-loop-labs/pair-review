@@ -510,6 +510,14 @@ On first run, pair-review creates `~/.pair-review/config.example.json` with comp
 
 For advanced configuration with custom providers and models, see [AI Provider Configuration](#ai-provider-configuration) below.
 
+#### Network access
+
+The server listens on `127.0.0.1` by default, so other machines cannot connect to it. To listen on another address, set `host` in a config file (for example `"host": "::1"` or `"host": "0.0.0.0"`) or the `PAIR_REVIEW_HOST` environment variable, which overrides the config files. It applies on the next start.
+
+The server answers only requests whose `Host` header names `localhost`, `127.0.0.1`, `[::1]` or the configured `host`, on any port; it rejects the rest with `403`. This stops a web page from reaching the server through DNS rebinding (pointing its own domain name at `127.0.0.1`). WebSocket connections get the same check, and a connection from a browser page must also come from pair-review's own page: its `Origin` must be `http://` plus the same host and port as its `Host` header. With a wildcard `host` (`0.0.0.0` or `::`), the server listens on every interface and also accepts a `Host` that is any IP address, so other machines can reach it by IP (`http://192.168.1.5:7247`); hostnames other than the loopback names are still rejected. This does not reopen DNS rebinding, which needs a hostname the attacker controls. To reach pair-review by a LAN hostname instead, set `host` to that name. pair-review itself (browser launch, single-port delegation, the API address it gives chat agents) always uses `http://localhost:<port>`, so with a `host` that `localhost` does not reach (a specific LAN name or address), those stop working; a wildcard `host` keeps them working.
+
+Neither the loopback default nor the `Host` check is authentication: the API has none, and any program running on the same machine can call it. With a `host` other than a loopback address, so can any machine that reaches that address, since a client other than a browser can send any `Host` header.
+
 #### Feature toggles
 
 | Key | Default | Description |
@@ -543,7 +551,7 @@ Most global settings can also be viewed and edited in the app: open the gear ico
 - **Persistence**: in-app edits are stored in pair-review's local database (`~/.pair-review/database.db`), never written back to your config files.
 - **Precedence**: in-app settings > environment variables > `.pair-review/config.local.json` (project) > `.pair-review/config.json` (project) > `~/.pair-review/config.local.json` > `~/.pair-review/config.json` > built-in defaults. Repo-scoped settings and explicit per-run CLI flags still take precedence over global settings.
 - **Reset**: a per-setting Reset button removes the in-app override, falling back to whatever the config files or defaults provide.
-- **Immediate vs. restart**: most settings take effect immediately; a few (marked in the UI, e.g. retention windows and debug flags) apply on next start. Bootstrap values such as `port`, `db_name`, and tokens are shown read-only with their source.
+- **Immediate vs. restart**: most settings take effect immediately; a few (marked in the UI, e.g. retention windows and debug flags) apply on next start. Bootstrap values such as `host`, `port`, `db_name`, and tokens are shown read-only with their source.
 - **Default for Analysis**: under **AI Defaults**, the **Default for Analysis** control is a single choice — either your Default Provider/Model pair (the rows below it) *or* a saved Review Council, picked from the same rich dropdown used on the repository settings page (it shows each council's name and Standard/Advanced type). When a council is selected, a composition preview beneath the dropdown shows its reviewers/models, levels, and consolidation — just like the repository settings page — while the base option shows a short hint that analysis uses the Provider/Model rows. A global default council is used wherever a repository has not chosen its own default council, and it outranks the global provider/model default. Precedence for analysis: explicit `--council`/`--provider`/`--model` per run › repo default council › **global default council** › repo default provider/model › global default provider/model. Note that single-model paths — hunk summaries, tours, and the MCP `start_analysis` tool — deliberately ignore councils, so a global default council does **not** change those (this matches how repo default councils behave).
 
 Two config keys control the settings page itself:
@@ -580,6 +588,7 @@ pair-review supports several environment variables for customizing behavior:
 | `PAIR_REVIEW_PI_CMD` | Custom command to invoke Pi CLI | `pi` |
 | `PAIR_REVIEW_OMP_CMD` | Custom command to invoke OMP (Oh My Pi) CLI | `omp` |
 | `PAIR_REVIEW_MUSE_CMD` | Custom command to invoke Muse Code CLI | `muse` |
+| `PAIR_REVIEW_HOST` | Address the server listens on; overrides `host` in the config files (see [Network access](#network-access)) | `127.0.0.1` |
 | `PAIR_REVIEW_LEVEL_TIMEOUT_MS` | Timeout, in milliseconds, of each AI call of a single-model analysis; overrides `level_timeout_ms` in the config files (see [Analysis timeouts](#analysis-timeouts)) | provider's own |
 
 **Note:** `GITHUB_TOKEN` is the standard environment variable used by many GitHub tools (gh CLI, GitHub Actions, etc.). When set, it takes precedence over the `github_token` field in the config file.

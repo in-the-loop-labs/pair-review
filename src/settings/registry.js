@@ -393,6 +393,17 @@ const REGISTRY = [
     restartRequired: true
   },
   {
+    key: 'host',
+    label: 'Bind host',
+    description: 'Interface address the server binds to. Bootstrap value; edit via config file or PAIR_REVIEW_HOST env var.',
+    group: 'readonly',
+    type: 'string',
+    default: '127.0.0.1',
+    editable: false,
+    restartRequired: true,
+    envVar: 'PAIR_REVIEW_HOST'
+  },
+  {
     key: 'port',
     label: 'Port',
     description: 'Server port. Bootstrap value; edit via config file or PORT env var.',
