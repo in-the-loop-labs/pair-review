@@ -165,7 +165,7 @@ describe('host allowlist', () => {
       expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev:443', 'https')).toBe(true);
       expect(isAllowedOrigin('https://review.example.dev:8443', 'review.example.dev:8443', 'https')).toBe(true);
       expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'HTTPS')).toBe(true);
-      // Repeated headers arrive joined; the first value is the client-facing hop
+      // Repeated headers arrive joined with ', '; the first value counts
       expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'https, http')).toBe(true);
       // Same-origin still means same host and port
       expect(isAllowedOrigin('https://attacker.example', 'review.example.dev', 'https')).toBe(false);

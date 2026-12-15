@@ -143,7 +143,8 @@ function isAllowedRequest(hostHeader, requestUrl, allowedHosts) {
  * scheme `http:`, or `https:` when the first X-Forwarded-Proto value is
  * `https` (a page served through a local HTTPS reverse proxy that keeps Host).
  * Any other X-Forwarded-Proto value, or none, means `http:`. A browser page
- * cannot set X-Forwarded-Proto, so honouring it lets no other page in.
+ * cannot set X-Forwarded-Proto on a WebSocket handshake (the WebSocket API sets
+ * no custom headers), so honouring it lets no other page in.
  * Non-browser clients send no Origin and are allowed. Check the Host header
  * with isAllowedRequest first.
  * @param {string|undefined} origin - The handshake's Origin header
@@ -154,7 +155,8 @@ function isAllowedRequest(hostHeader, requestUrl, allowedHosts) {
 function isAllowedOrigin(origin, hostHeader, forwardedProto) {
   if (origin === undefined) return true;
   if (typeof origin !== 'string' || typeof hostHeader !== 'string' || !HOST_HEADER_RE.test(hostHeader)) return false;
-  // Node joins repeated headers with ', '; the first value is the client-facing hop.
+  // Node joins repeated headers with ', '; the first value is what the outermost
+  // proxy (or the client) sent. Only the scheme it picks changes, never the host.
   const proto = typeof forwardedProto === 'string' ? forwardedProto.split(',')[0].trim().toLowerCase() : '';
   const scheme = proto === 'https' ? 'https:' : 'http:';
   let originUrl;
