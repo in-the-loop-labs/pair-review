@@ -160,6 +160,29 @@ describe('host allowlist', () => {
       expect(isAllowedOrigin('', 'localhost:7247')).toBe(false);
     });
 
+    it('with X-Forwarded-Proto https, expects an https Origin on the same host and port', () => {
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'https')).toBe(true);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev:443', 'https')).toBe(true);
+      expect(isAllowedOrigin('https://review.example.dev:8443', 'review.example.dev:8443', 'https')).toBe(true);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'HTTPS')).toBe(true);
+      // Repeated headers arrive joined; the first value is the client-facing hop
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'https, http')).toBe(true);
+      // Same-origin still means same host and port
+      expect(isAllowedOrigin('https://attacker.example', 'review.example.dev', 'https')).toBe(false);
+      expect(isAllowedOrigin('https://review.example.dev:8443', 'review.example.dev', 'https')).toBe(false);
+      // No http Origin once the proxy says the page is https
+      expect(isAllowedOrigin('http://review.example.dev', 'review.example.dev', 'https')).toBe(false);
+    });
+
+    it('expects an http Origin for any other X-Forwarded-Proto value', () => {
+      expect(isAllowedOrigin('http://localhost:7247', 'localhost:7247', 'http')).toBe(true);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'http')).toBe(false);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'http, https')).toBe(false);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', 'wss')).toBe(false);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev', '')).toBe(false);
+      expect(isAllowedOrigin('https://review.example.dev', 'review.example.dev')).toBe(false);
+    });
+
     it('rejects any Origin when the Host header is missing or malformed', () => {
       expect(isAllowedOrigin('http://localhost:7247', undefined)).toBe(false);
       expect(isAllowedOrigin('http://localhost:7247', 'evil@localhost:7247')).toBe(false);
@@ -279,6 +302,17 @@ describe('WebSocket upgrade host and origin checks', () => {
   it('accepts the configured bind host when passed allowedHosts', async () => {
     wsServer.attachWebSocket(httpServer, null, null, { allowedHosts: buildAllowedHosts('mybox.local') });
     expect(await connect({ headers: { Host: `mybox.local:${port}` }, origin: `http://mybox.local:${port}` })).toBe('open');
+  });
+
+  it('behind an HTTPS reverse proxy, accepts its https Origin only with X-Forwarded-Proto https', async () => {
+    wsServer.attachWebSocket(httpServer, null, null, { allowedHosts: buildAllowedHosts('review.example.dev') });
+    const host = { Host: 'review.example.dev' };
+    expect(await connect({ headers: { ...host, 'X-Forwarded-Proto': 'https' }, origin: 'https://review.example.dev' })).toBe('open');
+    expect(await connect({ headers: host, origin: 'https://review.example.dev' })).toBe(403);
+    expect(await connect({ headers: { ...host, 'X-Forwarded-Proto': 'https' }, origin: 'http://review.example.dev' })).toBe(403);
+    expect(await connect({ headers: { ...host, 'X-Forwarded-Proto': 'https' }, origin: 'https://attacker.example' })).toBe(403);
+    // X-Forwarded-Proto never widens the Host check
+    expect(await connect({ headers: { Host: 'attacker.example', 'X-Forwarded-Proto': 'https' }, origin: 'https://attacker.example' })).toBe(403);
   });
 
   it('defaults to loopback-only when no allowedHosts are passed', async () => {
