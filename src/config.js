@@ -69,6 +69,7 @@ const MANAGED_CONFIG_FILE = path.join(PACKAGE_ROOT, 'config.managed.json');
 const DEFAULT_CONFIG = {
   github_token: "",
   github_token_command: "gh auth token",  // Shell command whose stdout is used as the GitHub token
+  host: "127.0.0.1",  // Interface address the HTTP server binds to (loopback-only by default)
   port: 7247,
   single_port: true,  // When true, reuse a single server on the configured port; new invocations delegate to the running server
   theme: "light",
@@ -116,6 +117,15 @@ const DEFAULT_CONFIG = {
  */
 function validatePort(port) {
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
+
+/**
+ * Validates bind host address
+ * @param {string} host - Hostname or IP address to bind to
+ * @returns {boolean} - True if valid
+ */
+function validateHost(host) {
+  return typeof host === 'string' && host.length > 0 && !/[\s\x00-\x1f\x7f]/.test(host);
 }
 
 /**
@@ -471,6 +481,24 @@ async function loadConfig() {
   if (!validatePort(mergedConfig.port)) {
     logger.error(`Invalid port number ${mergedConfig.port}`);
     process.exit(1);
+  }
+
+  // Validate the config files' host BEFORE the env override: a host locked as
+  // `final` ignores PAIR_REVIEW_HOST (startServer binds
+  // GlobalSettingsService.resolve('host')), so the file value must be valid
+  // even when the env var would mask it here.
+  if (!validateHost(mergedConfig.host)) {
+    logger.error(`Invalid host "${mergedConfig.host}"`);
+    process.exit(1);
+  }
+
+  // PAIR_REVIEW_HOST env var overrides the config files (unless host is final)
+  if (process.env.PAIR_REVIEW_HOST !== undefined && process.env.PAIR_REVIEW_HOST !== '') {
+    if (!validateHost(process.env.PAIR_REVIEW_HOST)) {
+      logger.error(`Invalid PAIR_REVIEW_HOST env var "${process.env.PAIR_REVIEW_HOST}" (must be a non-empty host or IP address with no whitespace)`);
+      process.exit(1);
+    }
+    mergedConfig.host = process.env.PAIR_REVIEW_HOST;
   }
 
   // Load global instructions from ~/.pair-review/global-instructions.md
@@ -1845,6 +1873,7 @@ module.exports = {
   loadConfig,
   getConfigDir,
   validatePort,
+  validateHost,
   getGitHubToken,
   resolveHostBinding,
   isExclusiveAltHost,
