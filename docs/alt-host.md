@@ -558,6 +558,17 @@ attaching inline comments to a pending review in a single request). For
 these, pair-review supports a documented extension contract that an
 alt-host can implement.
 
+### `X-Shopify-Agent` request header
+
+Every API request pair-review makes, REST and GraphQL, to any host, carries
+`X-Shopify-Agent: pair-review`. It names the program that posted a comment or
+review for the person whose token was used, so a host can show that as a label
+beside the author (Shopify's Delta reads it on writes that create a comment,
+review comment or review). The value is always `pair-review`, whichever agent
+drafted the text: pair-review does not forward a `SHOPIFY_AGENT` environment
+variable or any other caller-supplied value. Hosts that do not know the header,
+github.com included, ignore it.
+
 ### Pending-review comments contract
 
 > `POST {api_host}/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments`

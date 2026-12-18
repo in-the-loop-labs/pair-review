@@ -2801,6 +2801,70 @@ describe('GitHubClient', () => {
     });
   });
 
+  describe('X-Shopify-Agent label header', () => {
+    let originalFetch;
+    let logSpy;
+    let sent;
+
+    // Minimal fetch Response octokit's request layer can parse; records each
+    // outgoing request so tests can assert on its method, URL and headers.
+    function stubFetch(bodyObj) {
+      globalThis.fetch = vi.fn(async (url, opts) => {
+        sent.push({ url, method: opts.method, headers: opts.headers });
+        const bodyText = JSON.stringify(bodyObj);
+        const entries = [['content-type', 'application/json; charset=utf-8']];
+        return {
+          url,
+          status: 200,
+          headers: {
+            get: (name) => (name.toLowerCase() === 'content-type' ? entries[0][1] : null),
+            [Symbol.iterator]: function* () { yield* entries; }
+          },
+          json: async () => JSON.parse(bodyText),
+          text: async () => bodyText
+        };
+      });
+    }
+
+    beforeEach(() => {
+      originalFetch = globalThis.fetch;
+      sent = [];
+      logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      logSpy.mockRestore();
+    });
+
+    it('sends X-Shopify-Agent: pair-review when submitting a review to an alt host', async () => {
+      stubFetch({ id: 7, html_url: 'https://althost.example/o/r/pull/1#pullrequestreview-7' });
+      const client = new GitHubClient({ token: 't', apiHost: 'https://althost.example/api/v3' });
+
+      await client.createReview('o', 'r', 1, 'COMMENT', 'Looks good', [
+        { path: 'a.js', line: 1, body: 'nit', commit_id: 'abc1234' }
+      ]);
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0].method).toBe('POST');
+      expect(sent[0].url).toBe('https://althost.example/api/v3/repos/o/r/pulls/1/reviews');
+      expect(sent[0].headers['x-shopify-agent']).toBe('pair-review');
+    });
+
+    it('sends it on GraphQL mutations too, and overrides any per-request value', async () => {
+      stubFetch({ data: { ok: true } });
+      const client = new GitHubClient('test-token');
+
+      await client.octokit.graphql('mutation { ok }', {
+        headers: { 'x-shopify-agent': 'Claude Code' }
+      });
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0].url).toBe('https://api.github.com/graphql');
+      expect(sent[0].headers['x-shopify-agent']).toBe('pair-review');
+    });
+  });
+
   describe('headSha propagation to the host pending-review-comments path', () => {
     it('forwards prContext.headSha through downstreamPrContext to addCommentsInBatches', async () => {
       const client = new GitHubClient({

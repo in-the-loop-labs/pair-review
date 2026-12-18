@@ -46,6 +46,19 @@ async function fetchKeepingErrorCode(...args) {
 }
 
 /**
+ * `X-Shopify-Agent` names the program that wrote a comment or review for the
+ * person whose token posts it. Delta (a GitHub-compatible alt host) reads it
+ * on writes that create a comment, review comment or review, and shows it as a
+ * label beside the author; it never fails a write over it. pair-review always
+ * sends its own name: it is what posted the text, whichever agent drafted it,
+ * so it never forwards `SHOPIFY_AGENT` or a caller-supplied value. Sent on
+ * every request to every host (reads and github.com, which ignore it), so
+ * there is no per-host or per-route special case.
+ */
+const AGENT_HEADER = 'x-shopify-agent';
+const AGENT_NAME = 'pair-review';
+
+/**
  * Build the `Authorization` header value for a token, mirroring
  * `@octokit/auth-token`'s scheme selection: JWTs (three dot-delimited
  * segments) use the `bearer` scheme; everything else (classic/fine-grained
@@ -169,7 +182,8 @@ class GitHubClient {
    *     (REST via `octokit.rest.*`/`octokit.paginate` AND GraphQL via
    *     `octokit.graphql` — both flow through this pipeline). We do this
    *     instead of passing `auth` to the constructor precisely so the token
-   *     is read late, per-request.
+   *     is read late, per-request. The same hook stamps
+   *     `X-Shopify-Agent: pair-review` (see `AGENT_HEADER`).
    *  2. `wrap('request')` implements refresh-on-401: on a 401, if a `refresh`
    *     capability exists and the request has not already been retried, it
    *     obtains a fresh token (coalescing concurrent refreshes onto one shared
@@ -188,10 +202,12 @@ class GitHubClient {
     // dispatch time, so requests issued after a refresh — including
     // pagination follow-ups and the retry below — always carry the latest
     // token. Registered BEFORE the wrap hook so it re-runs on the retry.
+    // Also stamps the agent label, last so no per-request header overrides it.
     octokit.hook.before('request', (options) => {
       options.headers = {
         ...options.headers,
-        authorization: withAuthorizationPrefix(this.token)
+        authorization: withAuthorizationPrefix(this.token),
+        [AGENT_HEADER]: AGENT_NAME
       };
     });
 
