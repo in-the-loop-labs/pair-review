@@ -466,6 +466,7 @@ async function loadConfig() {
   // Validate per-repo config invariants. Throws on the first violation
   // so misconfiguration fails loudly at startup rather than at runtime.
   validateRepoConfig(mergedConfig);
+  sanitizeApiHeaders(mergedConfig);
 
   // PORT env var overrides all config layers (used by Preview and similar harnesses)
   if (process.env.PORT) {
@@ -685,6 +686,10 @@ function isExclusiveAltHost(repoConfig) {
  * `clone_url`, or `null` when unset. Like `features`, it describes the ALT
  * host, so the github.com binding of a DUAL repo always reports `null`.
  *
+ * The binding also carries `apiHeaders` — the repo's `api_headers` (extra
+ * request headers, sanitised by `loadConfig`) on an alt-host binding, and
+ * `{}` on any github.com binding, a DUAL repo's included.
+ *
  * Refreshable sources (`repo:token_command`, `config:github_token_command`)
  * additionally carry a `refresh` closure on the returned binding. Calling
  * `refresh()` busts the cached token for that exact source, re-runs the
@@ -696,7 +701,7 @@ function isExclusiveAltHost(repoConfig) {
  * @param {string|null|undefined} repository - "owner/repo" identifier, or null/undefined for no-repo fallback
  * @param {Object} config - Configuration object from loadConfig()
  * @param {{ host?: string|null }} [options] - Per-PR host override (see above)
- * @returns {{ apiHost: string|null, host: string|null, token: string, features: Object, cloneUrl: string|null, source: string, refresh: (function(): string)|null }}
+ * @returns {{ apiHost: string|null, host: string|null, token: string, features: Object, cloneUrl: string|null, apiHeaders: Object<string, string>, source: string, refresh: (function(): string)|null }}
  */
 function resolveHostBinding(repository, config, options = {}) {
   const safeConfig = config || {};
@@ -754,6 +759,13 @@ function resolveHostBinding(repository, config, options = {}) {
     : null;
   const cloneUrl = isDualGithubBinding ? null : configuredCloneUrl;
 
+  // Extra request headers configured for this repo's alt host. Sent only on
+  // the alt binding: like the repo-scoped token, they are meant for the
+  // configured `api_host`, so a github.com binding (plain or dual) has none.
+  const apiHeaders = (isAltBinding && repoConfig && repoConfig.api_headers && typeof repoConfig.api_headers === 'object')
+    ? { ...repoConfig.api_headers }
+    : {};
+
   // Token resolution
   let token = '';
   let source = 'none';
@@ -763,7 +775,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = process.env.GITHUB_TOKEN;
     source = 'env:GITHUB_TOKEN';
     logger.debug('Using GitHub token from GITHUB_TOKEN environment variable');
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 2. Repo-level literal token (alt-host credential; not used for a dual
@@ -772,7 +784,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = repoConfig.token;
     source = 'repo:token';
     logger.debug(`Using token from repos[${repository}].token`);
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 3. Repo-level token_command
@@ -785,6 +797,7 @@ function resolveHostBinding(repository, config, options = {}) {
         token: result,
         features,
         cloneUrl,
+        apiHeaders,
         source: 'repo:token_command',
         refresh: _makeRefresh(repository, safeConfig, 'repo:token_command', options)
       };
@@ -798,7 +811,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = safeConfig.github_token;
     source = 'config:github_token';
     logger.debug('Using GitHub token from config.github_token');
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 5. Top-level github_token_command. Like step 4, github.com-only.
@@ -815,6 +828,7 @@ function resolveHostBinding(repository, config, options = {}) {
         token: result,
         features,
         cloneUrl,
+        apiHeaders,
         source: 'config:github_token_command',
         refresh: _makeRefresh(repository, safeConfig, 'config:github_token_command', options)
       };
@@ -826,7 +840,7 @@ function resolveHostBinding(repository, config, options = {}) {
   } else {
     logger.debug('No token resolved for host binding');
   }
-  return { apiHost, host: apiHost, token: '', features, cloneUrl, source: 'none', refresh: null };
+  return { apiHost, host: apiHost, token: '', features, cloneUrl, apiHeaders, source: 'none', refresh: null };
 }
 
 /**
@@ -951,6 +965,48 @@ function getGitHubToken(config, repository) {
   }
   logger.debug('No GitHub token configured');
   return '';
+}
+
+// RFC 9110 field-name token, and a field value of printable ASCII, space and
+// tab only (no CR/LF or other control characters).
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HEADER_VALUE_RE = /^[\x20-\x7E\t]*$/;
+
+/**
+ * Sanitises each repo's `api_headers` (extra HTTP headers sent on every API
+ * request to that repo's `api_host`) in place. Called from `loadConfig()`.
+ * Keeps entries whose name is a valid header token and whose value is a
+ * printable string, lower-casing the name so it overrides a per-request
+ * header of the same name. Drops anything else with a warning instead of
+ * failing startup, as does `Authorization`, which pair-review sets from the
+ * repo's token. A non-object `api_headers` is dropped whole.
+ *
+ * @param {Object} config - Merged configuration object (mutated)
+ */
+function sanitizeApiHeaders(config) {
+  const repos = (config && config.repos) || {};
+  for (const [repoKey, repoEntry] of Object.entries(repos)) {
+    if (!repoEntry || typeof repoEntry !== 'object' || repoEntry.api_headers === undefined) continue;
+    const raw = repoEntry.api_headers;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      logger.warn(`Ignoring repos["${repoKey}"].api_headers: must be an object mapping header names to string values`);
+      delete repoEntry.api_headers;
+      continue;
+    }
+    const clean = {};
+    for (const [name, value] of Object.entries(raw)) {
+      if (!HEADER_NAME_RE.test(name)) {
+        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": not a valid header name`);
+      } else if (name.toLowerCase() === 'authorization') {
+        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": pair-review sets it from the repo's token`);
+      } else if (typeof value !== 'string' || !HEADER_VALUE_RE.test(value)) {
+        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": value must be a string of printable characters`);
+      } else {
+        clean[name.toLowerCase()] = value;
+      }
+    }
+    repoEntry.api_headers = clean;
+  }
 }
 
 /**

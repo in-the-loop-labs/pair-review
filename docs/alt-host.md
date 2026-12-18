@@ -52,6 +52,10 @@ All alt-host settings live under a per-repository entry in
       // "clone_url" below.
       "clone_url": "https://althost.example/owner/repo.git",
 
+      // Extra HTTP headers sent on every API request to api_host. See
+      // "api_headers" below.
+      "api_headers": { "X-Example-Agent": "my-tool" },
+
       // Per-area dispatch mode (see "Feature Areas" below).
       "features": {
         "pending_review_check": "rest",
@@ -241,6 +245,31 @@ primarily for alt hosts. For a **dual-host** repo (`exclusive: false`) it
 describes the alt host only: the repo's github.com binding ignores it, since
 github.com's API reports the correct `clone_url` itself. That applies to
 restore mode too — a dual repo's PR recorded on github.com is not patched.
+
+### `api_headers`
+
+An object of extra HTTP headers that pair-review adds to every API request
+it makes to this repo's `api_host`, reads and writes alike.
+Use it when the host expects a header pair-review does not send by itself,
+for example one naming the tool that posted a comment:
+
+```jsonc
+"api_headers": { "X-Example-Agent": "my-tool" }
+```
+
+- A configured header replaces any value pair-review would send under the
+  same name (names are compared case-insensitively).
+- `Authorization` cannot be set here: pair-review sets it from the repo's
+  token.
+- Entries are checked when the config loads. An entry whose name is not a
+  valid header name, or whose value is not a string of printable ASCII
+  characters (no CR, LF or other control characters), is dropped with a
+  warning; the other entries still apply. A non-object `api_headers` is
+  dropped whole.
+- Headers go only to the alt host. For a **dual-host** repo
+  (`exclusive: false`) the repo's github.com binding sends none of them.
+- Like every other `repos` key, it can be set in any config file, including
+  managed config and a project's `.pair-review/config.json`.
 
 ### `features`
 
