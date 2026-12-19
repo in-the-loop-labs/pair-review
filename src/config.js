@@ -426,7 +426,9 @@ async function loadConfig() {
         hasManagedConfig = true;
       }
       layers.push({ name: source.layerName, data: parsed });
-      mergedConfig = deepMerge(mergedConfig, parsed);
+      // Sanitise api_headers per layer, before merging, so header names
+      // collide case-insensitively across layers (see sanitizeLayerApiHeaders).
+      mergedConfig = deepMerge(mergedConfig, sanitizeLayerApiHeaders(parsed, source.label));
     } catch (error) {
       if (error.code === 'ENOENT') {
         if (source.required && !hasManagedConfig) {
@@ -466,7 +468,16 @@ async function loadConfig() {
   // Validate per-repo config invariants. Throws on the first violation
   // so misconfiguration fails loudly at startup rather than at runtime.
   validateRepoConfig(mergedConfig);
-  sanitizeApiHeaders(mergedConfig);
+
+  // An `api_headers: null` kept through the merge cleared inherited headers;
+  // drop the key so readers see no headers. Replace the entry rather than
+  // mutate it: it may still be the raw layer object kept in `layers`.
+  for (const [repoKey, repoEntry] of Object.entries(mergedConfig.repos)) {
+    if (repoEntry && typeof repoEntry === 'object' && repoEntry.api_headers === null) {
+      const { api_headers: _cleared, ...rest } = repoEntry;
+      mergedConfig.repos[repoKey] = rest;
+    }
+  }
 
   // PORT env var overrides all config layers (used by Preview and similar harnesses)
   if (process.env.PORT) {
@@ -973,40 +984,76 @@ const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const HEADER_VALUE_RE = /^[\x20-\x7E\t]*$/;
 
 /**
- * Sanitises each repo's `api_headers` (extra HTTP headers sent on every API
- * request to that repo's `api_host`) in place. Called from `loadConfig()`.
- * Keeps entries whose name is a valid header token and whose value is a
- * printable string, lower-casing the name so it overrides a per-request
- * header of the same name. Drops anything else with a warning instead of
- * failing startup, as does `Authorization`, which pair-review sets from the
- * repo's token. A non-object `api_headers` is dropped whole.
+ * Sanitises one repo entry's `api_headers` object (extra HTTP headers sent on
+ * every API request to that repo's `api_host`). Keeps entries whose name is a
+ * valid header token and whose value is a printable string, lower-casing the
+ * name so it overrides a per-request header of the same name. Drops anything
+ * else with a warning instead of failing startup, as does `Authorization`,
+ * which pair-review sets from the repo's token.
  *
- * @param {Object} config - Merged configuration object (mutated)
+ * @param {Object} raw - The configured `api_headers` object
+ * @param {string} where - Location for warnings, e.g. `repos["o/r"].api_headers in project config`
+ * @returns {Object<string, string>} The kept headers, names lower-cased
  */
-function sanitizeApiHeaders(config) {
-  const repos = (config && config.repos) || {};
-  for (const [repoKey, repoEntry] of Object.entries(repos)) {
-    if (!repoEntry || typeof repoEntry !== 'object' || repoEntry.api_headers === undefined) continue;
-    const raw = repoEntry.api_headers;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      logger.warn(`Ignoring repos["${repoKey}"].api_headers: must be an object mapping header names to string values`);
-      delete repoEntry.api_headers;
-      continue;
+function sanitizeApiHeaderEntries(raw, where) {
+  const clean = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (!HEADER_NAME_RE.test(name)) {
+      logger.warn(`Ignoring ${where} entry "${name}": not a valid header name`);
+    } else if (name.toLowerCase() === 'authorization') {
+      logger.warn(`Ignoring ${where} entry "${name}": pair-review sets it from the repo's token`);
+    } else if (typeof value !== 'string' || !HEADER_VALUE_RE.test(value)) {
+      logger.warn(`Ignoring ${where} entry "${name}": value must be a string of printable characters`);
+    } else {
+      clean[name.toLowerCase()] = value;
     }
-    const clean = {};
-    for (const [name, value] of Object.entries(raw)) {
-      if (!HEADER_NAME_RE.test(name)) {
-        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": not a valid header name`);
-      } else if (name.toLowerCase() === 'authorization') {
-        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": pair-review sets it from the repo's token`);
-      } else if (typeof value !== 'string' || !HEADER_VALUE_RE.test(value)) {
-        logger.warn(`Ignoring repos["${repoKey}"].api_headers entry "${name}": value must be a string of printable characters`);
-      } else {
-        clean[name.toLowerCase()] = value;
-      }
-    }
-    repoEntry.api_headers = clean;
   }
+  return clean;
+}
+
+/**
+ * Returns a copy of one config layer with every `repos` / legacy `monorepos`
+ * entry's `api_headers` sanitised (see `sanitizeApiHeaderEntries`). Called by
+ * `loadConfig()` on each layer BEFORE it is merged, so header names are
+ * already lower-cased when layers merge: a higher layer then replaces a lower
+ * layer's header whatever casing either file used. A non-object, non-null
+ * `api_headers` is warned about and left out of this layer's copy, so lower
+ * layers' headers survive it. `null` is kept, so a higher layer can clear
+ * inherited headers (`loadConfig` removes it after merging). The input is not
+ * mutated: `loadConfig` keeps the raw file contents for source attribution.
+ *
+ * @param {Object} layer - One parsed config file
+ * @param {string} label - The file's label for warnings, e.g. "project config"
+ * @returns {Object} The layer, copied where `api_headers` changed
+ */
+function sanitizeLayerApiHeaders(layer, label) {
+  if (!layer || typeof layer !== 'object' || Array.isArray(layer)) return layer;
+  let result = layer;
+  for (const section of ['repos', 'monorepos']) {
+    const entries = layer[section];
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+    let sectionCopy = null;
+    for (const [repoKey, repoEntry] of Object.entries(entries)) {
+      if (!repoEntry || typeof repoEntry !== 'object' || repoEntry.api_headers === undefined) continue;
+      const raw = repoEntry.api_headers;
+      if (raw === null) continue;
+      const where = `${section}["${repoKey}"].api_headers in ${label}`;
+      const entryCopy = { ...repoEntry };
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        logger.warn(`Ignoring ${where}: must be an object mapping header names to string values`);
+        delete entryCopy.api_headers;
+      } else {
+        entryCopy.api_headers = sanitizeApiHeaderEntries(raw, where);
+      }
+      if (!sectionCopy) sectionCopy = { ...entries };
+      sectionCopy[repoKey] = entryCopy;
+    }
+    if (sectionCopy) {
+      if (result === layer) result = { ...layer };
+      result[section] = sectionCopy;
+    }
+  }
+  return result;
 }
 
 /**

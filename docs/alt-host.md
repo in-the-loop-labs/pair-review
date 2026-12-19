@@ -265,7 +265,11 @@ for example one naming the tool that posted a comment:
   valid header name, or whose value is not a string of printable ASCII
   characters (no CR, LF or other control characters), is dropped with a
   warning; the other entries still apply. A non-object `api_headers` is
-  dropped whole.
+  dropped whole, from that file only.
+- Config files merge header by header: a file with higher precedence
+  replaces a lower file's header of the same name, whatever casing either
+  file uses, and keeps the lower file's other headers. Set
+  `"api_headers": null` to clear all headers inherited from lower files.
 - Headers go only to the alt host. For a **dual-host** repo
   (`exclusive: false`) the repo's github.com binding sends none of them.
 - Like every other `repos` key, it can be set in any config file, including
