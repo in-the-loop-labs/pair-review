@@ -82,8 +82,13 @@ function withAuthorizationPrefix(token) {
  * `cloneUrl: null`, so a github.com PAT client reports exactly what the API
  * returned.
  *
+ * The optional `apiHeaders` from an object binding (the repo's configured
+ * `api_headers`, already validated and lower-cased by `loadConfig`) are
+ * extra headers sent on every request; only string values are kept. The
+ * legacy bare-token path sends none.
+ *
  * @param {string|Object} arg - Token string or binding object
- * @returns {{ token: string, apiHost: string|null, features: Object, cloneUrl: string|null, refresh: (function(): (string|Promise<string>))|null }}
+ * @returns {{ token: string, apiHost: string|null, features: Object, cloneUrl: string|null, apiHeaders: Object<string, string>, refresh: (function(): (string|Promise<string>))|null }}
  */
 function normaliseBinding(arg) {
   if (typeof arg === 'string') {
@@ -92,6 +97,7 @@ function normaliseBinding(arg) {
       apiHost: null,
       features: { ...DEFAULT_FEATURES },
       cloneUrl: null,
+      apiHeaders: {},
       refresh: null
     };
   }
@@ -103,21 +109,28 @@ function normaliseBinding(arg) {
       : { ...DEFAULT_FEATURES };
     const cloneUrl = (typeof arg.cloneUrl === 'string' && arg.cloneUrl) ? arg.cloneUrl : null;
     const refresh = typeof arg.refresh === 'function' ? arg.refresh : null;
-    return { token, apiHost, features, cloneUrl, refresh };
+    const apiHeaders = {};
+    if (arg.apiHeaders && typeof arg.apiHeaders === 'object') {
+      for (const [name, value] of Object.entries(arg.apiHeaders)) {
+        if (typeof value === 'string') apiHeaders[name] = value;
+      }
+    }
+    return { token, apiHost, features, cloneUrl, apiHeaders, refresh };
   }
-  return { token: '', apiHost: null, features: { ...DEFAULT_FEATURES }, cloneUrl: null, refresh: null };
+  return { token: '', apiHost: null, features: { ...DEFAULT_FEATURES }, cloneUrl: null, apiHeaders: {}, refresh: null };
 }
 
 /**
  * GitHub API client wrapper with error handling and rate limiting.
  *
  * Constructor accepts either a bare token string (legacy) or a binding
- * object `{ token, apiHost, features, cloneUrl }` returned by
+ * object `{ token, apiHost, features, cloneUrl, apiHeaders }` returned by
  * `resolveHostBinding()`. When a binding is provided, `apiHost` is passed
  * to Octokit as `baseUrl` (defaults to `api.github.com` when null),
- * `features` controls per-area dispatch into the operations layer, and
+ * `features` controls per-area dispatch into the operations layer,
  * `cloneUrl` (the repo's configured `clone_url`) overrides the clone URL
- * reported by `fetchPullRequest`.
+ * reported by `fetchPullRequest`, and `apiHeaders` (the repo's configured
+ * `api_headers`) are added to every request.
  *
  * The public method signatures remain identical to the pre-refactor
  * shape — all GraphQL operations are now thin delegations to the
@@ -139,6 +152,9 @@ class GitHubClient {
     // `fetchPullRequest` — it is the user's direct statement of where the git
     // objects live, and some alt hosts omit the API field altogether.
     this.cloneUrl = binding.cloneUrl;
+    // Extra headers from the repo's `api_headers` config, sent on every
+    // request (see `_buildOctokit`). Empty for a bare-token client.
+    this.apiHeaders = binding.apiHeaders;
     // Capability to obtain a fresh token (e.g. re-run a token_command).
     // Only present for refreshable bindings; null for bare-token / literal
     // / env sources, which therefore get NO 401 refresh-and-retry behaviour.
@@ -169,7 +185,8 @@ class GitHubClient {
    *     (REST via `octokit.rest.*`/`octokit.paginate` AND GraphQL via
    *     `octokit.graphql` — both flow through this pipeline). We do this
    *     instead of passing `auth` to the constructor precisely so the token
-   *     is read late, per-request.
+   *     is read late, per-request. The same hook adds the configured
+   *     `apiHeaders`, over any per-request header of the same name.
    *  2. `wrap('request')` implements refresh-on-401: on a 401, if a `refresh`
    *     capability exists and the request has not already been retried, it
    *     obtains a fresh token (coalescing concurrent refreshes onto one shared
@@ -188,9 +205,13 @@ class GitHubClient {
     // dispatch time, so requests issued after a refresh — including
     // pagination follow-ups and the retry below — always carry the latest
     // token. Registered BEFORE the wrap hook so it re-runs on the retry.
+    // Configured `apiHeaders` go after the per-request headers so they win
+    // (Octokit lower-cases request header names, and `loadConfig` lower-cases
+    // configured ones, so the same name always collides).
     octokit.hook.before('request', (options) => {
       options.headers = {
         ...options.headers,
+        ...this.apiHeaders,
         authorization: withAuthorizationPrefix(this.token)
       };
     });

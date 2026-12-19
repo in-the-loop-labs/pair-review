@@ -426,7 +426,9 @@ async function loadConfig() {
         hasManagedConfig = true;
       }
       layers.push({ name: source.layerName, data: parsed });
-      mergedConfig = deepMerge(mergedConfig, parsed);
+      // Sanitise api_headers per layer, before merging, so header names
+      // collide case-insensitively across layers (see sanitizeLayerApiHeaders).
+      mergedConfig = deepMerge(mergedConfig, sanitizeLayerApiHeaders(parsed, source.label));
     } catch (error) {
       if (error.code === 'ENOENT') {
         if (source.required && !hasManagedConfig) {
@@ -466,6 +468,16 @@ async function loadConfig() {
   // Validate per-repo config invariants. Throws on the first violation
   // so misconfiguration fails loudly at startup rather than at runtime.
   validateRepoConfig(mergedConfig);
+
+  // An `api_headers: null` kept through the merge cleared inherited headers;
+  // drop the key so readers see no headers. Replace the entry rather than
+  // mutate it: it may still be the raw layer object kept in `layers`.
+  for (const [repoKey, repoEntry] of Object.entries(mergedConfig.repos)) {
+    if (repoEntry && typeof repoEntry === 'object' && repoEntry.api_headers === null) {
+      const { api_headers: _cleared, ...rest } = repoEntry;
+      mergedConfig.repos[repoKey] = rest;
+    }
+  }
 
   // PORT env var overrides all config layers (used by Preview and similar harnesses)
   if (process.env.PORT) {
@@ -685,6 +697,10 @@ function isExclusiveAltHost(repoConfig) {
  * `clone_url`, or `null` when unset. Like `features`, it describes the ALT
  * host, so the github.com binding of a DUAL repo always reports `null`.
  *
+ * The binding also carries `apiHeaders` — the repo's `api_headers` (extra
+ * request headers, sanitised by `loadConfig`) on an alt-host binding, and
+ * `{}` on any github.com binding, a DUAL repo's included.
+ *
  * Refreshable sources (`repo:token_command`, `config:github_token_command`)
  * additionally carry a `refresh` closure on the returned binding. Calling
  * `refresh()` busts the cached token for that exact source, re-runs the
@@ -696,7 +712,7 @@ function isExclusiveAltHost(repoConfig) {
  * @param {string|null|undefined} repository - "owner/repo" identifier, or null/undefined for no-repo fallback
  * @param {Object} config - Configuration object from loadConfig()
  * @param {{ host?: string|null }} [options] - Per-PR host override (see above)
- * @returns {{ apiHost: string|null, host: string|null, token: string, features: Object, cloneUrl: string|null, source: string, refresh: (function(): string)|null }}
+ * @returns {{ apiHost: string|null, host: string|null, token: string, features: Object, cloneUrl: string|null, apiHeaders: Object<string, string>, source: string, refresh: (function(): string)|null }}
  */
 function resolveHostBinding(repository, config, options = {}) {
   const safeConfig = config || {};
@@ -754,6 +770,13 @@ function resolveHostBinding(repository, config, options = {}) {
     : null;
   const cloneUrl = isDualGithubBinding ? null : configuredCloneUrl;
 
+  // Extra request headers configured for this repo's alt host. Sent only on
+  // the alt binding: like the repo-scoped token, they are meant for the
+  // configured `api_host`, so a github.com binding (plain or dual) has none.
+  const apiHeaders = (isAltBinding && repoConfig && repoConfig.api_headers && typeof repoConfig.api_headers === 'object')
+    ? { ...repoConfig.api_headers }
+    : {};
+
   // Token resolution
   let token = '';
   let source = 'none';
@@ -763,7 +786,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = process.env.GITHUB_TOKEN;
     source = 'env:GITHUB_TOKEN';
     logger.debug('Using GitHub token from GITHUB_TOKEN environment variable');
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 2. Repo-level literal token (alt-host credential; not used for a dual
@@ -772,7 +795,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = repoConfig.token;
     source = 'repo:token';
     logger.debug(`Using token from repos[${repository}].token`);
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 3. Repo-level token_command
@@ -785,6 +808,7 @@ function resolveHostBinding(repository, config, options = {}) {
         token: result,
         features,
         cloneUrl,
+        apiHeaders,
         source: 'repo:token_command',
         refresh: _makeRefresh(repository, safeConfig, 'repo:token_command', options)
       };
@@ -798,7 +822,7 @@ function resolveHostBinding(repository, config, options = {}) {
     token = safeConfig.github_token;
     source = 'config:github_token';
     logger.debug('Using GitHub token from config.github_token');
-    return { apiHost, host: apiHost, token, features, cloneUrl, source, refresh: null };
+    return { apiHost, host: apiHost, token, features, cloneUrl, apiHeaders, source, refresh: null };
   }
 
   // 5. Top-level github_token_command. Like step 4, github.com-only.
@@ -815,6 +839,7 @@ function resolveHostBinding(repository, config, options = {}) {
         token: result,
         features,
         cloneUrl,
+        apiHeaders,
         source: 'config:github_token_command',
         refresh: _makeRefresh(repository, safeConfig, 'config:github_token_command', options)
       };
@@ -826,7 +851,7 @@ function resolveHostBinding(repository, config, options = {}) {
   } else {
     logger.debug('No token resolved for host binding');
   }
-  return { apiHost, host: apiHost, token: '', features, cloneUrl, source: 'none', refresh: null };
+  return { apiHost, host: apiHost, token: '', features, cloneUrl, apiHeaders, source: 'none', refresh: null };
 }
 
 /**
@@ -951,6 +976,84 @@ function getGitHubToken(config, repository) {
   }
   logger.debug('No GitHub token configured');
   return '';
+}
+
+// RFC 9110 field-name token, and a field value of printable ASCII, space and
+// tab only (no CR/LF or other control characters).
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HEADER_VALUE_RE = /^[\x20-\x7E\t]*$/;
+
+/**
+ * Sanitises one repo entry's `api_headers` object (extra HTTP headers sent on
+ * every API request to that repo's `api_host`). Keeps entries whose name is a
+ * valid header token and whose value is a printable string, lower-casing the
+ * name so it overrides a per-request header of the same name. Drops anything
+ * else with a warning instead of failing startup, as does `Authorization`,
+ * which pair-review sets from the repo's token.
+ *
+ * @param {Object} raw - The configured `api_headers` object
+ * @param {string} where - Location for warnings, e.g. `repos["o/r"].api_headers in project config`
+ * @returns {Object<string, string>} The kept headers, names lower-cased
+ */
+function sanitizeApiHeaderEntries(raw, where) {
+  const clean = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (!HEADER_NAME_RE.test(name)) {
+      logger.warn(`Ignoring ${where} entry "${name}": not a valid header name`);
+    } else if (name.toLowerCase() === 'authorization') {
+      logger.warn(`Ignoring ${where} entry "${name}": pair-review sets it from the repo's token`);
+    } else if (typeof value !== 'string' || !HEADER_VALUE_RE.test(value)) {
+      logger.warn(`Ignoring ${where} entry "${name}": value must be a string of printable characters`);
+    } else {
+      clean[name.toLowerCase()] = value;
+    }
+  }
+  return clean;
+}
+
+/**
+ * Returns a copy of one config layer with every `repos` / legacy `monorepos`
+ * entry's `api_headers` sanitised (see `sanitizeApiHeaderEntries`). Called by
+ * `loadConfig()` on each layer BEFORE it is merged, so header names are
+ * already lower-cased when layers merge: a higher layer then replaces a lower
+ * layer's header whatever casing either file used. A non-object, non-null
+ * `api_headers` is warned about and left out of this layer's copy, so lower
+ * layers' headers survive it. `null` is kept, so a higher layer can clear
+ * inherited headers (`loadConfig` removes it after merging). The input is not
+ * mutated: `loadConfig` keeps the raw file contents for source attribution.
+ *
+ * @param {Object} layer - One parsed config file
+ * @param {string} label - The file's label for warnings, e.g. "project config"
+ * @returns {Object} The layer, copied where `api_headers` changed
+ */
+function sanitizeLayerApiHeaders(layer, label) {
+  if (!layer || typeof layer !== 'object' || Array.isArray(layer)) return layer;
+  let result = layer;
+  for (const section of ['repos', 'monorepos']) {
+    const entries = layer[section];
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+    let sectionCopy = null;
+    for (const [repoKey, repoEntry] of Object.entries(entries)) {
+      if (!repoEntry || typeof repoEntry !== 'object' || repoEntry.api_headers === undefined) continue;
+      const raw = repoEntry.api_headers;
+      if (raw === null) continue;
+      const where = `${section}["${repoKey}"].api_headers in ${label}`;
+      const entryCopy = { ...repoEntry };
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        logger.warn(`Ignoring ${where}: must be an object mapping header names to string values`);
+        delete entryCopy.api_headers;
+      } else {
+        entryCopy.api_headers = sanitizeApiHeaderEntries(raw, where);
+      }
+      if (!sectionCopy) sectionCopy = { ...entries };
+      sectionCopy[repoKey] = entryCopy;
+    }
+    if (sectionCopy) {
+      if (result === layer) result = { ...layer };
+      result[section] = sectionCopy;
+    }
+  }
+  return result;
 }
 
 /**
