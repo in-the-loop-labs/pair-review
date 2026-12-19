@@ -908,6 +908,112 @@ describe('config.js', () => {
       });
     }
 
+    it('keeps valid repos api_headers lower-cased and drops invalid entries with a warning', async () => {
+      const logger = require('../../src/utils/logger');
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      mockReadFile({
+        global: { port: 7247 },
+        managed: {
+          repos: {
+            'owner/alt': {
+              api_host: 'https://althost.example/api/v3',
+              api_headers: {
+                'X-Example-Agent': 'example tool',
+                'Bad Name': 'x',
+                'X-Injected': 'a\r\nX-Evil: 1',
+                'X-Number': 7,
+                Authorization: 'token other'
+              }
+            },
+            'owner/other': { api_headers: ['not', 'an', 'object'] }
+          }
+        }
+      });
+
+      const { config } = await loadConfig();
+
+      expect(config.repos['owner/alt'].api_headers).toEqual({ 'x-example-agent': 'example tool' });
+      expect(config.repos['owner/other'].api_headers).toBeUndefined();
+      const warnings = warnSpy.mock.calls.map((args) => args.join(' '));
+      for (const name of ['Bad Name', 'X-Injected', 'X-Number', 'Authorization']) {
+        expect(warnings.some((line) => line.includes(`entry "${name}"`))).toBe(true);
+      }
+      expect(warnings.some((line) => line.includes('repos["owner/other"].api_headers'))).toBe(true);
+    });
+
+    describe('api_headers across layers', () => {
+      const ALT = 'https://althost.example/api/v3';
+      let warnSpy;
+
+      beforeEach(() => {
+        const logger = require('../../src/utils/logger');
+        warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      });
+
+      it('lets the highest layer win whatever casing each layer uses', async () => {
+        mockReadFile({
+          managed: { repos: { 'owner/alt': { api_host: ALT, token: 't', api_headers: { 'X-Example-Agent': 'managed' } } } },
+          global: { repos: { 'owner/alt': { api_headers: { 'x-example-agent': 'global' } } } },
+          project: { repos: { 'owner/alt': { api_headers: { 'X-EXAMPLE-AGENT': 'project' } } } }
+        });
+
+        const { config } = await loadConfig();
+
+        expect(config.repos['owner/alt'].api_headers).toEqual({ 'x-example-agent': 'project' });
+        expect(resolveHostBinding('owner/alt', config).apiHeaders).toEqual({ 'x-example-agent': 'project' });
+      });
+
+      it('keeps lower layers\' headers when a higher layer sets a malformed api_headers', async () => {
+        mockReadFile({
+          managed: { repos: { 'owner/alt': { api_host: ALT, token: 't', api_headers: { 'X-Example-Agent': 'managed' } } } },
+          global: { port: 7247 },
+          project: { repos: { 'owner/alt': { api_headers: ['bad'] } } }
+        });
+
+        const { config } = await loadConfig();
+
+        expect(config.repos['owner/alt'].api_headers).toEqual({ 'x-example-agent': 'managed' });
+        const warnings = warnSpy.mock.calls.map((args) => args.join(' '));
+        expect(warnings.some((line) => line.includes('repos["owner/alt"].api_headers in project config'))).toBe(true);
+      });
+
+      it('lets a higher layer clear inherited headers with null, without a warning', async () => {
+        mockReadFile({
+          managed: { repos: { 'owner/alt': { api_host: ALT, token: 't', api_headers: { 'X-Example-Agent': 'managed' } } } },
+          global: { repos: { 'owner/alt': { api_headers: null } } }
+        });
+
+        const { config } = await loadConfig();
+
+        expect(config.repos['owner/alt']).not.toHaveProperty('api_headers');
+        expect(resolveHostBinding('owner/alt', config).apiHeaders).toEqual({});
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it('keeps each layer\'s raw file contents in layers', async () => {
+        mockReadFile({
+          global: { port: 7247 },
+          project: { repos: { 'owner/alt': { api_host: ALT, api_headers: { 'X-Example-Agent': 'p', 'Bad Name': 'x' } } } },
+          projectLocal: {
+            repos: {
+              'owner/alt': { api_headers: null },
+              // Set in this layer only, so the merged entry starts as this layer's object.
+              'owner/solo': { api_host: ALT, api_headers: null }
+            }
+          }
+        });
+
+        const { config, layers } = await loadConfig();
+
+        expect(config.repos['owner/solo']).not.toHaveProperty('api_headers');
+        expect(layers.find((l) => l.name === 'project.local').data.repos['owner/solo'].api_headers).toBeNull();
+
+        expect(layers.find((l) => l.name === 'project').data.repos['owner/alt'].api_headers)
+          .toEqual({ 'X-Example-Agent': 'p', 'Bad Name': 'x' });
+        expect(layers.find((l) => l.name === 'project.local').data.repos['owner/alt'].api_headers).toBeNull();
+      });
+    });
+
     it('should deep-merge global config partial chat object with defaults', async () => {
       mockReadFile({
         global: { port: 7247, chat: { enable_shortcuts: false } },
@@ -2618,6 +2724,36 @@ describe('config.js', () => {
       const binding = resolveHostBinding('owner/repo', { repos: { 'owner/repo': {} } });
       expect(binding.token).toBe('');
       expect(binding.source).toBe('none');
+    });
+
+    describe('apiHeaders', () => {
+      const ALT = 'https://althost.example/api/v3';
+      const HEADERS = { 'x-example-agent': 'example' };
+
+      it('carries the configured api_headers on an alt-host binding', () => {
+        const binding = resolveHostBinding('owner/alt', {
+          repos: { 'owner/alt': { api_host: ALT, token: 'alt-token', api_headers: HEADERS } }
+        });
+        expect(binding.apiHost).toBe(ALT);
+        expect(binding.apiHeaders).toEqual(HEADERS);
+      });
+
+      it('is empty on the github.com binding of a dual repo', () => {
+        const binding = resolveHostBinding('owner/dual', {
+          github_token: 'top',
+          repos: { 'owner/dual': { api_host: ALT, exclusive: false, token: 'alt-token', api_headers: HEADERS } }
+        }, { host: null });
+        expect(binding.apiHost).toBeNull();
+        expect(binding.apiHeaders).toEqual({});
+      });
+
+      it('is empty on a plain github.com binding', () => {
+        const binding = resolveHostBinding('owner/repo', {
+          github_token: 'top',
+          repos: { 'owner/repo': { api_headers: HEADERS } }
+        });
+        expect(binding.apiHeaders).toEqual({});
+      });
     });
 
     describe('cloneUrl', () => {
