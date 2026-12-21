@@ -756,6 +756,17 @@ class VoiceCentricConfigTab {
     this._updateModelDropdown(select);
   }
 
+  /**
+   * The canonical id for a saved model under the row's provider: a saved council
+   * may name an alias (an older generation kept as an alias of its successor),
+   * and the dropdown lists only canonical ids.
+   */
+  _savedModelId(providerSelect, modelId) {
+    const models = this.providers[providerSelect.value]?.models;
+    const resolve = (typeof window !== 'undefined' && window.canonicalModelId) || require('../utils/provider-model.js').canonicalModelId;
+    return resolve(models, modelId) || modelId;
+  }
+
   _updateModelDropdown(providerSelect) {
     const providerId = providerSelect.value;
     const provider = this.providers[providerId];
@@ -1071,7 +1082,7 @@ class VoiceCentricConfigTab {
           this._updateModelDropdown(providerSelect);
           this._updateExecutableState(providerSelect);
           const modelSelect = row.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = voice.model;
+          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, voice.model);
           const tierSelect = row.querySelector('.voice-tier');
           if (tierSelect) tierSelect.value = voice.tier || 'balanced';
           // Mount the TimeoutSelect from its placeholder
@@ -1114,7 +1125,7 @@ class VoiceCentricConfigTab {
           providerSelect.dataset.previousProvider = vcConfig.orchestration.provider;
           this._updateModelDropdown(providerSelect);
           const modelSelect = orchRow.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = vcConfig.orchestration.model;
+          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, vcConfig.orchestration.model);
           const tierSelect = orchRow.querySelector('.voice-tier');
           if (tierSelect) tierSelect.value = vcConfig.orchestration.tier || 'balanced';
         }

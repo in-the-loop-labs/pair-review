@@ -632,7 +632,13 @@ class AnalysisConfigModal {
     // Callers can pass a model resolved from a different scope (e.g. 'opus'
     // while the provider is 'antigravity'); fall back to the provider's default so
     // the UI always shows a selected card and submissions carry a valid pair.
-    if (modelId && this.models.length && !this.models.some(m => m.id === modelId)) {
+    // A saved alias (an older generation kept as an alias of its successor)
+    // selects its canonical model rather than the fallback.
+    const resolve = (typeof window !== 'undefined' && window.canonicalModelId) || require('../utils/provider-model.js').canonicalModelId;
+    const canonical = resolve(this.models, modelId);
+    if (canonical) {
+      modelId = canonical;
+    } else if (modelId && this.models.length) {
       const fallback = this.models.find(m => m.default) || this.models[0];
       modelId = fallback ? fallback.id : modelId;
     }
@@ -957,7 +963,7 @@ class AnalysisConfigModal {
     // selectProvider() has already chosen a valid model for the provider (via
     // tier matching); applying a foreign model here (e.g. 'opus' under 'antigravity')
     // would leave no model card selected and submit an invalid pair.
-    if (options.currentModel && this.models.some(m => m.id === options.currentModel)) {
+    if (options.currentModel && this.models.some(m => m.id === options.currentModel || m.aliases?.includes(options.currentModel))) {
       this.selectModel(options.currentModel);
     }
 

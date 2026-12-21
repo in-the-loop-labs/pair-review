@@ -31,10 +31,18 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  * tokens; Codex CLI >= 0.170.0, which older CLIs reject as model_not_found) run
  * on Plus, Pro, Enterprise, and Edu, with Enterprise and Edu off by default
  * until an administrator enables them.
+ * GPT-6.3 Astra (2026-12-11; Codex CLI >= 0.177.3, whose bundled catalog makes
+ * it Codex's own default; pricing not yet recorded here) is the newest frontier
+ * model. Enterprise access depends on workspace administrator controls.
  * Selecting a model locally does not grant access. testAvailability() checks
  * only `codex --version`, and model rejection does not trigger a fallback,
- * so GPT-6, GPT-6.1, and GPT-6.2 remain explicit choices.
+ * so GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 remain explicit choices.
  * Each picker entry specifies a reasoning effort explicitly.
+ *
+ * The picker keeps the latest two generations of each model line (plus
+ * GPT-5.6 Sol while it is the rollout default). An older generation's ids stay
+ * as `aliases` on the next generation's entry, so saved councils and configs
+ * keep running, on that newer model and under its access bar.
  *
  * Entries are ordered thorough → balanced → fast. The first balanced entry
  * controls provider-switch selection and resolveDefaultModel's fallback. The
@@ -65,9 +73,38 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  *   for API keys. OpenAI moves ChatGPT plans to GPT-6.1 Sol; it is NOT aliased
  *   (different model line and price). Like gpt-5.4-mini, API-key users can still
  *   name the raw id (`--model gpt-5.5`).
+ * Trimmed (December 2026, two-generation policy): gpt-6-sol-high / -xhigh are
+ *   aliases of gpt-6.1-sol-high / -xhigh (same Codex CLI floor; the access bar
+ *   moves to GPT-6.1 Sol, admin enablement in Enterprise and Edu), and
+ *   gpt-6-astra-high / -xhigh are aliases of gpt-6.2-astra-high / -xhigh (adds
+ *   the Codex CLI 0.170.0 floor and Enterprise and Edu admin enablement).
+ *   Same line, newer generation, so aliasing is safe, unlike the retirements
+ *   above. To run GPT-6 Sol or Astra itself, name the raw id (`gpt-6-sol`).
  */
 const CODEX_MODELS = [
   // ── Thorough tier ───────────────────────────────────────────────────────
+  {
+    id: 'gpt-6.3-astra-high',
+    cli_model: 'gpt-6.3-astra',
+    extra_args: ['-c', 'model_reasoning_effort="high"'],
+    name: 'GPT-6.3 Astra High',
+    tier: 'thorough',
+    tagline: 'Most Capable',
+    description: 'Most capable frontier model for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.3 Astra access and Codex CLI 0.177.3 or later; Enterprise access depends on workspace administrator controls.',
+    badge: 'Most Capable',
+    badgeClass: 'badge-power'
+  },
+  {
+    id: 'gpt-6.3-astra-xhigh',
+    cli_model: 'gpt-6.3-astra',
+    extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
+    name: 'GPT-6.3 Astra XHigh',
+    tier: 'thorough',
+    tagline: 'Maximum Depth',
+    description: 'Most capable frontier model for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.3 Astra access and Codex CLI 0.177.3 or later; Enterprise access depends on workspace administrator controls.',
+    badge: 'Extra High',
+    badgeClass: 'badge-power'
+  },
   {
     id: 'gpt-6.2-sol-high',
     cli_model: 'gpt-6.2-sol',
@@ -92,28 +129,31 @@ const CODEX_MODELS = [
   },
   {
     id: 'gpt-6.2-astra-high',
+    aliases: ['gpt-6-astra-high'],
     cli_model: 'gpt-6.2-astra',
     extra_args: ['-c', 'model_reasoning_effort="high"'],
     name: 'GPT-6.2 Astra High',
     tier: 'thorough',
-    tagline: 'Most Capable',
-    description: 'Frontier intelligence for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
-    badge: 'Most Capable',
+    tagline: 'Previous Gen',
+    description: 'Previous generation frontier model for the most demanding coding and professional work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
+    badge: 'Previous Gen',
     badgeClass: 'badge-power'
   },
   {
     id: 'gpt-6.2-astra-xhigh',
+    aliases: ['gpt-6-astra-xhigh'],
     cli_model: 'gpt-6.2-astra',
     extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
     name: 'GPT-6.2 Astra XHigh',
     tier: 'thorough',
-    tagline: 'Maximum Depth',
-    description: 'Frontier intelligence for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
+    tagline: 'Previous Gen Depth',
+    description: 'Previous generation frontier model for the most demanding coding and professional work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context. Requires GPT-6.2 Astra access and Codex CLI 0.170.0 or later; Enterprise and Edu administrators must enable it during rollout.',
     badge: 'Extra High',
     badgeClass: 'badge-power'
   },
   {
     id: 'gpt-6.1-sol-high',
+    aliases: ['gpt-6-sol-high'],
     cli_model: 'gpt-6.1-sol',
     extra_args: ['-c', 'model_reasoning_effort="high"'],
     name: 'GPT-6.1 Sol High',
@@ -125,6 +165,7 @@ const CODEX_MODELS = [
   },
   {
     id: 'gpt-6.1-sol-xhigh',
+    aliases: ['gpt-6-sol-xhigh'],
     cli_model: 'gpt-6.1-sol',
     extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
     name: 'GPT-6.1 Sol XHigh',
@@ -135,57 +176,13 @@ const CODEX_MODELS = [
     badgeClass: 'badge-power'
   },
   {
-    id: 'gpt-6-astra-high',
-    cli_model: 'gpt-6-astra',
-    extra_args: ['-c', 'model_reasoning_effort="high"'],
-    name: 'GPT-6 Astra High',
-    tier: 'thorough',
-    tagline: 'Previous Gen',
-    description: 'Previous generation frontier model for the most demanding work, with high reasoning effort for deep cross-file analysis and demanding architectural reviews.',
-    badge: 'Previous Gen',
-    badgeClass: 'badge-power'
-  },
-  {
-    id: 'gpt-6-astra-xhigh',
-    cli_model: 'gpt-6-astra',
-    extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
-    name: 'GPT-6 Astra XHigh',
-    tier: 'thorough',
-    tagline: 'Previous Gen Depth',
-    description: 'Previous generation frontier model for the most demanding work, with extra-high reasoning effort for concurrency, security-sensitive changes, and large codebase context.',
-    badge: 'Extra High',
-    badgeClass: 'badge-power'
-  },
-  {
-    id: 'gpt-6-sol-high',
-    cli_model: 'gpt-6-sol',
-    extra_args: ['-c', 'model_reasoning_effort="high"'],
-    name: 'GPT-6 Sol High',
-    tier: 'thorough',
-    tagline: 'Older Workhorse',
-    description: 'Older generation workhorse model, with high reasoning effort for demanding reviews and cross-file analysis. Requires GPT-6 access; Enterprise administrators must enable it during rollout.',
-    badge: 'Older Gen',
-    badgeClass: 'badge-power'
-  },
-  {
-    id: 'gpt-6-sol-xhigh',
-    cli_model: 'gpt-6-sol',
-    extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
-    name: 'GPT-6 Sol XHigh',
-    tier: 'thorough',
-    tagline: 'Older Workhorse Depth',
-    description: 'Older generation workhorse model, with extra-high reasoning effort for difficult architectural reviews, subtle regressions, and security-sensitive changes. Requires GPT-6 access; Enterprise administrators must enable it during rollout.',
-    badge: 'Extra High',
-    badgeClass: 'badge-power'
-  },
-  {
     id: 'gpt-5.6-sol-high',
     cli_model: 'gpt-5.6-sol',
     extra_args: ['-c', 'model_reasoning_effort="high"'],
     name: 'GPT-5.6 Sol High',
     tier: 'thorough',
     tagline: 'Older Workhorse',
-    description: 'Older generation workhorse model, with high reasoning effort for demanding reviews and cross-file analysis. The default while GPT-6, GPT-6.1, and GPT-6.2 access rolls out.',
+    description: 'Older generation workhorse model, with high reasoning effort for demanding reviews and cross-file analysis. The default while GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 access rolls out.',
     badge: 'Recommended',
     badgeClass: 'badge-recommended',
     default: true
@@ -335,7 +332,7 @@ class CodexProvider extends AIProvider {
 
     // Resolve cli_model + extra_args + env from built-in model, provider config,
     // and per-model config. This is what lets reasoning variants like
-    // gpt-6-astra-high pass `-m gpt-6-astra` plus `-c model_reasoning_effort="high"`.
+    // gpt-6.2-astra-high pass `-m gpt-6.2-astra` plus `-c model_reasoning_effort="high"`.
     const { cliModel, extraArgs, env } = this._resolveModelConfig(model);
 
     // IMPORTANT: `-` (stdin marker) must come LAST, after any extra_args.
@@ -362,8 +359,8 @@ class CodexProvider extends AIProvider {
    * Produces the CLI model ID (for `-m`), merged extra_args, and merged env.
    *
    * Precedence for cli_model: config model > built-in model > modelId.
-   * `cli_model` lets reasoning-effort variants (e.g. `gpt-6-astra-high`) pass the
-   * base model (`gpt-6-astra`) to `codex exec -m` while adding reasoning overrides
+   * `cli_model` lets reasoning-effort variants (e.g. `gpt-6.2-astra-high`) pass the
+   * base model (`gpt-6.2-astra`) to `codex exec -m` while adding reasoning overrides
    * via extra_args.
    *
    * @param {string} modelId

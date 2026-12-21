@@ -9,8 +9,24 @@ import { describe, it, expect } from 'vitest';
 const {
   resolveProviderModelPair,
   buildProviderModelScopes,
-  hasProviderModelOverride
+  hasProviderModelOverride,
+  canonicalModelId
 } = require('../../public/js/utils/provider-model.js');
+
+describe('canonicalModelId', () => {
+  const models = [{ id: 'gpt-6.2-astra-high', aliases: ['gpt-6-astra-high'] }, { id: 'gpt-6.3-astra-high' }];
+
+  it('resolves an alias to its canonical id and keeps a canonical id', () => {
+    expect(canonicalModelId(models, 'gpt-6-astra-high')).toBe('gpt-6.2-astra-high');
+    expect(canonicalModelId(models, 'gpt-6.3-astra-high')).toBe('gpt-6.3-astra-high');
+  });
+
+  it('returns undefined for an unknown id, a missing id or no models', () => {
+    expect(canonicalModelId(models, 'opus')).toBeUndefined();
+    expect(canonicalModelId(models, '')).toBeUndefined();
+    expect(canonicalModelId(undefined, 'gpt-6-astra-high')).toBeUndefined();
+  });
+});
 
 const PROVIDERS = [
   {

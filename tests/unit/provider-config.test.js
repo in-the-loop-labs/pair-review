@@ -259,8 +259,10 @@ describe('Provider Configuration', () => {
     });
 
     it('should resolve tier by canonical model id', () => {
-      expect(getTierForModel('codex', 'gpt-6-astra-high')).toBe('thorough');
+      expect(getTierForModel('codex', 'gpt-6.2-astra-high')).toBe('thorough');
       expect(getTierForModel('codex', 'gpt-6-luna-low')).toBe('fast');
+      // A trimmed generation's id resolves through its alias
+      expect(getTierForModel('codex', 'gpt-6-astra-high')).toBe('thorough');
     });
 
     it('should resolve tier via aliases for legacy model ids', () => {
