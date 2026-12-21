@@ -1744,11 +1744,11 @@ describe('Chat Routes', () => {
       hookRunnerModule.hasHooks.mockImplementation(() => true);
       db.prepare(`
         INSERT INTO chat_sessions (id, review_id, provider, model, agent_session_id, status)
-        VALUES (1, 1, 'codex', 'gpt-6-astra-high', 'thread-1', 'active')
+        VALUES (1, 1, 'codex', 'gpt-6.2-astra-high', 'thread-1', 'active')
       `).run();
       mockManager.isSessionActive.mockReturnValue(false);
       mockManager.resumeSession.mockResolvedValue({
-        id: 1, status: 'active', model: 'gpt-6-astra-high', cliModel: 'gpt-6-astra',
+        id: 1, status: 'active', model: 'gpt-6.2-astra-high', cliModel: 'gpt-6.2-astra',
       });
 
       await request(server).post('/api/chat/session/1/resume').send();
@@ -1757,8 +1757,8 @@ describe('Chat Routes', () => {
 
       const [eventName, payload] = hookRunnerModule.fireHooks.mock.calls[0];
       expect(eventName).toBe('chat.resumed');
-      expect(payload.model).toBe('gpt-6-astra-high');
-      expect(payload.cli_model).toBe('gpt-6-astra');
+      expect(payload.model).toBe('gpt-6.2-astra-high');
+      expect(payload.cli_model).toBe('gpt-6.2-astra');
     });
   });
 
@@ -1792,21 +1792,21 @@ describe('Chat Routes', () => {
     it('returns the canonical model on resume', async () => {
       db.prepare(`
         INSERT INTO chat_sessions (id, review_id, provider, model, agent_session_id, status)
-        VALUES (1, 1, 'codex', 'gpt-6-astra-high', 'thread-1', 'closed')
+        VALUES (1, 1, 'codex', 'gpt-6.2-astra-high', 'thread-1', 'closed')
       `).run();
       mockManager.isSessionActive.mockReturnValue(false);
       mockManager.getSession.mockReturnValue({
-        id: 1, review_id: 1, provider: 'codex', model: 'gpt-6-astra-high',
+        id: 1, review_id: 1, provider: 'codex', model: 'gpt-6.2-astra-high',
         agent_session_id: 'thread-1', status: 'closed',
       });
       mockManager.resumeSession.mockResolvedValue({
-        id: 1, status: 'active', model: 'gpt-6-astra-high', cliModel: 'gpt-6-astra',
+        id: 1, status: 'active', model: 'gpt-6.2-astra-high', cliModel: 'gpt-6.2-astra',
       });
 
       const res = await request(server).post('/api/chat/session/1/resume').send();
 
       expect(res.status).toBe(200);
-      expect(res.body.data.model).toBe('gpt-6-astra-high');
+      expect(res.body.data.model).toBe('gpt-6.2-astra-high');
     });
 
     it('returns the canonical model when resume short-circuits on an active session', async () => {
