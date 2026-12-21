@@ -37,6 +37,24 @@ function _modelBelongsToProvider(providerInfo, modelId) {
 }
 
 /**
+ * The canonical id of the model a saved id names, matched by canonical id or
+ * any alias, or undefined when no model matches. Pickers list only canonical
+ * ids, so a saved council or default that names an alias (an older generation
+ * kept as an alias of its successor, or Claude's bare `opus`) must be resolved
+ * before it is selected; otherwise the field comes up blank and the choice is
+ * dropped.
+ *
+ * @param {Array<Object>} models - A provider's models (each `{ id, aliases? }`)
+ * @param {string} modelId - A saved model id, possibly an alias
+ * @returns {string|undefined}
+ */
+function canonicalModelId(models, modelId) {
+  if (!Array.isArray(models) || !modelId) return undefined;
+  const model = models.find(m => m && (m.id === modelId || m.aliases?.includes(modelId)));
+  return model ? model.id : undefined;
+}
+
+/**
  * Resolve a coherent { provider, model } pair from ordered candidate scopes.
  *
  * @param {Array<{provider?: string, model?: string}>} scopes - Ordered by
@@ -153,8 +171,9 @@ if (typeof window !== 'undefined') {
   window.resolveProviderModelPair = resolveProviderModelPair;
   window.buildProviderModelScopes = buildProviderModelScopes;
   window.hasProviderModelOverride = hasProviderModelOverride;
+  window.canonicalModelId = canonicalModelId;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride };
+  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride, canonicalModelId };
 }

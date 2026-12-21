@@ -332,7 +332,7 @@ class CodexProvider extends AIProvider {
 
     // Resolve cli_model + extra_args + env from built-in model, provider config,
     // and per-model config. This is what lets reasoning variants like
-    // gpt-6-astra-high pass `-m gpt-6-astra` plus `-c model_reasoning_effort="high"`.
+    // gpt-6.2-astra-high pass `-m gpt-6.2-astra` plus `-c model_reasoning_effort="high"`.
     const { cliModel, extraArgs, env } = this._resolveModelConfig(model);
 
     // IMPORTANT: `-` (stdin marker) must come LAST, after any extra_args.
@@ -359,8 +359,8 @@ class CodexProvider extends AIProvider {
    * Produces the CLI model ID (for `-m`), merged extra_args, and merged env.
    *
    * Precedence for cli_model: config model > built-in model > modelId.
-   * `cli_model` lets reasoning-effort variants (e.g. `gpt-6-astra-high`) pass the
-   * base model (`gpt-6-astra`) to `codex exec -m` while adding reasoning overrides
+   * `cli_model` lets reasoning-effort variants (e.g. `gpt-6.2-astra-high`) pass the
+   * base model (`gpt-6.2-astra`) to `codex exec -m` while adding reasoning overrides
    * via extra_args.
    *
    * @param {string} modelId

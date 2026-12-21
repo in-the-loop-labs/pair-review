@@ -554,7 +554,9 @@ class SettingsPage {
     if (!provider) {
       return { providerName: providerId || 'Unknown', modelName: modelId || 'Unknown' };
     }
-    const model = (provider.models || []).find((m) => (m && (m.id != null ? m.id : m)) === modelId);
+    // A saved council may name an alias of a model (an older generation kept as
+    // an alias of its successor); show the model it runs.
+    const model = (provider.models || []).find((m) => (m && (m.id != null ? m.id : m)) === modelId || m?.aliases?.includes(modelId));
     return {
       providerName: provider.name || provider.id || providerId,
       modelName: model ? (model.name || model.id || modelId) : (modelId || 'Unknown')

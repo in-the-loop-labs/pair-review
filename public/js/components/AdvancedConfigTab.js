@@ -788,6 +788,17 @@ class AdvancedConfigTab {
     this._updateModelDropdown(select);
   }
 
+  /**
+   * The canonical id for a saved model under the row's provider: a saved council
+   * may name an alias (an older generation kept as an alias of its successor),
+   * and the dropdown lists only canonical ids.
+   */
+  _savedModelId(providerSelect, modelId) {
+    const models = this.providers[providerSelect.value]?.models;
+    const resolve = (typeof window !== 'undefined' && window.canonicalModelId) || require('../utils/provider-model.js').canonicalModelId;
+    return resolve(models, modelId) || modelId;
+  }
+
   _updateModelDropdown(providerSelect) {
     const providerId = providerSelect.value;
     const provider = this.providers[providerId];
@@ -1150,7 +1161,7 @@ class AdvancedConfigTab {
             providerSelect.dataset.previousProvider = voice.provider;
             this._updateModelDropdown(providerSelect);
             const modelSelect = row.querySelector('.voice-model');
-            if (modelSelect) modelSelect.value = voice.model;
+            if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, voice.model);
             const tierSelect = row.querySelector('.voice-tier');
             if (tierSelect) tierSelect.value = voice.tier || 'balanced';
           }
@@ -1192,7 +1203,7 @@ class AdvancedConfigTab {
           providerSelect.dataset.previousProvider = consolSection.provider;
           this._updateModelDropdown(providerSelect);
           const modelSelect = orchRow.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = consolSection.model;
+          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, consolSection.model);
           const tierSelect = orchRow.querySelector('.voice-tier');
           if (tierSelect) tierSelect.value = consolSection.tier || 'balanced';
         }
