@@ -76,6 +76,31 @@ describe('AdvancedConfigTab._defaultConfig', () => {
 describe.each([
   ['AdvancedConfigTab', AdvancedConfigTab],
   ['VoiceCentricConfigTab', VoiceCentricConfigTab]
+])('%s._savedModelId', (_name, TabClass) => {
+  // A saved council may name an alias (gpt-6-astra-high, kept as an alias of
+  // gpt-6.2-astra-high); the dropdown lists only canonical ids, so setting the
+  // alias would leave the field blank and drop the voice.
+  const ctx = {
+    providers: {
+      codex: { models: [{ id: 'gpt-6.2-astra-high', aliases: ['gpt-6-astra-high'] }, { id: 'gpt-6.3-astra-high' }] }
+    }
+  };
+  const select = { value: 'codex' };
+
+  it('resolves a saved alias to its canonical model', () => {
+    expect(TabClass.prototype._savedModelId.call(ctx, select, 'gpt-6-astra-high')).toBe('gpt-6.2-astra-high');
+  });
+
+  it('keeps a canonical id, and passes an unknown id through', () => {
+    expect(TabClass.prototype._savedModelId.call(ctx, select, 'gpt-6.3-astra-high')).toBe('gpt-6.3-astra-high');
+    expect(TabClass.prototype._savedModelId.call(ctx, select, 'custom')).toBe('custom');
+    expect(TabClass.prototype._savedModelId.call(ctx, { value: 'gone' }, 'gpt-6-astra-high')).toBe('gpt-6-astra-high');
+  });
+});
+
+describe.each([
+  ['AdvancedConfigTab', AdvancedConfigTab],
+  ['VoiceCentricConfigTab', VoiceCentricConfigTab]
 ])('%s.setDefaultCouncilId cached-reopen restore', (_name, TabClass) => {
   function makeCtx(overrides = {}) {
     return {

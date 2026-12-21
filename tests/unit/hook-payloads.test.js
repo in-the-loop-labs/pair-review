@@ -334,13 +334,13 @@ describe('hook payloads', () => {
   describe('buildChatResumedPayload', () => {
     it('carries cli_model like chat.started', () => {
       const payload = buildChatResumedPayload({
-        reviewId: 1, sessionId: 3, provider: 'codex', model: 'gpt-6-astra-high',
-        cliModel: 'gpt-6-astra', mode: 'pr',
+        reviewId: 1, sessionId: 3, provider: 'codex', model: 'gpt-6.2-astra-high',
+        cliModel: 'gpt-6.2-astra', mode: 'pr',
       });
 
       expect(payload.event).toBe('chat.resumed');
-      expect(payload.model).toBe('gpt-6-astra-high');
-      expect(payload.cli_model).toBe('gpt-6-astra');
+      expect(payload.model).toBe('gpt-6.2-astra-high');
+      expect(payload.cli_model).toBe('gpt-6.2-astra');
     });
 
     it('sets event to chat.resumed', () => {

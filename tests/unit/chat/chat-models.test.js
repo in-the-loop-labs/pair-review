@@ -290,9 +290,11 @@ describe('chat-models', () => {
     });
 
     it.each([
+      ['gpt-6.3-astra', 'high', 'Most Capable'],
+      ['gpt-6.3-astra', 'xhigh', 'Extra High'],
       ['gpt-6.2-sol', 'high', 'Newest'],
       ['gpt-6.2-sol', 'xhigh', 'Extra High'],
-      ['gpt-6.2-astra', 'high', 'Most Capable'],
+      ['gpt-6.2-astra', 'high', 'Previous Gen'],
       ['gpt-6.2-astra', 'xhigh', 'Extra High'],
       ['gpt-6.1-sol', 'high', 'Previous Gen'],
       ['gpt-6.1-sol', 'xhigh', 'Extra High'],

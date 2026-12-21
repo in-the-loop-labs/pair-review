@@ -50,6 +50,15 @@ describe('AnalysisConfigModal.selectModel guard', () => {
     expect(ctx.selectedModel).toBe('gemini-3.8-flash-high');
   });
 
+  it('selects the canonical model for a saved alias, not the fallback', () => {
+    const ctx = makeContext([
+      { id: 'gpt-5.6-sol-high', default: true },
+      { id: 'gpt-6.2-astra-high', aliases: ['gpt-6-astra-high'] }
+    ]);
+    AnalysisConfigModal.prototype.selectModel.call(ctx, 'gpt-6-astra-high');
+    expect(ctx.selectedModel).toBe('gpt-6.2-astra-high');
+  });
+
   it('falls back to the first model when no model is flagged default', () => {
     const ctx = makeContext([{ id: 'a' }, { id: 'b' }]);
     AnalysisConfigModal.prototype.selectModel.call(ctx, 'opus');
