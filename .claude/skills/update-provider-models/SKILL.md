@@ -268,7 +268,7 @@ does not trigger a fallback, so an inaccessible default fails automatic analyses
 Codex keeps `gpt-5.6-sol-high` as the default, `gpt-5.6-terra-xhigh` as the first
 balanced entry (provider-switch selection and resolver fallback), and
 `gpt-5.6-luna-low` as the first fast entry (JSON extraction and hunk summaries).
-GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 models remain explicit choices with access
+GPT-6, GPT-6.1, GPT-6.2, and GPT-6.3 entries remain explicit choices with access
 requirements in their descriptions. The same access bar applies to the first
 balanced and fast entries. GPT-6.1 Terra (2026-10-26, $1/$5) is likewise an
 explicit balanced choice: it is not offered on Free or Go, and Enterprise access
@@ -287,6 +287,18 @@ pair-review does not follow: Astra is the expensive line, and the default plan
 above stands. Its price was not recorded when it was added (GPT-6.2 Astra is
 $8/$40); add it on the next run. GPT-5.5 was retired from Codex with ChatGPT
 sign-in on 2026-10-14 (API keys unaffected); its entries were removed on 2026-11-12.
+
+**Two generations per line.** Codex's picker keeps the latest two generations of
+each model line (Sol, Astra, Terra, Luna), plus GPT-5.6 Sol while it is the
+default. When a new generation lands, drop the line's oldest entries and add
+their ids as `aliases` on the matching effort of the next generation's entry,
+so saved councils and configs keep running. Name the access trade-off in the
+changeset: an alias runs the newer model under its access bar and Codex CLI
+floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
+enablement now in Enterprise and Edu) and GPT-6 Astra to GPT-6.2 Astra (adds
+the Codex CLI 0.170.0 floor and Enterprise and Edu admin enablement). Alias only
+within a line: a retired model whose successor is another line or price (the
+GPT-5.4 and GPT-5.5 retirements above) is never aliased.
 
 ## Notes
 

@@ -72,7 +72,7 @@ describe('CodexProvider', () => {
     it('should return array of models with expected structure', () => {
       const models = CodexProvider.getModels();
       expect(Array.isArray(models)).toBe(true);
-      expect(models.length).toBe(20);
+      expect(models.length).toBe(16);
 
       // Check that we have the expected model IDs, ordered thorough → balanced → fast
       const modelIds = models.map(m => m.id);
@@ -85,10 +85,6 @@ describe('CodexProvider', () => {
         'gpt-6.2-astra-xhigh',
         'gpt-6.1-sol-high',
         'gpt-6.1-sol-xhigh',
-        'gpt-6-astra-high',
-        'gpt-6-astra-xhigh',
-        'gpt-6-sol-high',
-        'gpt-6-sol-xhigh',
         'gpt-5.6-sol-high',
         'gpt-5.6-sol-xhigh',
         'gpt-5.6-terra-xhigh',
@@ -196,28 +192,17 @@ describe('CodexProvider', () => {
       }
       expect(models.find(m => m.id === 'gpt-6.2-astra-high').description).toContain('Previous generation frontier model');
 
-      // GPT-6 Astra is two generations behind 6.3 Astra, so it is labeled older,
-      // matching GPT-6 Sol; "Previous" is reserved for GPT-6.2 Astra.
-      const astraHigh = models.find(m => m.id === 'gpt-6-astra-high');
-      expect(astraHigh).toMatchObject({
-        cli_model: 'gpt-6-astra',
-        extra_args: ['-c', 'model_reasoning_effort="high"'],
-        name: 'GPT-6 Astra High',
-        tier: 'thorough',
-        tagline: 'Older Gen',
-        badge: 'Older Gen',
-        badgeClass: 'badge-power'
-      });
-      expect(astraHigh.description).toContain('Older generation frontier model');
-      expect(astraHigh.default).toBeUndefined();
-      const astraXhigh = models.find(m => m.id === 'gpt-6-astra-xhigh');
-      expect(astraXhigh).toMatchObject({
-        cli_model: 'gpt-6-astra',
-        extra_args: ['-c', 'model_reasoning_effort="xhigh"'],
-        tier: 'thorough',
-        tagline: 'Older Gen Depth',
-        badge: 'Extra High'
-      });
+      // Two generations per line: GPT-6 Sol and GPT-6 Astra left the picker, and
+      // their ids are aliases of the next generation so saved configs keep running.
+      for (const [old, next] of [
+        ['gpt-6-sol-high', 'gpt-6.1-sol-high'],
+        ['gpt-6-sol-xhigh', 'gpt-6.1-sol-xhigh'],
+        ['gpt-6-astra-high', 'gpt-6.2-astra-high'],
+        ['gpt-6-astra-xhigh', 'gpt-6.2-astra-xhigh'],
+      ]) {
+        expect(modelIds, `${old} should leave the picker`).not.toContain(old);
+        expect(models.find(m => m.id === next).aliases, next).toEqual([old]);
+      }
 
       // Two fast entries: GPT-5.6 Luna Low (the extraction model, see the
       // fast-tier test below) and GPT-6 Luna Low as a pickable opt-in
@@ -240,21 +225,7 @@ describe('CodexProvider', () => {
       });
       expect(models.find(m => m.id === 'gpt-6-luna-low').tagline).toBe('Quick Scan');
 
-      // GPT-6 Sol and Luna Max carry the current Codex descriptions
-      // GPT-6 Sol is two generations behind 6.2 Sol, so it is labeled older,
-      // matching GPT-5.6 Sol; "Previous" is reserved for GPT-6.1 Sol.
-      expect(models.find(m => m.id === 'gpt-6-sol-high')).toMatchObject({
-        name: 'GPT-6 Sol High',
-        tagline: 'Older Workhorse',
-        badge: 'Older Gen',
-        badgeClass: 'badge-power'
-      });
-      expect(models.find(m => m.id === 'gpt-6-sol-xhigh')).toMatchObject({
-        name: 'GPT-6 Sol XHigh',
-        tagline: 'Older Workhorse Depth',
-        badge: 'Extra High',
-        badgeClass: 'badge-power'
-      });
+      // Luna Max carries the current Codex description
       expect(models.find(m => m.id === 'gpt-6-luna-max')).toMatchObject({
         name: 'GPT-6 Luna Max',
         tagline: 'Affordable Depth',
@@ -310,7 +281,6 @@ describe('CodexProvider', () => {
         badgeClass: 'badge-balanced'
       });
       expect(models.find(m => m.id === 'gpt-6.1-terra-xhigh').description).toContain('Requires GPT-6.1 Terra access');
-      expect(models.find(m => m.id === 'gpt-6-sol-high').description).toContain('Older generation workhorse model');
       expect(models.find(m => m.id === 'gpt-5.6-sol-high').description).toContain('Older generation workhorse model');
     });
 
@@ -351,8 +321,6 @@ describe('CodexProvider', () => {
         { id: 'gpt-6.2-astra-xhigh', cliModel: 'gpt-6.2-astra', effort: 'xhigh', tier: 'thorough' },
         { id: 'gpt-6.1-sol-high', cliModel: 'gpt-6.1-sol', effort: 'high', tier: 'thorough' },
         { id: 'gpt-6.1-sol-xhigh', cliModel: 'gpt-6.1-sol', effort: 'xhigh', tier: 'thorough' },
-        { id: 'gpt-6-sol-high', cliModel: 'gpt-6-sol', effort: 'high', tier: 'thorough' },
-        { id: 'gpt-6-sol-xhigh', cliModel: 'gpt-6-sol', effort: 'xhigh', tier: 'thorough' },
         { id: 'gpt-6-luna-max', cliModel: 'gpt-6-luna', effort: 'max', tier: 'balanced' },
         { id: 'gpt-6-luna-low', cliModel: 'gpt-6-luna', effort: 'low', tier: 'fast' },
         { id: 'gpt-5.6-sol-high', cliModel: 'gpt-5.6-sol', effort: 'high', tier: 'thorough' },
@@ -360,8 +328,6 @@ describe('CodexProvider', () => {
         { id: 'gpt-5.6-terra-xhigh', cliModel: 'gpt-5.6-terra', effort: 'xhigh', tier: 'balanced' },
         { id: 'gpt-5.6-luna-max', cliModel: 'gpt-5.6-luna', effort: 'max', tier: 'balanced' },
         { id: 'gpt-5.6-luna-low', cliModel: 'gpt-5.6-luna', effort: 'low', tier: 'fast' },
-        { id: 'gpt-6-astra-high', cliModel: 'gpt-6-astra', effort: 'high', tier: 'thorough' },
-        { id: 'gpt-6-astra-xhigh', cliModel: 'gpt-6-astra', effort: 'xhigh', tier: 'thorough' },
         { id: 'gpt-6.1-terra-xhigh', cliModel: 'gpt-6.1-terra', effort: 'xhigh', tier: 'balanced' }
       ];
       for (const v of variants) {
@@ -453,13 +419,13 @@ describe('CodexProvider', () => {
     });
 
     describe('reasoning-effort variants', () => {
-      it('should pass cli_model to -m and append -c model_reasoning_effort for gpt-6-astra-high', () => {
-        const provider = new CodexProvider('gpt-6-astra-high');
+      it('should pass cli_model to -m and append -c model_reasoning_effort for gpt-6.2-astra-high', () => {
+        const provider = new CodexProvider('gpt-6.2-astra-high');
         // -m should receive the base cli_model, not the variant id
         const mIdx = provider.args.indexOf('-m');
         expect(mIdx).toBeGreaterThanOrEqual(0);
-        expect(provider.args[mIdx + 1]).toBe('gpt-6-astra');
-        expect(provider.args).not.toContain('gpt-6-astra-high');
+        expect(provider.args[mIdx + 1]).toBe('gpt-6.2-astra');
+        expect(provider.args).not.toContain('gpt-6.2-astra-high');
 
         // -c 'model_reasoning_effort="high"' must appear as adjacent args
         const effortIdx = provider.args.indexOf('model_reasoning_effort="high"');
@@ -467,10 +433,10 @@ describe('CodexProvider', () => {
         expect(provider.args[effortIdx - 1]).toBe('-c');
       });
 
-      it('should use xhigh effort for gpt-6-astra-xhigh', () => {
-        const provider = new CodexProvider('gpt-6-astra-xhigh');
+      it('should use xhigh effort for gpt-6.2-astra-xhigh', () => {
+        const provider = new CodexProvider('gpt-6.2-astra-xhigh');
         const mIdx = provider.args.indexOf('-m');
-        expect(provider.args[mIdx + 1]).toBe('gpt-6-astra');
+        expect(provider.args[mIdx + 1]).toBe('gpt-6.2-astra');
         const effortIdx = provider.args.indexOf('model_reasoning_effort="xhigh"');
         expect(effortIdx).toBeGreaterThanOrEqual(1);
         expect(provider.args[effortIdx - 1]).toBe('-c');
@@ -485,8 +451,11 @@ describe('CodexProvider', () => {
         ['gpt-6.2-astra-xhigh', 'gpt-6.2-astra', 'xhigh'],
         ['gpt-6.1-sol-high', 'gpt-6.1-sol', 'high'],
         ['gpt-6.1-sol-xhigh', 'gpt-6.1-sol', 'xhigh'],
-        ['gpt-6-sol-high', 'gpt-6-sol', 'high'],
-        ['gpt-6-sol-xhigh', 'gpt-6-sol', 'xhigh'],
+        // Trimmed generations resolve through aliases to the next generation
+        ['gpt-6-sol-high', 'gpt-6.1-sol', 'high'],
+        ['gpt-6-sol-xhigh', 'gpt-6.1-sol', 'xhigh'],
+        ['gpt-6-astra-high', 'gpt-6.2-astra', 'high'],
+        ['gpt-6-astra-xhigh', 'gpt-6.2-astra', 'xhigh'],
         ['gpt-6-luna-max', 'gpt-6-luna', 'max'],
         ['gpt-6-luna-low', 'gpt-6-luna', 'low'],
         ['gpt-5.6-sol-high', 'gpt-5.6-sol', 'high'],
@@ -507,7 +476,7 @@ describe('CodexProvider', () => {
         // Regression: `-` is the positional stdin marker for `codex exec`.
         // It must appear after `-c model_reasoning_effort="..."` or the
         // reasoning override is silently ignored.
-        const provider = new CodexProvider('gpt-6-astra-high');
+        const provider = new CodexProvider('gpt-6.2-astra-high');
         const dashIdx = provider.args.lastIndexOf('-');
         const effortIdx = provider.args.indexOf('model_reasoning_effort="high"');
         expect(dashIdx).toBe(provider.args.length - 1);
@@ -516,7 +485,7 @@ describe('CodexProvider', () => {
 
       it('should place stdin marker `-` AFTER reasoning extra_args in shell mode', () => {
         process.env.PAIR_REVIEW_CODEX_CMD = 'devx codex';
-        const provider = new CodexProvider('gpt-6-astra-high');
+        const provider = new CodexProvider('gpt-6.2-astra-high');
         // In shell mode, args are baked into the command string
         expect(provider.useShell).toBe(true);
         const effortPos = provider.command.indexOf('model_reasoning_effort=');
@@ -540,9 +509,9 @@ describe('CodexProvider', () => {
 
       it('getExtractionConfig should also apply cli_model + reasoning effort', () => {
         const provider = new CodexProvider();
-        const config = provider.getExtractionConfig('gpt-6-astra-xhigh');
+        const config = provider.getExtractionConfig('gpt-6.2-astra-xhigh');
         const mIdx = config.args.indexOf('-m');
-        expect(config.args[mIdx + 1]).toBe('gpt-6-astra');
+        expect(config.args[mIdx + 1]).toBe('gpt-6.2-astra');
         expect(config.args).toContain('model_reasoning_effort="xhigh"');
         // stdin marker stays at the very end
         expect(config.args[config.args.length - 1]).toBe('-');
@@ -572,14 +541,14 @@ describe('CodexProvider', () => {
     });
 
     it('should honor a per-model override matched through its own declared aliases', () => {
-      // CODEX_MODELS has no built-in aliases, so the override's own `aliases`
-      // is the only way a config keyed under a different name can apply.
+      // gpt-6.3-astra-high has no built-in aliases, so the override's own
+      // `aliases` is the only way a config keyed under a different name can apply.
       // Regression: the lookup used to be exact-id only.
-      const provider = new CodexProvider('gpt-6-astra-high', {
+      const provider = new CodexProvider('gpt-6.3-astra-high', {
         models: [
           {
             id: 'my-astra',
-            aliases: ['gpt-6-astra-high'],
+            aliases: ['gpt-6.3-astra-high'],
             cli_model: 'gpt-6-astra-custom',
             extra_args: ['--alias-flag'],
             env: { VIA_ALIAS: 'yes' }
@@ -1004,14 +973,14 @@ describe('CodexProvider', () => {
   });
 
   describe('buildArgsForModel', () => {
-    it('should resolve cli_model for gpt-6-astra-high variant', () => {
+    it('should resolve cli_model for gpt-6.2-astra-high variant', () => {
       // Reasoning variants pass the base model to `-m` and add effort via
       // `-c model_reasoning_effort="..."`, with the stdin marker `-` last.
       const provider = new CodexProvider();
-      const args = provider.buildArgsForModel('gpt-6-astra-high');
+      const args = provider.buildArgsForModel('gpt-6.2-astra-high');
       const mIdx = args.indexOf('-m');
       expect(mIdx).toBeGreaterThanOrEqual(0);
-      expect(args[mIdx + 1]).toBe('gpt-6-astra');
+      expect(args[mIdx + 1]).toBe('gpt-6.2-astra');
       const effortIdx = args.indexOf('model_reasoning_effort="high"');
       expect(effortIdx).toBeGreaterThanOrEqual(1);
       expect(args[effortIdx - 1]).toBe('-c');
@@ -1045,17 +1014,17 @@ describe('CodexProvider', () => {
     it('should respect config cli_model override (config > built-in > modelId)', () => {
       // Documents the precedence chain in _resolveModelConfig: a per-model
       // config `cli_model` beats the built-in `cli_model` (which is
-      // `gpt-6-astra` for the high variant).
-      const provider = new CodexProvider('gpt-6-astra-high', {
+      // `gpt-6.2-astra` for the high variant).
+      const provider = new CodexProvider('gpt-6.2-astra-high', {
         models: [
-          { id: 'gpt-6-astra-high', cli_model: 'custom-model' }
+          { id: 'gpt-6.2-astra-high', cli_model: 'custom-model' }
         ]
       });
-      const args = provider.buildArgsForModel('gpt-6-astra-high');
+      const args = provider.buildArgsForModel('gpt-6.2-astra-high');
       const mIdx = args.indexOf('-m');
       expect(mIdx).toBeGreaterThanOrEqual(0);
       expect(args[mIdx + 1]).toBe('custom-model');
-      expect(args).not.toContain('gpt-6-astra');
+      expect(args).not.toContain('gpt-6.2-astra');
     });
 
     it('should NOT add reasoning effort args for bare gpt-5.5 (no alias by design)', () => {
