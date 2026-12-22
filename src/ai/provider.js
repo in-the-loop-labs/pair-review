@@ -1174,7 +1174,7 @@ async function testProviderAvailability(providerId, timeoutMs) {
  * model IDs (e.g. `gpt-5.4` before reasoning-effort variants were introduced)
  * still resolve their tier for historical analysis runs.
  * @param {string} providerId - Provider ID (e.g., 'claude', 'antigravity')
- * @param {string} modelId - Model ID (e.g., 'sonnet', 'gemini-3.8-flash-high')
+ * @param {string} modelId - Model ID (e.g., 'sonnet', 'gemini-4-hydrogen-high')
  * @returns {string|null} Tier name or null if provider or model not found
  */
 function getTierForModel(providerId, modelId) {

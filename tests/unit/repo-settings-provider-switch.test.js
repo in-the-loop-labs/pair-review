@@ -19,14 +19,14 @@ describe('RepoSettingsPage.mapModelForProviderSwitch', () => {
   it('maps a thorough Claude model to the Antigravity default, not plan-gated Argon', () => {
     const thoroughClaude = claude.models.find(m => m.tier === 'thorough');
     expect(page.mapModelForProviderSwitch(claude, antigravity, thoroughClaude.id))
-      .toBe('gemini-3.8-flash-high');
+      .toBe('gemini-4-hydrogen-high');
   });
 
   it('resolves the current model by alias before matching its tier', () => {
     const aliased = claude.models.find(m => m.tier === 'fast' && m.aliases?.length);
     expect(aliased).toBeDefined();
     expect(page.mapModelForProviderSwitch(claude, antigravity, aliased.aliases[0]))
-      .toBe('gemini-3.8-flash-low');
+      .toBe('gemini-4-hydrogen-low');
   });
 
   it('prefers the default within the tier even when a non-default leads that tier', () => {

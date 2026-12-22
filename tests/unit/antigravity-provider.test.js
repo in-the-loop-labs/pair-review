@@ -92,27 +92,15 @@ describe('AntigravityProvider', () => {
       expect(AntigravityProvider.getProviderId()).toBe('antigravity');
     });
 
-    it('should return gemini-3.8-flash-high as default model', () => {
-      expect(AntigravityProvider.getDefaultModel()).toBe('gemini-3.8-flash-high');
+    it('should return gemini-4-hydrogen-high as default model', () => {
+      expect(AntigravityProvider.getDefaultModel()).toBe('gemini-4-hydrogen-high');
     });
 
-    it('should not make plan-gated Argon/Neon or rolling-out Hydrogen the default', () => {
-      // Argon needs a paid Google AI Pro / Ultra / eligible Enterprise plan;
-      // Hydrogen is rolling out to paid plans first and costs twice 3.8 Flash;
-      // Neon is paid-plan only and costs four times 3.8 Flash.
-      const models = AntigravityProvider.getModels();
-      for (const id of [
-        'gemini-4-argon-high',
-        'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium',
-        'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium'
-      ]) {
-        const model = models.find(m => m.id === id);
-        expect(model.default).toBeUndefined();
-      }
-      const argon = models.find(m => m.id === 'gemini-4-argon-high');
+    it('should label Argon as Enterprise only', () => {
+      const argon = AntigravityProvider.getModels().find(m => m.id === 'gemini-4-argon-high');
       expect(argon.tier).toBe('thorough');
-      expect(argon.badge).toBe('Paid Plan');
-      expect(argon.description).toMatch(/Pro, Ultra/);
+      expect(argon.badge).toBe('Enterprise Only');
+      expect(argon.description).toMatch(/Enterprise plans only/);
     });
 
     it('should drop the retired 3.1 Pro ids without aliasing them onto another model', () => {
@@ -125,44 +113,40 @@ describe('AntigravityProvider', () => {
       expect(new AntigravityProvider()._resolveCliModel('gemini-3.1-pro-low')).toBe('gemini-3.1-pro-low');
     });
 
-    it('should return the 10 built-in models with expected ids', () => {
+    it('should return the 8 built-in models with expected ids', () => {
       const models = AntigravityProvider.getModels();
       expect(Array.isArray(models)).toBe(true);
-      expect(models.length).toBe(10);
+      expect(models.length).toBe(8);
 
       const modelIds = models.map(m => m.id);
       // Ordered thorough -> balanced -> fast, matching the other providers.
       expect(modelIds).toEqual([
-        'gemini-3.8-flash-high',
+        'gemini-4-hydrogen-high',
         'gemini-4-neon-xhigh',
         'gemini-4-neon-high',
         'gemini-4-hydrogen-xhigh',
-        'gemini-4-hydrogen-high',
         'gemini-4-argon-high',
-        'gemini-3.8-flash-medium',
         'gemini-4-hydrogen-medium',
         'gemini-4-neon-medium',
-        'gemini-3.8-flash-low'
+        'gemini-4-hydrogen-low'
       ]);
     });
 
-    it('should lead every tier with a 3.8 Flash model that every plan can run', () => {
+    it('should lead every tier with a Hydrogen model that every plan can run', () => {
       // Provider-switch paths map a selection onto a tier's first entry, and
       // getFastTierModel() takes the first fast entry; landing on a plan-gated
       // or rolling-out model would fail analyses on accounts without access.
       const models = AntigravityProvider.getModels();
       const leader = tier => models.find(m => m.tier === tier).id;
-      expect(leader('thorough')).toBe('gemini-3.8-flash-high');
-      expect(leader('balanced')).toBe('gemini-3.8-flash-medium');
-      expect(leader('fast')).toBe('gemini-3.8-flash-low');
+      expect(leader('thorough')).toBe('gemini-4-hydrogen-high');
+      expect(leader('balanced')).toBe('gemini-4-hydrogen-medium');
+      expect(leader('fast')).toBe('gemini-4-hydrogen-low');
     });
 
     it('should map each model to the correct tier', () => {
       const models = AntigravityProvider.getModels();
       const tierMap = Object.fromEntries(models.map(m => [m.id, m.tier]));
-      expect(tierMap['gemini-3.8-flash-low']).toBe('fast');
-      expect(tierMap['gemini-3.8-flash-high']).toBe('thorough');
-      expect(tierMap['gemini-3.8-flash-medium']).toBe('balanced');
+      expect(tierMap['gemini-4-hydrogen-low']).toBe('fast');
       expect(tierMap['gemini-4-argon-high']).toBe('thorough');
       expect(tierMap['gemini-4-hydrogen-xhigh']).toBe('thorough');
       expect(tierMap['gemini-4-hydrogen-high']).toBe('thorough');
@@ -172,32 +156,23 @@ describe('AntigravityProvider', () => {
       expect(tierMap['gemini-4-neon-medium']).toBe('balanced');
     });
 
-    it('should keep gemini-3.8-flash-low as the only fast-tier (extraction) model', () => {
+    it('should keep gemini-4-hydrogen-low as the only fast-tier (extraction) model', () => {
       const fast = AntigravityProvider.getModels().filter(m => m.tier === 'fast');
-      expect(fast.map(m => m.id)).toEqual(['gemini-3.8-flash-low']);
-      expect(new AntigravityProvider().getFastTierModel()).toBe('gemini-3.8-flash-low');
+      expect(fast.map(m => m.id)).toEqual(['gemini-4-hydrogen-low']);
+      expect(new AntigravityProvider().getFastTierModel()).toBe('gemini-4-hydrogen-low');
     });
 
-    it('should carry the exact `agy --model` cliName on each model', () => {
-      const models = AntigravityProvider.getModels();
-      const cliNameMap = Object.fromEntries(models.map(m => [m.id, m.cliName]));
-      expect(cliNameMap['gemini-3.8-flash-low']).toBe('Gemini 3.8 Flash (Low)');
-      expect(cliNameMap['gemini-3.8-flash-high']).toBe('Gemini 3.8 Flash (High)');
-      expect(cliNameMap['gemini-3.8-flash-medium']).toBe('Gemini 3.8 Flash (Medium)');
-      expect(cliNameMap['gemini-4-hydrogen-xhigh']).toBe('Gemini 4 Hydrogen (XHigh)');
-      expect(cliNameMap['gemini-4-hydrogen-high']).toBe('Gemini 4 Hydrogen (High)');
-      expect(cliNameMap['gemini-4-hydrogen-medium']).toBe('Gemini 4 Hydrogen (Medium)');
-      expect(cliNameMap['gemini-4-argon-high']).toBe('Gemini 4 Argon (High)');
-      expect(cliNameMap['gemini-4-neon-xhigh']).toBe('Gemini 4 Neon (XHigh)');
-      expect(cliNameMap['gemini-4-neon-high']).toBe('Gemini 4 Neon (High)');
-      expect(cliNameMap['gemini-4-neon-medium']).toBe('Gemini 4 Neon (Medium)');
-    });
-
-    it('should never pass a bare effortless display name to agy', () => {
-      // agy 1.5.7 rejects bare display names ("Gemini 4 Argon" is "not
-      // recognized"), so every built-in cliName must carry an effort suffix.
+    it('should pass every built-in to `agy --model` as its own kebab id, never a display label', () => {
+      // agy renames display labels, which broke every label we passed; the ids
+      // did not change.
       for (const model of AntigravityProvider.getModels()) {
-        expect(model.cliName).toMatch(/ \((Low|Medium|High|XHigh)\)$/);
+        for (const selector of [model.id, ...(model.aliases || [])]) {
+          const { args } = new AntigravityProvider(selector).getAnalysisSpawnConfig();
+          expect(args[args.indexOf('--model') + 1]).toBe(model.id);
+        }
+        expect(model.id).toMatch(/^[a-z0-9.-]+$/);
+        expect(model.cliName).toBeUndefined();
+        expect(model.cli_model).toBeUndefined();
       }
     });
 
@@ -207,17 +182,16 @@ describe('AntigravityProvider', () => {
       const provider = new AntigravityProvider();
       const argon = AntigravityProvider.getModels().find(m => m.id === 'gemini-4-argon-high');
       expect(argon.aliases).toEqual(['gemini-4-argon']);
-      expect(provider._resolveCliModel('gemini-4-argon')).toBe('Gemini 4 Argon (High)');
+      expect(provider._resolveCliModel('gemini-4-argon')).toBe('gemini-4-argon-high');
       expect(AntigravityProvider.getModels().map(m => m.id)).not.toContain('gemini-4-argon');
     });
 
     it('should resolve the bare gemini-4-neon id to Neon at High effort', () => {
-      // agy resolves the bare `gemini-4-neon` slug to High, so the alias lands
-      // on the entry that runs exactly that.
+      // Saved selections naming the bare slug have always run High.
       const provider = new AntigravityProvider();
       const neon = AntigravityProvider.getModels().find(m => m.id === 'gemini-4-neon-high');
       expect(neon.aliases).toEqual(['gemini-4-neon']);
-      expect(provider._resolveCliModel('gemini-4-neon')).toBe('Gemini 4 Neon (High)');
+      expect(provider._resolveCliModel('gemini-4-neon')).toBe('gemini-4-neon-high');
       expect(AntigravityProvider.getModels().map(m => m.id)).not.toContain('gemini-4-neon');
     });
 
@@ -228,19 +202,19 @@ describe('AntigravityProvider', () => {
       }
     });
 
-    it('should mark exactly one model (gemini-3.8-flash-high) as default', () => {
+    it('should mark exactly one model (gemini-4-hydrogen-high) as default', () => {
       const models = AntigravityProvider.getModels();
       const defaults = models.filter(m => m.default === true);
       expect(defaults.length).toBe(1);
-      expect(defaults[0].id).toBe('gemini-3.8-flash-high');
+      expect(defaults[0].id).toBe('gemini-4-hydrogen-high');
       expect(defaults[0].tier).toBe('thorough');
       expect(defaults[0].badge).toBe('Recommended');
       expect(defaults[0].badgeClass).toBe('badge-recommended');
     });
 
-    it('should offer 3.8 Flash, Hydrogen, and Neon at medium effort in the balanced tier', () => {
+    it('should offer Hydrogen and Neon at medium effort in the balanced tier', () => {
       const balanced = AntigravityProvider.getModels().filter(m => m.tier === 'balanced');
-      expect(balanced.map(m => m.id)).toEqual(['gemini-3.8-flash-medium', 'gemini-4-hydrogen-medium', 'gemini-4-neon-medium']);
+      expect(balanced.map(m => m.id)).toEqual(['gemini-4-hydrogen-medium', 'gemini-4-neon-medium']);
       for (const model of balanced) {
         expect(model.badgeClass).toBe('badge-balanced');
       }
@@ -255,7 +229,7 @@ describe('AntigravityProvider', () => {
   describe('constructor: command precedence and shell mode', () => {
     it('should create instance with default model', () => {
       const provider = new AntigravityProvider();
-      expect(provider.model).toBe('gemini-3.8-flash-high');
+      expect(provider.model).toBe('gemini-4-hydrogen-high');
     });
 
     it('should create instance with a specified model', () => {
@@ -330,33 +304,21 @@ describe('AntigravityProvider', () => {
   });
 
   describe('_resolveCliModel', () => {
-    it('should translate a clean id into its exact cliName', () => {
+    it('should resolve every retired Flash id to Hydrogen at the same effort', () => {
+      // Saved councils/configs naming a Flash id must keep running.
       const provider = new AntigravityProvider();
-      expect(provider._resolveCliModel('gemini-3.8-flash-medium')).toBe('Gemini 3.8 Flash (Medium)');
-      expect(provider._resolveCliModel('gemini-3.8-flash-high')).toBe('Gemini 3.8 Flash (High)');
-    });
-
-    it('should resolve a built-in alias to its cliName', () => {
-      const provider = new AntigravityProvider();
-      // gemini-3.8-flash is an alias of gemini-3.8-flash-low
-      expect(provider._resolveCliModel('gemini-3.8-flash')).toBe('Gemini 3.8 Flash (Low)');
-    });
-
-    it('should resolve each retired 3.5 Flash id to its 3.8 Flash counterpart at the same effort', () => {
-      const provider = new AntigravityProvider();
-      // The 3.5 Flash ids no longer exist on agy; saved councils/configs naming
-      // them must land on 3.8 Flash instead of agy's exit-1 unknown-model failure.
-      expect(provider._resolveCliModel('gemini-3.5-flash-low')).toBe('Gemini 3.8 Flash (Low)');
-      expect(provider._resolveCliModel('gemini-3.5-flash')).toBe('Gemini 3.8 Flash (Low)');
-      expect(provider._resolveCliModel('gemini-3.5-flash-high')).toBe('Gemini 3.8 Flash (High)');
-    });
-
-    it('should declare the retired 3.5 Flash ids as aliases on the 3.8 Flash entries', () => {
-      const byId = Object.fromEntries(AntigravityProvider.getModels().map(m => [m.id, m]));
-      expect(byId['gemini-3.8-flash-low'].aliases).toEqual([
-        'gemini-3.8-flash', 'gemini-3.5-flash-low', 'gemini-3.5-flash'
-      ]);
-      expect(byId['gemini-3.8-flash-high'].aliases).toEqual(['gemini-3.5-flash-high']);
+      const expected = {
+        'gemini-3.8-flash-high': 'gemini-4-hydrogen-high',
+        'gemini-3.5-flash-high': 'gemini-4-hydrogen-high',
+        'gemini-3.8-flash-medium': 'gemini-4-hydrogen-medium',
+        'gemini-3.8-flash-low': 'gemini-4-hydrogen-low',
+        'gemini-3.8-flash': 'gemini-4-hydrogen-low',
+        'gemini-3.5-flash-low': 'gemini-4-hydrogen-low',
+        'gemini-3.5-flash': 'gemini-4-hydrogen-low'
+      };
+      for (const [retired, id] of Object.entries(expected)) {
+        expect(provider._resolveCliModel(retired)).toBe(id);
+      }
     });
 
     it('should keep every alias unique across the built-in models', () => {
@@ -364,9 +326,9 @@ describe('AntigravityProvider', () => {
       expect(new Set(all).size).toBe(all.length);
     });
 
-    it('should not expose a retired 3.5 Flash id as a canonical model', () => {
+    it('should not expose a retired Flash id as a canonical model', () => {
       const ids = AntigravityProvider.getModels().map(m => m.id);
-      expect(ids.some(id => id.includes('3.5-flash'))).toBe(false);
+      expect(ids.some(id => id.includes('flash'))).toBe(false);
     });
 
     it('should return an unknown id unchanged (agy exits 1 with its model listing)', () => {
@@ -388,10 +350,10 @@ describe('AntigravityProvider', () => {
       // internal cliName. That exact string must reach `agy --model`.
       const provider = new AntigravityProvider('gemini-3.8-flash-medium', {
         models: [
-          { id: 'gemini-3.8-flash-medium', cli_model: 'Gemini 4 Argon (High)' }
+          { id: 'gemini-3.8-flash-medium', cli_model: 'gemini-4-carbon-high' }
         ]
       });
-      expect(provider._resolveCliModel('gemini-3.8-flash-medium')).toBe('Gemini 4 Argon (High)');
+      expect(provider._resolveCliModel('gemini-3.8-flash-medium')).toBe('gemini-4-carbon-high');
     });
 
     it('should prefer `cli_model` over `cliName` when a config override sets both', () => {
@@ -416,7 +378,7 @@ describe('AntigravityProvider', () => {
   });
 
   describe('_composeArgs', () => {
-    it('should include --print-timeout, --model <cliName>, and -p <directive>', () => {
+    it('should include --print-timeout, --model <id>, and -p <directive>', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
@@ -430,7 +392,7 @@ describe('AntigravityProvider', () => {
 
       const modelIdx = args.indexOf('--model');
       expect(modelIdx).toBeGreaterThanOrEqual(0);
-      expect(args[modelIdx + 1]).toBe('Gemini 3.8 Flash (Medium)');
+      expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-medium');
 
       const pIdx = args.indexOf('-p');
       expect(pIdx).toBeGreaterThanOrEqual(0);
@@ -535,7 +497,7 @@ describe('AntigravityProvider', () => {
       expect(args).toContain('--dangerously-skip-permissions');
       expect(args).toContain('-p');
       const modelIdx = args.indexOf('--model');
-      expect(args[modelIdx + 1]).toBe('Gemini 3.8 Flash (Medium)');
+      expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-medium');
     });
 
     it('should reject when the CLI exits non-zero', async () => {
@@ -821,9 +783,9 @@ describe('AntigravityProvider', () => {
       expect(config.args[pIdx + 1]).toContain('return ONLY the raw JSON');
       expect(config.args[pIdx + 1]).toContain('Do not use any tools');
 
-      // Fast-tier model resolves to its cliName.
+      // A saved Flash id resolves to the fast-tier Hydrogen id.
       const modelIdx = config.args.indexOf('--model');
-      expect(config.args[modelIdx + 1]).toBe('Gemini 3.8 Flash (Low)');
+      expect(config.args[modelIdx + 1]).toBe('gemini-4-hydrogen-low');
     });
 
     it('budgets --print-timeout just under the base-class extraction cap', () => {
@@ -902,7 +864,7 @@ describe('AntigravityProvider', () => {
 
       const modelIdx = args.indexOf('--model');
       expect(modelIdx).toBeGreaterThanOrEqual(0);
-      expect(args[modelIdx + 1]).toBe('Gemini 3.8 Flash (High)');
+      expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-high');
 
       // Analysis path enables the agentic tool loop.
       expect(args).toContain('--dangerously-skip-permissions');

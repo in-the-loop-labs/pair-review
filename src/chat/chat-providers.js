@@ -74,10 +74,9 @@ const CHAT_PROVIDERS = {
   },
   // Antigravity's `agy acp` (agy 1.5+) is a stdio ACP server. Its session model
   // ids are the kebab ids the antigravity review provider uses as canonical ids
-  // (e.g. `gemini-3.8-flash-low`), so borrowing that catalog needs no mapping.
-  // It also accepts the print-mode display strings (`Gemini 4 Carbon (High)`,
-  // effort included), so a `providers.antigravity.models[].cli_model` override
-  // works unchanged in chat; an unknown string is rejected with "Unknown model ID".
+  // (e.g. `gemini-4-hydrogen-low`), so borrowing that catalog needs no mapping.
+  // A `providers.antigravity.models[].cli_model` override is sent unchanged; an
+  // unknown string is rejected with "Unknown model ID".
   'antigravity-acp': {
     id: 'antigravity-acp',
     name: 'Antigravity (ACP)',
