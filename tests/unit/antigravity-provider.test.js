@@ -509,7 +509,10 @@ describe('AntigravityProvider', () => {
         return warnSpy.mock.calls.filter(([msg]) => String(msg).includes('can cut off messages'));
       };
       try {
-        expect(await sizeWarnings('x'.repeat(181000))).toHaveLength(0);
+        // The limit applies to the whole input, directive included.
+        const room = 182000 - Buffer.byteLength(new AntigravityProvider().getAnalysisInput(''));
+        expect(await sizeWarnings('x'.repeat(room))).toHaveLength(0);
+        expect(await sizeWarnings('x'.repeat(room + 1))).toHaveLength(1);
         // 100,000 characters, 200,000 bytes.
         expect(await sizeWarnings('é'.repeat(100000))).toHaveLength(1);
       } finally {
