@@ -10,4 +10,6 @@ Gemini 3.8 Flash is now Enterprise only, so it leaves the picker. The Antigravit
 - `gemini-3.8-flash-medium` runs `gemini-4-hydrogen-medium`.
 - `gemini-3.8-flash-low`, `gemini-3.8-flash`, `gemini-3.5-flash-low`, and `gemini-3.5-flash` run `gemini-4-hydrogen-low`.
 
+A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.antigravity.models` entry keyed by one of them now overrides the Hydrogen model it points to.
+
 Enterprise users who want 3.8 Flash itself can define a custom model under `providers.antigravity.models` with a new `id` (for example `agy-3.8-flash-high`) and `"cli_model": "gemini-3.8-flash-high"`.

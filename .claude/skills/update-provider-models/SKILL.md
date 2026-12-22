@@ -80,8 +80,8 @@ Each CLI has different model listing commands:
   reflects the account's plan. **Pass ids, never display labels**: labels get
   renamed (on 2026-12-22 `Gemini 4 Neon (High)` was rejected as `not recognized`
   because it had become `Gemini Neon (High)`; the ids did not change).
-  Backend models can appear here with no CLI changelog entry (Gemini 4 Hydrogen, 2026-11-12). agy **updates itself
-  silently on first use** (1.3.5 → 1.5.7 mid-run on 2026-11-12), so re-check
+  Backend models can appear here with no CLI changelog entry (Gemini 4 Hydrogen,
+  2026-11-12). agy **updates itself silently on first use** (1.3.5 → 1.5.7 mid-run on 2026-11-12), so re-check
   `agy --version` after your first real call, then compare against `agy changelog`.
   Probe an id directly:
   ```

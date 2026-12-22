@@ -163,9 +163,9 @@
       "default_model": "gemini-4-hydrogen-high",
       "models": [
         {
-          "_comment": "Example: define a custom model id backed by an exact 'agy --model' string. 'cli_model' takes the model id 'agy models' prints (preferred) or its display label, which can change (here the label of one of the Claude models agy exposes; GPT-OSS models work the same way). The clean 'id' is what the UI and config keys use.",
+          "_comment": "Example: define a custom model id backed by an exact 'agy --model' string. 'cli_model' takes the model id 'agy models' prints (here one of the Claude models agy exposes; other models work the same way), not its display label, which can change. The clean 'id' is what the UI and config keys use.",
           "id": "agy-claude-opus-high",
-          "cli_model": "Claude Opus 5.5 (High)",
+          "cli_model": "claude-opus-5-5-high",
           "tier": "thorough",
           "name": "Claude Opus 5.5 via agy (High)",
           "description": "Custom label mapped to an exact agy model string"
