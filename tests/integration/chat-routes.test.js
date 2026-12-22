@@ -56,9 +56,9 @@ const {
 const { getProviderClass } = require('../../src/ai');
 
 /** Fields GET /api/chat/providers may expose per model. */
-const CATALOG_FIELDS = ['badge', 'badgeClass', 'description', 'id', 'name', 'tagline', 'tier'];
+const CATALOG_FIELDS = ['aliases', 'badge', 'badgeClass', 'description', 'id', 'name', 'tagline', 'tier'];
 /** Fields it must never expose. */
-const CLI_FIELDS = ['cli_model', 'cliName', 'extra_args', 'env', 'aliases'];
+const CLI_FIELDS = ['cli_model', 'cliName', 'extra_args', 'env'];
 
 /**
  * Creates a mock ChatSessionManager with controllable behavior.

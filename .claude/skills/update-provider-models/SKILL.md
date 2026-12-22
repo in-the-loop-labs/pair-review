@@ -208,7 +208,8 @@ For each provider, update:
 4. Retired ids: remove the entry and list it in the JSDoc "Deprecated" line. Add an
    `aliases` entry pointing at a successor only when the successor is the same model
    line at the same price and effort (e.g. `gemini-3.5-flash-low` → `gemini-3.8-flash-low`,
-   `muse-spark-1.2-high` → `muse-spark-1.3-high`); never alias a dead id onto a
+   `muse-spark-1.2-high` → `muse-spark-1.3-high`; a "Two generations per line" trim,
+   below, needs only the same line and effort); never alias a dead id onto a
    different model family, an explicit unknown-model error is better than a silent swap.
    For a same-line point release the provider decides: Claude and Codex keep the
    latest two versions of each line (see "Two generations per line" below), so a
@@ -301,14 +302,15 @@ sign-in on 2026-10-14 (API keys unaffected); its entries were removed on 2026-11
 **Two generations per line.** The Codex and Claude pickers keep the latest two
 generations of each model line (Sol, Astra, Terra, Luna; Opus, Sonnet, Fable,
 Haiku), plus GPT-5.6 Sol while it is Codex's default. When a new generation
-lands, drop the line's oldest entries and add their ids as `aliases` on the matching effort of the next generation's entry,
-so saved councils and configs keep running. Name the access trade-off in the
-changeset: an alias runs the newer model under its access bar and Codex CLI
-floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
+lands, drop the line's oldest entries and add their ids as `aliases` on the
+matching effort of the next generation's entry, so saved councils and configs keep
+running. The price may differ between the two (Opus 5 was $5/$25, Opus 5.5 is
+$4/$20). Name the access trade-off in the changeset: an alias runs the newer model
+under its access bar and CLI version floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
 enablement now in Enterprise and Edu) and GPT-6 Astra to GPT-6.2 Astra (adds
 the Codex CLI 0.170.0 floor and Enterprise and Edu admin enablement). Alias only
-within a line: a retired model whose successor is another line or price (the
-GPT-5.4 and GPT-5.5 retirements above) is never aliased. On 2026-12-21 Claude's
+within a line: a retired model whose successor is another line (the GPT-5.4 and
+GPT-5.5 retirements above) is never aliased. On 2026-12-21 Claude's
 Opus 5, Sonnet 5, Fable 5 and Sonnet 4.6 entries were trimmed the same way
 (`sonnet-4.6` to `sonnet-5.5-high`, since it ran at its default effort, high).
 

@@ -11,8 +11,9 @@
  *
  * Two pure functions, no I/O:
  * - `getChatModelCatalog` builds the picker payload. It strips every CLI-facing and
- *   internal field (`cli_model`, `extra_args`, `env`, `aliases`, `supports_chat`) so the
- *   API never leaks spawn details to the browser.
+ *   internal field (`cli_model`, `extra_args`, `env`, `supports_chat`) so the API never
+ *   leaks spawn details to the browser. `aliases` stay in: the browser remembers the last
+ *   picked model, and needs them to follow an id that a catalog update turned into an alias.
  * - `resolveChatModel` turns a selector (canonical id, alias, or a raw CLI string from
  *   `chat_providers.<id>.model`) into what a bridge needs at spawn time.
  *
@@ -42,7 +43,7 @@ const logger = require('../utils/logger');
  * CLI-facing field added to a review provider's catalog can never leak by default.
  * @type {string[]}
  */
-const CATALOG_FIELDS = ['id', 'name', 'tier', 'tagline', 'badge', 'badgeClass', 'description'];
+const CATALOG_FIELDS = ['id', 'aliases', 'name', 'tier', 'tagline', 'badge', 'badgeClass', 'description'];
 
 /**
  * Chat provider ids already warned about for a bad `models_from`. `GET /api/chat/providers`
@@ -221,7 +222,7 @@ function toChatCliModel(providerDef, cliModel, fromCliModel) {
  * degrades to a prettified id instead of taking down the whole catalog.
  *
  * @param {Object} model - Review provider model definition
- * @returns {{id: string, name: string, tier: string|null, tagline: string, badge: string|null, badgeClass: string|null, description: string}}
+ * @returns {{id: string, aliases: string[]|null, name: string, tier: string|null, tagline: string, badge: string|null, badgeClass: string|null, description: string}}
  */
 function toCatalogEntry(model) {
   let source = model;

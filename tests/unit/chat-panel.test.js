@@ -7844,6 +7844,20 @@ describe('ChatPanel', () => {
         expect(KEY_CLAUDE in global.localStorage._store).toBe(false);
       });
 
+      it('follows a remembered id that is now an alias to its successor', async () => {
+        const payload = structuredClone(CATALOG);
+        payload.data.providers[0].models[0].aliases = ['opus-4-dropped'];
+        await loadCatalog(chatPanel, payload);
+        chatPanel.reviewId = 1;
+        chatPanel._activeProvider = 'claude';
+        global.localStorage._store[KEY_CLAUDE] = 'opus-4-dropped';
+
+        await chatPanel._openNewTab();
+
+        expect(chatPanel._getActiveTab().model).toBe('opus-5');
+        expect(KEY_CLAUDE in global.localStorage._store).toBe(true);
+      });
+
       it('waits for a cold catalog before seeding, so a stale id cannot slip through', async () => {
         // Nothing loaded yet: _openNewTab must resolve the catalog first.
         stubCatalogFetch();

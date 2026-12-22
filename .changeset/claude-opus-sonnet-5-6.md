@@ -6,7 +6,7 @@ Add Claude Opus 5.6 (`opus-5.6-xhigh`, `-high`, `-medium`, `-low`) and Sonnet 5.
 
 The bare `opus` alias now runs Opus 5.6 High, so configs, councils, and `--model opus` naming it move to Opus 5.6 and its requirements. That includes a config file first created before Opus 5.5 became the default, which saved `"default_model": "opus"`. If you can't run Opus 5.6 yet, name `opus-5.5-high` instead. The recommended default is unchanged: Opus 5.5 High.
 
-The Claude picker now keeps the latest two versions of each model line. These ids leave the picker and stay as aliases, so saved councils and configs keep working:
+The Claude picker now keeps the latest two versions of each model line. These ids leave the picker and stay as aliases, so saved councils, configs, and the chat model remembered in your browser keep working:
 
 - `opus-5-xhigh`/`-high` now run Opus 5.5 XHigh/High.
 - `sonnet-5-xhigh`/`-high` now run Sonnet 5.5 XHigh/High.
