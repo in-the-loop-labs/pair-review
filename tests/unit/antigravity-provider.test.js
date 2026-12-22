@@ -295,7 +295,7 @@ describe('AntigravityProvider', () => {
       const provider = new AntigravityProvider('gemini-3.5-flash-high', {
         env: { SHARED: 'provider' },
         models: [
-          { id: 'gemini-3.8-flash-high', env: { SHARED: 'model', MODEL_ONLY: 'yes' } }
+          { id: 'gemini-4-hydrogen-high', env: { SHARED: 'model', MODEL_ONLY: 'yes' } }
         ]
       });
       expect(provider.extraEnv.SHARED).toBe('model');
@@ -368,10 +368,10 @@ describe('AntigravityProvider', () => {
     it('should resolve a config override targeted by canonical id when requested via a built-in alias', () => {
       const provider = new AntigravityProvider('gemini-3.5-flash-high', {
         models: [
-          { id: 'gemini-3.8-flash-high', cli_model: 'Overridden Via Alias' }
+          { id: 'gemini-4-hydrogen-high', cli_model: 'Overridden Via Alias' }
         ]
       });
-      // gemini-3.5-flash-high is an alias of gemini-3.8-flash-high; the override
+      // gemini-3.5-flash-high is an alias of gemini-4-hydrogen-high; the override
       // on the canonical id must still win.
       expect(provider._resolveCliModel('gemini-3.5-flash-high')).toBe('Overridden Via Alias');
     });
@@ -453,7 +453,7 @@ describe('AntigravityProvider', () => {
       // on the canonical id must apply when the model is requested via its alias.
       const provider = new AntigravityProvider('gemini-3.5-flash-high', {
         models: [
-          { id: 'gemini-3.8-flash-high', extra_args: ['--model-flag'] }
+          { id: 'gemini-4-hydrogen-high', extra_args: ['--model-flag'] }
         ]
       });
       const args = provider._composeArgs({

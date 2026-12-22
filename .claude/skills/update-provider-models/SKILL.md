@@ -333,7 +333,10 @@ Opus 5, Sonnet 5, Fable 5 and Sonnet 4.6 entries were trimmed the same way
   (https://antigravity.google/docs/models): Hydrogen and Helium on every plan, Free
   included; Neon and Carbon on paid Google AI Pro, Ultra, or Enterprise; Argon and
   3.8 Flash on Enterprise only. Only a model every plan can run may be the default
-  or lead a tier, so Hydrogen does, and the 3.8 and 3.5 Flash ids are its aliases.
+  or lead a tier, so Hydrogen does. The 3.8 and 3.5 Flash ids are its aliases, a
+  deliberate exception to step 5's same-line, same-price rule: Flash was the default
+  and the extraction model, so without them saved councils and configs would fail on
+  every plan but Enterprise. Keep them on the next update.
   Neon ($3/$15) stays an explicit choice. Helium, Carbon, and the Orchestrator rows
   (a planner plus implementer, an editing workflow, not a review model) are not
   built in.
