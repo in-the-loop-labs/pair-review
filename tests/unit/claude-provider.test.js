@@ -456,7 +456,7 @@ describe('ClaudeProvider', () => {
       expect(firstOf('balanced')).toBe('sonnet-5.5-xhigh');
       // Opus Low never displaces Haiku as the extraction model
       const fastIds = models.filter(m => m.tier === 'fast').map(m => m.id);
-      expect(fastIds).toEqual(['haiku-5.5-medium', 'haiku', 'opus-5.6-low', 'opus-5.5-low']);
+      expect(fastIds).toEqual(['haiku-5.5-medium', 'haiku', 'opus-5.5-low', 'opus-5.6-low']);
     });
 
     it('should resolve opus-5.5-xhigh to the claude-opus-5-5 CLI model with adaptive thinking', () => {

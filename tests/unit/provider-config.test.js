@@ -819,6 +819,51 @@ describe('Provider Configuration', () => {
       applyConfigOverrides({ providers: {} });
     });
 
+    it('should warn, naming both ids, when an override keyed by a retired id moves to its successor', () => {
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      applyConfigOverrides({
+        providers: {
+          claude: {
+            models: [
+              { id: 'opus-5-high', tier: 'thorough', cli_model: 'gateway/claude-opus-5' },
+              { id: 'opus-5.5-xhigh', tier: 'thorough' }
+            ]
+          }
+        }
+      });
+      const rewrites = warnSpy.mock.calls.filter(([msg]) => String(msg).includes('models entry'));
+      expect(rewrites).toHaveLength(1);
+      expect(rewrites[0][0]).toContain('"opus-5-high" is an alias of "opus-5.5-high"');
+      warnSpy.mockRestore();
+      applyConfigOverrides({ providers: {} });
+    });
+
+    it('should run a retired model defined in config under its raw CLI id, with its own settings', () => {
+      applyConfigOverrides({
+        providers: {
+          claude: {
+            models: [{
+              id: 'claude-fable-5',
+              tier: 'thorough',
+              env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
+              extra_args: ['--thinking', 'adaptive']
+            }]
+          }
+        }
+      });
+      // Listed, so the browser accepts it instead of using the default.
+      const claude = getAllProvidersInfo().find(p => p.id === 'claude');
+      expect(claude.models.some(m => m.id === 'claude-fable-5')).toBe(true);
+      expect(claude.defaultModel).toBe('opus-5.5-high');
+
+      const provider = createProvider('claude', 'claude-fable-5');
+      expect(provider.args[provider.args.indexOf('--model') + 1]).toBe('claude-fable-5');
+      expect(provider.extraEnv.CLAUDE_CODE_EFFORT_LEVEL).toBe('high');
+      // The last --thinking wins in the CLI.
+      expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
+      applyConfigOverrides({ providers: {} });
+    });
+
     it('should leave a canonical-id override id unchanged in the stored override', () => {
       applyConfigOverrides({
         providers: {
@@ -1494,6 +1539,13 @@ describe('Provider Configuration', () => {
       expect(claude.models.find(m => m.id === 'haiku')).toBeUndefined();
       // Other built-ins are still present
       expect(claude.models.find(m => m.id === 'opus-5.5-xhigh')).toBeDefined();
+    });
+
+    it('uses Opus 5.5 Low, not 5.6, as the fast model when both Haikus are disabled', () => {
+      applyConfigOverrides({
+        providers: { claude: { disabled_models: ['haiku-5.5-medium', 'haiku'] } }
+      });
+      expect(createProvider('claude', 'opus-5.5-high').getFastTierModel()).toBe('opus-5.5-low');
     });
 
     it.each([

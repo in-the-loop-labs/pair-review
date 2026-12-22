@@ -797,11 +797,14 @@ function applyConfigOverrides(config) {
     // submits the canonical id, so an alias-keyed entry would never match and its
     // cli_model/env/extra_args would be silently dropped. Rewriting the id here —
     // the single point where the override is stored — keeps metadata and runtime
-    // execution in agreement.
+    // execution in agreement. Warn, because a catalog update can turn an id that
+    // was a model of its own into an alias, moving its override to a newer model.
     if (processedModels && builtInModels) {
       processedModels = processedModels.map(cm => {
         const builtIn = builtInModels.find(bm => modelMatches(bm, cm.id));
-        return builtIn && builtIn.id !== cm.id ? { ...cm, id: builtIn.id } : cm;
+        if (!builtIn || builtIn.id === cm.id) return cm;
+        logger.warn(`Provider "${providerId}": models entry "${cm.id}" is an alias of "${builtIn.id}", so it overrides that model. To define a separate model, give the entry an id that is not an alias.`);
+        return { ...cm, id: builtIn.id };
       });
     }
 

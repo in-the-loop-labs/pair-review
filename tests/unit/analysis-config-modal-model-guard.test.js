@@ -7,7 +7,7 @@
  * guard must fall back to the provider's default rather than storing the
  * invalid id (which would leave no model card selected and submit a bad pair).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 const { AnalysisConfigModal } = require('../../public/js/components/AnalysisConfigModal.js');
 
@@ -36,6 +36,24 @@ const ANTIGRAVITY_MODELS = [
   { id: 'gemini-3.8-flash-medium', tier: 'balanced' },
   { id: 'gemini-3.8-flash-low', tier: 'fast' }
 ];
+
+describe('AnalysisConfigModal.loadProviders fallback', () => {
+  it('offers the default model by explicit id when the provider list fails to load', async () => {
+    // Not the bare 'opus' alias: it follows the newest generation, which some
+    // accounts and CLI versions cannot run.
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const ctx = { providersLoaded: false };
+      await AnalysisConfigModal.prototype.loadProviders.call(ctx);
+      expect(ctx.models.map(m => m.id)).toEqual(['opus-5.5-high']);
+      expect(ctx.providers.claude.defaultModel).toBe('opus-5.5-high');
+    } finally {
+      errorSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('AnalysisConfigModal.selectModel guard', () => {
   it('keeps a model that belongs to the current provider', () => {

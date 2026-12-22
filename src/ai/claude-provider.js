@@ -49,7 +49,10 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  * opus-5-xhigh / -high -> opus-5.5-xhigh / -high; sonnet-5-xhigh / -high ->
  * sonnet-5.5-xhigh / -high; sonnet-4.6 -> sonnet-5.5-high (it ran at its default
  * effort, high); fable-5-xhigh / -high -> fable-5.1-xhigh / -high. To run a
- * dropped model itself, name the raw CLI id (e.g. `claude-opus-5`).
+ * dropped model itself, define it under `providers.claude.models` with its raw
+ * CLI id (e.g. `claude-opus-5`), effort env, and thinking args. Naming the raw id
+ * alone is not enough: the browser replaces an unlisted model with the default,
+ * and the CLI gets no effort level and `--thinking enabled`.
  */
 const CLAUDE_MODELS = [
   // ── Thorough tier ───────────────────────────────────────────────────────
@@ -286,20 +289,10 @@ const CLAUDE_MODELS = [
     extra_args: ['--thinking', 'adaptive']
   },
   {
-    // Kept after the Haiku entries: getFastTierModel() takes the first fast-tier
-    // entry for extraction and hunk summaries, which should stay on Haiku.
-    id: 'opus-5.6-low',
-    cli_model: 'claude-opus-5-6',
-    env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' },
-    name: 'Opus 5.6 Low',
-    tier: 'fast',
-    tagline: 'Newest Opus',
-    description: 'Opus 5.6 (newest) with low effort — fast passes over simple changes. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
-    badge: 'Low Effort',
-    badgeClass: 'badge-speed',
-    extra_args: ['--thinking', 'adaptive']
-  },
-  {
+    // Kept after the Haiku entries: getFastTierModel() takes the first enabled
+    // fast-tier entry for extraction and hunk summaries, which should stay on
+    // Haiku. Listed ahead of 5.6 on purpose: with both Haikus disabled, that work
+    // must land on a model every account can run (see the JSDoc above).
     id: 'opus-5.5-low',
     aliases: ['opus-4.6-low'],
     cli_model: 'claude-opus-5-5',
@@ -308,6 +301,18 @@ const CLAUDE_MODELS = [
     tier: 'fast',
     tagline: 'Quick Opus',
     description: 'Opus 5.5 with low effort — fast passes over simple changes',
+    badge: 'Low Effort',
+    badgeClass: 'badge-speed',
+    extra_args: ['--thinking', 'adaptive']
+  },
+  {
+    id: 'opus-5.6-low',
+    cli_model: 'claude-opus-5-6',
+    env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' },
+    name: 'Opus 5.6 Low',
+    tier: 'fast',
+    tagline: 'Newest Opus',
+    description: 'Opus 5.6 (newest) with low effort — fast passes over simple changes. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'Low Effort',
     badgeClass: 'badge-speed',
     extra_args: ['--thinking', 'adaptive']

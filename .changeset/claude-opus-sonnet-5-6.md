@@ -13,4 +13,15 @@ The Claude picker now keeps the latest two versions of each model line. These id
 - `sonnet-4.6` now runs Sonnet 5.5 High.
 - `fable-5-xhigh`/`-high` now run Fable 5.1 XHigh/High.
 
-A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. To keep running an old model itself, name the raw model id (for example `claude-opus-5`).
+A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.claude.models` entry keyed by one of them now overrides the newer model it points to, which can be the default, and also logs a warning. If you want that entry to run the old model, give it a new id.
+
+To keep running an old model itself, define it under `providers.claude.models`, with an `id` that is not one of the retired ids above:
+
+```json
+{
+  "id": "claude-fable-5",
+  "tier": "thorough",
+  "env": { "CLAUDE_CODE_EFFORT_LEVEL": "high" },
+  "extra_args": ["--thinking", "adaptive"]
+}
+```
