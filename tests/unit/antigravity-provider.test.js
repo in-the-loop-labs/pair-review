@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
  * Unit tests for AntigravityProvider (the `agy` CLI, Gemini CLI's successor).
  *
  * Key differences from the old Gemini adapter these tests lock in:
- *   - the prompt is delivered on STDIN (not argv) with a fixed `-p` directive;
+ *   - a fixed directive and the prompt go together on STDIN, with no `-p`;
  *   - output is PLAIN TEXT parsed via extractJSON (no stream-json / JSONL);
  *   - execute() enables the agentic tool loop with
  *     `--dangerously-skip-permissions`; extraction does NOT.
@@ -492,6 +492,29 @@ describe('AntigravityProvider', () => {
       expect(args).not.toContain('-p');
       const modelIdx = args.indexOf('--model');
       expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-medium');
+    });
+
+    it('should warn when the input is over the size agy delivers whole, counted in bytes', async () => {
+      // Spy on the required instance: vi.mock does not reach the provider's
+      // CommonJS require of the logger.
+      const warnSpy = vi.spyOn(require('../../src/utils/logger'), 'warn').mockImplementation(() => {});
+      const sizeWarnings = async (prompt) => {
+        warnSpy.mockClear();
+        const child = createMockChild();
+        mockSpawn.mockReturnValue(child);
+        const promise = new AntigravityProvider().execute(prompt, {});
+        child.stdout.emit('data', Buffer.from('{"suggestions":[]}'));
+        child.emit('close', 0);
+        await promise;
+        return warnSpy.mock.calls.filter(([msg]) => String(msg).includes('can cut off messages'));
+      };
+      try {
+        expect(await sizeWarnings('x'.repeat(181000))).toHaveLength(0);
+        // 100,000 characters, 200,000 bytes.
+        expect(await sizeWarnings('é'.repeat(100000))).toHaveLength(1);
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it('should reject when the CLI exits non-zero', async () => {

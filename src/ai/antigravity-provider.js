@@ -24,7 +24,7 @@
  *     piped stdin and no `-p` it runs in print mode on the stdin text. We
  *     therefore send directive and prompt together over stdin. Argv is no
  *     alternative: it hits the per-argument limit (E2BIG, ~128 KB on Linux).
- *   - MESSAGE LIMIT. agy cuts the end off a message longer than about 190 KB, on
+ *   - MESSAGE LIMIT. agy cuts the end off a message somewhere above 182 KB, on
  *     stdin and on `-p` alike, and still exits 0. execute() logs a warning.
  *   - THE AGENTIC LOOP TAKES TIME. A single level commonly runs ~40-90s (tree
  *     search + file reads + reasoning). Short timeouts cut the loop off
@@ -73,9 +73,9 @@ const ANALYSIS_DIRECTIVE =
   'example, a single JSON object when JSON is requested), with no extra commentary and no ' +
   'surrounding markdown code fences.';
 
-// agy truncates longer messages (measured on 1.6.2: 182 KB arrives whole, 197 KB
-// loses its last 5.6 KB).
-const MAX_MESSAGE_BYTES = 190000;
+// Largest message seen to reach the model whole (agy 1.6.2: 182 KB does, 197 KB
+// loses its last 5.6 KB). The exact limit lies between, so warn from here.
+const MAX_MESSAGE_BYTES = 182000;
 
 // agy self-terminates print mode at --print-timeout; extraction is capped at
 // LLM_EXTRACTION_TIMEOUT_MS (300s) in the base class, so ask agy to give up
@@ -365,7 +365,7 @@ class AntigravityProvider extends AIProvider {
       const inputBytes = Buffer.byteLength(input);
       logger.info(`${levelPrefix} Writing prompt: ${inputBytes} bytes`);
       if (inputBytes > MAX_MESSAGE_BYTES) {
-        logger.warn(`${levelPrefix} Prompt is ${inputBytes} bytes; Antigravity CLI cuts off messages over about ${MAX_MESSAGE_BYTES} bytes, so the end may not reach the model`);
+        logger.warn(`${levelPrefix} Prompt is ${inputBytes} bytes; Antigravity CLI can cut off messages over ${MAX_MESSAGE_BYTES} bytes, so the end may not reach the model`);
       }
 
       const agy = spawn(command, args, {

@@ -87,12 +87,12 @@ Each CLI has different model listing commands:
   ```
   agy -p 'Reply with your exact model name and nothing else' --model <id> --dangerously-skip-permissions --print-timeout 2m
   ```
-  This only proves the id. The provider sends its prompt on stdin without `-p`, because
-  agy ignores stdin when `-p` is given (1.6.2), so also pipe a prompt in:
-  `echo 'Reply with OK' | agy --model <id> --print-timeout 2m`.
   A valid id answers with the model name and exits 0. An unknown id exits 1 and prints
   the available-model listing (agy no longer falls back to its default silently). The
   provider's clean ids (`gemini-4-hydrogen-low`) are what built-ins pass.
+  This only proves the id. The provider sends its prompt on stdin without `-p`, because
+  agy ignores stdin when `-p` is given (1.6.2), so also pipe a prompt in:
+  `echo 'Reply with OK' | agy --model <id> --print-timeout 2m`.
   The model's reply never states its effort. To see which variant actually ran, add
   `--log-file <path>` and grep it for `model alias ... resolved to` or
   `Propagating selected model override ... label=`. Bare slugs resolve to the
