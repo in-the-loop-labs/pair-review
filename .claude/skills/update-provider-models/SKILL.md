@@ -267,8 +267,9 @@ entry, and `haiku-5.5-medium` as the first fast entry, with the Recommended badg
 on the first two. Move the default and first balanced entry to 5.6 once Enterprise
 no longer requires admin enablement, the data retention condition no longer
 excludes accounts, and Claude Code 2.1.354 is widely installed.
-GPT-6 Sol/Luna did not (2026-09-22): access was still rolling out and required
-Enterprise administrator enablement. The GPT-6.1 Sol update (2026-10-03) also
+
+GPT-6 Sol/Luna did not qualify for the default either (2026-09-22): access was
+still rolling out and required Enterprise administrator enablement. The GPT-6.1 Sol update (2026-10-03) also
 keeps the new model opt-in: Enterprise and Edu administrators must enable it,
 and selecting it locally does not grant access. See
 [workspace model availability](https://learn.chatgpt.com/docs/enterprise/workspace-model-availability).
@@ -299,8 +300,8 @@ sign-in on 2026-10-14 (API keys unaffected); its entries were removed on 2026-11
 
 **Two generations per line.** The Codex and Claude pickers keep the latest two
 generations of each model line (Sol, Astra, Terra, Luna; Opus, Sonnet, Fable,
-Haiku), plus GPT-5.6 Sol while it is Codex's default. When a new generation lands, drop the line's oldest entries and add
-their ids as `aliases` on the matching effort of the next generation's entry,
+Haiku), plus GPT-5.6 Sol while it is Codex's default. When a new generation
+lands, drop the line's oldest entries and add their ids as `aliases` on the matching effort of the next generation's entry,
 so saved councils and configs keep running. Name the access trade-off in the
 changeset: an alias runs the newer model under its access bar and Codex CLI
 floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
