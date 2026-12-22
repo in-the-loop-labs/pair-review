@@ -236,13 +236,14 @@ OPTIONS:
                             Available models: opus, sonnet, haiku (Claude Code);
                             also: fable-5.2-xhigh, fable-5.2-high,
                                   fable-5.1-xhigh, fable-5.1-high,
-                                  fable-5-xhigh, fable-5-high, opus-5.5-xhigh,
-                                  opus-5.5-high, opus-5.5-medium, opus-5.5-low,
-                                  opus-5-xhigh, opus-5-high,
+                                  opus-5.6-xhigh, opus-5.6-high,
+                                  opus-5.6-medium, opus-5.6-low,
+                                  opus-5.5-xhigh, opus-5.5-high,
+                                  opus-5.5-medium, opus-5.5-low,
+                                  sonnet-5.6-xhigh, sonnet-5.6-high,
                                   sonnet-5.5-xhigh, sonnet-5.5-high,
-                                  sonnet-5-xhigh, sonnet-5-high, sonnet-4.6,
                                   haiku-5.5-medium
-                            (default is opus-5.5-high; opus is Opus 5.5 High;
+                            (default is opus-5.5-high; opus is Opus 5.6 High;
                             fable is Fable 5.2 High;
                             a saved default_model wins over the default)
                             or use provider-specific models with Antigravity/Codex

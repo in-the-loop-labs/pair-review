@@ -291,7 +291,7 @@ async function globalSetup() {
     github_token: 'test-token-e2e',
     port: parseInt(process.env.E2E_PORT || '3456', 10),
     theme: 'light',
-    model: 'sonnet-4.6'
+    model: 'sonnet-5.5-high'
   });
   configModule.getConfigDir = () => '/tmp/.pair-review-e2e-test';
 
@@ -711,7 +711,7 @@ async function globalSetup() {
       // /runtime-config.js emits the enabled flag and the External segment +
       // refresh button render for the assertions in external-comments.spec.js.
       const { GlobalSettingsService } = require('../../src/settings/global-settings-service');
-      const e2eBaseConfig = { github_token: 'test-token-e2e', port, theme: 'light', model: 'sonnet-4.6', external_comments: true };
+      const e2eBaseConfig = { github_token: 'test-token-e2e', port, theme: 'light', model: 'sonnet-5.5-high', external_comments: true };
       // Production-shaped layers: the raw `config` layer carries the SAME values
       // as e2eBaseConfig so /api/settings source attribution (which walks the raw
       // layers) agrees with /api/config (the merged effective config). Keys left
@@ -721,7 +721,7 @@ async function globalSetup() {
         baseConfig: e2eBaseConfig,
         layers: [
           { name: 'default', data: {} },
-          { name: 'config', data: { github_token: 'test-token-e2e', port, theme: 'light', model: 'sonnet-4.6', external_comments: true } }
+          { name: 'config', data: { github_token: 'test-token-e2e', port, theme: 'light', model: 'sonnet-5.5-high', external_comments: true } }
         ]
       });
       app.set('config', e2eGlobalSettings.buildEffectiveConfig());

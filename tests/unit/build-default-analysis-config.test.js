@@ -26,7 +26,7 @@ const { URLSearchParams: NativeURLSearchParams } = require('url');
 // Provider metadata used to resolve a matched provider/model pair. Mirrors the
 // shape of /api/providers (id, models, defaultModel).
 const PROVIDERS = [
-  { id: 'claude', defaultModel: 'opus', models: [{ id: 'opus' }, { id: 'sonnet-4.6' }, { id: 'haiku' }] },
+  { id: 'claude', defaultModel: 'opus', models: [{ id: 'opus' }, { id: 'sonnet-5.5-high' }, { id: 'haiku' }] },
   { id: 'antigravity', defaultModel: 'gemini-3.8-flash-high', models: [{ id: 'gemini-3.8-flash-high' }, { id: 'gemini-3.8-flash-medium' }, { id: 'pro' }, { id: 'gemini-3.8-flash-low' }] },
   { id: 'pi', defaultModel: 'multi-model', models: [{ id: 'multi-model' }] }
 ];

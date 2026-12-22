@@ -243,12 +243,12 @@ describe('Provider Configuration', () => {
 
     it('should resolve a preferredId that names an alias to the canonical id', () => {
       const models = [
-        { id: 'opus-5.5-high', aliases: ['opus'], tier: 'thorough' },
-        { id: 'sonnet-4.6', tier: 'balanced' }
+        { id: 'opus-5.6-high', aliases: ['opus'], tier: 'thorough' },
+        { id: 'sonnet-5.5-high', tier: 'balanced' }
       ];
 
-      // preferredId 'opus' is an alias → resolves to canonical 'opus-5.5-high'
-      expect(resolveDefaultModel(models, 'opus')).toBe('opus-5.5-high');
+      // preferredId 'opus' is an alias → resolves to canonical 'opus-5.6-high'
+      expect(resolveDefaultModel(models, 'opus')).toBe('opus-5.6-high');
     });
   });
 
@@ -761,7 +761,7 @@ describe('Provider Configuration', () => {
     });
 
     it('should replace a built-in model when a config model names its alias', () => {
-      // The canonical built-in id is 'opus-5.5-high' (aliased by 'opus').
+      // The canonical built-in id is 'opus-5.6-high' (aliased by 'opus').
       // A config override keyed to the alias must REPLACE the built-in (keeping
       // the canonical id) rather than append a duplicate.
       const before = getAllProvidersInfo().find(p => p.id === 'claude').models.length;
@@ -778,7 +778,7 @@ describe('Provider Configuration', () => {
 
       // No standalone 'opus' id leaked in; the canonical entry persists
       expect(claude.models.find(m => m.id === 'opus')).toBeUndefined();
-      const canonical = claude.models.find(m => m.id === 'opus-5.5-high');
+      const canonical = claude.models.find(m => m.id === 'opus-5.6-high');
       expect(canonical).toBeDefined();
       // The override is reflected on the canonical entry
       expect(canonical.cli_model).toBe('custom-x');
@@ -788,10 +788,10 @@ describe('Provider Configuration', () => {
       // Replacement, not append — total count unchanged
       expect(claude.models.length).toBe(before);
       // The entries the alias left are untouched
-      expect(claude.models.find(m => m.id === 'opus-5-xhigh').cli_model).toBe('claude-opus-5');
-      const xhigh = claude.models.find(m => m.id === 'opus-5.5-xhigh');
-      expect(xhigh.cli_model).toBe('claude-opus-5-5');
-      expect(xhigh.name).toBe('Opus 5.5 XHigh');
+      expect(claude.models.find(m => m.id === 'opus-5.5-high').cli_model).toBe('claude-opus-5-5');
+      const xhigh = claude.models.find(m => m.id === 'opus-5.6-xhigh');
+      expect(xhigh.cli_model).toBe('claude-opus-5-6');
+      expect(xhigh.name).toBe('Opus 5.6 XHigh');
       applyConfigOverrides({ providers: {} });
     });
 
@@ -814,7 +814,7 @@ describe('Provider Configuration', () => {
       const stored = overrides.models.find(m => m.cli_model === 'custom-x');
       expect(stored).toBeDefined();
       // The raw stored id is the canonical built-in id, not the alias 'opus'.
-      expect(stored.id).toBe('opus-5.5-high');
+      expect(stored.id).toBe('opus-5.6-high');
       expect(overrides.models.some(m => m.id === 'opus')).toBe(false);
       applyConfigOverrides({ providers: {} });
     });
@@ -824,7 +824,7 @@ describe('Provider Configuration', () => {
         providers: {
           claude: {
             models: [
-              { id: 'opus-5-xhigh', tier: 'thorough', cli_model: 'custom-y' }
+              { id: 'opus-5.5-xhigh', tier: 'thorough', cli_model: 'custom-y' }
             ]
           }
         }
@@ -832,7 +832,7 @@ describe('Provider Configuration', () => {
       const overrides = getProviderConfigOverrides('claude');
       const stored = overrides.models.find(m => m.cli_model === 'custom-y');
       expect(stored).toBeDefined();
-      expect(stored.id).toBe('opus-5-xhigh');
+      expect(stored.id).toBe('opus-5.5-xhigh');
       applyConfigOverrides({ providers: {} });
     });
 
@@ -988,12 +988,12 @@ describe('Provider Configuration', () => {
           myalias: {
             type: 'claude',
             disabled_models: ['haiku'],
-            default_model: 'sonnet-4.6'
+            default_model: 'sonnet-5.5-high'
           }
         }
       });
       expect(getProviderConfigOverrides('myalias').disabled_models).toEqual(['haiku']);
-      expect(getProviderConfigOverrides('myalias').default_model).toBe('sonnet-4.6');
+      expect(getProviderConfigOverrides('myalias').default_model).toBe('sonnet-5.5-high');
     });
 
     it('should store config overrides for the aliased provider', () => {
@@ -1493,12 +1493,12 @@ describe('Provider Configuration', () => {
       const claude = getAllProvidersInfo().find(p => p.id === 'claude');
       expect(claude.models.find(m => m.id === 'haiku')).toBeUndefined();
       // Other built-ins are still present
-      expect(claude.models.find(m => m.id === 'opus-5-xhigh')).toBeDefined();
+      expect(claude.models.find(m => m.id === 'opus-5.5-xhigh')).toBeDefined();
     });
 
     it.each([
       ['fable', 'fable-5.2-high'],
-      ['opus', 'opus-5.5-high'],
+      ['opus', 'opus-5.6-high'],
     ])('ignores an alias (%s) in disabled_models and warns that it needs the canonical id', (alias, canonicalId) => {
       const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
       applyConfigOverrides({
@@ -1608,18 +1608,20 @@ describe('Provider Configuration', () => {
 
     it('selects the configured default_model in createProvider', () => {
       applyConfigOverrides({
-        providers: { claude: { default_model: 'sonnet-4.6' } }
+        providers: { claude: { default_model: 'sonnet-5.5-high' } }
       });
       const provider = createProvider('claude');
-      expect(provider.model).toBe('sonnet-4.6');
+      expect(provider.model).toBe('sonnet-5.5-high');
     });
 
     it.each([
       // 'fable' resolves to a non-default entry, so this row proves the configured
       // alias was resolved rather than ignored in favor of the built-in default
       ['fable', 'fable-5.2-high'],
-      // 'opus' is an alias of the canonical 'opus-5.5-high' (also the built-in default)
-      ['opus', 'opus-5.5-high'],
+      // 'opus' is an alias of the canonical 'opus-5.6-high'
+      ['opus', 'opus-5.6-high'],
+      // A dropped id resolves to its successor
+      ['sonnet-4.6', 'sonnet-5.5-high'],
     ])('resolves a default_model alias (%s) to the canonical id in getAllProvidersInfo', (alias, canonicalId) => {
       applyConfigOverrides({
         providers: { claude: { default_model: alias } }
@@ -1662,7 +1664,7 @@ describe('Provider Configuration', () => {
         providers: {
           claude: {
             default_model: 'haiku',
-            models: [{ id: 'sonnet-4.6', tier: 'balanced', default: true }]
+            models: [{ id: 'sonnet-5.5-high', tier: 'balanced', default: true }]
           }
         }
       });
@@ -1678,15 +1680,15 @@ describe('Provider Configuration', () => {
     });
 
     it('normalizes per-model default flags so models.find(m => m.default) agrees with default_model', () => {
-      // 'sonnet-4.6' does not carry a legacy default:true flag; the built-in
+      // 'sonnet-5.5-high' does not carry a legacy default:true flag; the built-in
       // default ('opus-5.5-high') does. After resolving default_model, exactly one model
       // — the targeted one — should be flagged default:true.
       applyConfigOverrides({
-        providers: { claude: { default_model: 'sonnet-4.6' } }
+        providers: { claude: { default_model: 'sonnet-5.5-high' } }
       });
       const claude = getAllProvidersInfo().find(p => p.id === 'claude');
-      expect(claude.defaultModel).toBe('sonnet-4.6');
-      expect(claude.models.find(m => m.default).id).toBe('sonnet-4.6');
+      expect(claude.defaultModel).toBe('sonnet-5.5-high');
+      expect(claude.models.find(m => m.default).id).toBe('sonnet-5.5-high');
       expect(claude.models.filter(m => m.default === true)).toHaveLength(1);
     });
   });

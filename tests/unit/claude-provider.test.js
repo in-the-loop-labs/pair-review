@@ -70,7 +70,7 @@ describe('ClaudeProvider', () => {
       expect(ClaudeProvider.getDefaultModel()).toBe('opus-5.5-high');
     });
 
-    it('default entry is opus-5.5-high: claude-opus-5-5 at high effort, adaptive thinking, flagged default, carries the "opus" generation alias', () => {
+    it('default entry is opus-5.5-high: claude-opus-5-5 at high effort, adaptive thinking, flagged default, not the "opus" alias holder', () => {
       const models = ClaudeProvider.getModels();
       const defaults = models.filter(m => m.default === true);
       expect(defaults).toHaveLength(1);
@@ -84,64 +84,56 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive'],
         default: true
       });
-      // The High twin of the newest generation carries the bare 'opus' generation
-      // alias (as fable-5.2-high carries 'fable'), plus the dropped Opus 4.x ids
-      expect(defaults[0].aliases).toEqual(['opus', 'opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5']);
+      // Dropped Opus 4.x and Opus 5 ids; 'opus' itself is on opus-5.6-high
+      expect(defaults[0].aliases).toEqual(['opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5', 'opus-5-high']);
     });
 
-    it('demotes Opus 5 to the previous generation when Opus 5.5 takes the default', () => {
-      const models = ClaudeProvider.getModels();
-      const opus5High = models.find(m => m.id === 'opus-5-high');
-      expect(opus5High).toMatchObject({
-        cli_model: 'claude-opus-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-        tier: 'thorough',
-        tagline: 'Previous Opus',
-        badge: 'High Effort',
-        badgeClass: 'badge-power'
+    it.each([
+      ['opus-5.6-xhigh', 'claude-opus-5-6', 'xhigh', 'thorough'],
+      ['opus-5.6-high', 'claude-opus-5-6', 'high', 'thorough'],
+      ['sonnet-5.6-xhigh', 'claude-sonnet-5-6', 'xhigh', 'balanced'],
+      ['sonnet-5.6-high', 'claude-sonnet-5-6', 'high', 'balanced'],
+      ['opus-5.6-medium', 'claude-opus-5-6', 'medium', 'balanced'],
+      ['opus-5.6-low', 'claude-opus-5-6', 'low', 'fast'],
+    ])('offers %s as %s at %s effort in the %s tier, with adaptive thinking', (id, cliModel, effort, tier) => {
+      const model = ClaudeProvider.getModels().find(m => m.id === id);
+      expect(model).toMatchObject({
+        cli_model: cliModel,
+        env: { CLAUDE_CODE_EFFORT_LEVEL: effort },
+        tier,
+        extra_args: ['--thinking', 'adaptive']
       });
-      expect(opus5High.default).toBeUndefined();
-      const opus5XHigh = models.find(m => m.id === 'opus-5-xhigh');
-      expect(opus5XHigh.tagline).toBe('Previous Opus');
-      expect(opus5XHigh.default).toBeUndefined();
-      // Opus 5 is no longer the newest Opus, nor the recommended default
-      for (const model of [opus5High, opus5XHigh]) {
-        const copy = `${model.tagline} ${model.description} ${model.badge}`.toLowerCase();
-        expect(copy).not.toContain('newest');
-        expect(copy).not.toContain('latest');
-        expect(copy).not.toContain('recommended');
-        expect(copy).not.toContain('default');
-      }
+      expect(model.default).toBeUndefined();
+      expect(model.description).toContain('2.1.354');
+      expect(model.description).toContain('Enterprise administrators must enable it');
+      const provider = new ClaudeProvider(id);
+      expect(provider.args[provider.args.indexOf('--model') + 1]).toBe(cliModel);
+      expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: effort });
+      expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
     });
 
-    it('moves the bare "opus" alias to opus-5.5-high and keeps opus-5-xhigh as an explicit non-default entry', () => {
-      const models = ClaudeProvider.getModels();
-      const opus5 = models.find(m => m.id === 'opus-5-xhigh');
-      expect(opus5).toMatchObject({
-        id: 'opus-5-xhigh',
-        cli_model: 'claude-opus-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-        tier: 'thorough'
-      });
-      expect(opus5.default).toBeUndefined();
-      expect(opus5.aliases).toBeUndefined();
-      // The XHigh variant carries only the dropped Opus 4.x XHigh ids, no generation alias
-      expect(models.find(m => m.id === 'opus-5.5-xhigh').aliases).toEqual(['opus-4.8-xhigh', 'opus-4.7-xhigh']);
-      const opusAliasHolders = models.filter(m => (m.aliases || []).includes('opus'));
-      expect(opusAliasHolders.map(m => m.id)).toEqual(['opus-5.5-high']);
-      // The alias resolves to Opus 5.5 at High
-      const provider = new ClaudeProvider('opus');
-      const modelIdx = provider.args.indexOf('--model');
-      expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-5');
-      expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
-      expect(provider._resolveModelConfig('opus').builtIn.id).toBe('opus-5.5-high');
+    it.each([
+      ['opus-5-xhigh', 'opus-5.5-xhigh', 'claude-opus-5-5', 'xhigh'],
+      ['opus-5-high', 'opus-5.5-high', 'claude-opus-5-5', 'high'],
+      ['sonnet-5-xhigh', 'sonnet-5.5-xhigh', 'claude-sonnet-5-5', 'xhigh'],
+      ['sonnet-5-high', 'sonnet-5.5-high', 'claude-sonnet-5-5', 'high'],
+      ['sonnet-4.6', 'sonnet-5.5-high', 'claude-sonnet-5-5', 'high'],
+      ['fable-5-xhigh', 'fable-5.1-xhigh', 'claude-fable-5-1', 'xhigh'],
+      ['fable-5-high', 'fable-5.1-high', 'claude-fable-5-1', 'high'],
+    ])('drops %s from the picker and runs it as %s', (droppedId, successorId, cliModel, effort) => {
+      expect(ClaudeProvider.getModels().map(m => m.id)).not.toContain(droppedId);
+      const provider = new ClaudeProvider(droppedId);
+      expect(provider._resolveModelConfig(droppedId).builtIn.id).toBe(successorId);
+      expect(provider.args[provider.args.indexOf('--model') + 1]).toBe(cliModel);
+      expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: effort });
+      expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
     });
 
     it('does not make any Fable generation the default (higher price tier stays an explicit pick)', () => {
       // Fable 5.2 ($8/$40) is cheaper than Fable 5.1 but still twice Opus 5.5
       // ($4/$20), so the default stays on opus-5.5-high.
       const models = ClaudeProvider.getModels();
-      for (const id of ['fable-5.2-xhigh', 'fable-5.2-high', 'fable-5.1-xhigh', 'fable-5.1-high', 'fable-5-xhigh', 'fable-5-high']) {
+      for (const id of ['fable-5.2-xhigh', 'fable-5.2-high', 'fable-5.1-xhigh', 'fable-5.1-high']) {
         expect(models.find(m => m.id === id).default).toBeUndefined();
       }
       expect(ClaudeProvider.getDefaultModel()).not.toMatch(/fable/);
@@ -150,7 +142,7 @@ describe('ClaudeProvider', () => {
     it('should return array of models with expected structure', () => {
       const models = ClaudeProvider.getModels();
       expect(Array.isArray(models)).toBe(true);
-      expect(models.length).toBe(19);
+      expect(models.length).toBe(18);
 
       // Check that we have haiku, sonnet, opus, and fable variants
       const modelIds = models.map(m => m.id);
@@ -160,23 +152,22 @@ describe('ClaudeProvider', () => {
       expect(modelIds).toContain('fable-5.2-high');
       expect(modelIds).toContain('fable-5.1-xhigh');
       expect(modelIds).toContain('fable-5.1-high');
-      expect(modelIds).toContain('fable-5-xhigh');
-      expect(modelIds).toContain('fable-5-high');
+      expect(modelIds).toContain('sonnet-5.6-xhigh');
+      expect(modelIds).toContain('sonnet-5.6-high');
       expect(modelIds).toContain('sonnet-5.5-xhigh');
       expect(modelIds).toContain('sonnet-5.5-high');
-      expect(modelIds).toContain('sonnet-5-xhigh');
-      expect(modelIds).toContain('sonnet-5-high');
-      expect(modelIds).toContain('sonnet-4.6');
+      expect(modelIds).toContain('opus-5.6-xhigh');
+      expect(modelIds).toContain('opus-5.6-high');
+      expect(modelIds).toContain('opus-5.6-medium');
+      expect(modelIds).toContain('opus-5.6-low');
       expect(modelIds).toContain('opus-5.5-xhigh');
       expect(modelIds).toContain('opus-5.5-high');
-      expect(modelIds).toContain('opus-5-xhigh');
-      expect(modelIds).toContain('opus-5-high');
       expect(modelIds).toContain('opus-5.5-medium');
       expect(modelIds).toContain('opus-5.5-low');
 
-      // Opus 4.x entries were dropped; their ids survive only as aliases of Opus 5
+      // Opus 4.x entries were dropped; their ids survive only as aliases of Opus 5.5
       expect(modelIds.filter(id => id.startsWith('opus-4'))).toEqual([]);
-      // 'opus' is a convenience alias of the canonical 'opus-5.5-high', not a standalone id
+      // 'opus' is a convenience alias of the canonical 'opus-5.6-high', not a standalone id
       expect(modelIds).not.toContain('opus');
       // 'fable' is a convenience alias of the canonical 'fable-5.2-high', not a standalone id
       expect(modelIds).not.toContain('fable');
@@ -189,23 +180,8 @@ describe('ClaudeProvider', () => {
       // Opus 5.5 is exposed only through explicit effort variants
       expect(modelIds).not.toContain('opus-5.5');
 
-      // Check model structure - 'opus-5.5-high' is the canonical alias target of
-      // 'opus' (and also the default); 'opus-5.5-xhigh' carries no generation alias
-      const opusAliasTarget = models.find(m => m.id === 'opus-5.5-high');
-      expect(opusAliasTarget).toMatchObject({
-        id: 'opus-5.5-high',
-        name: 'Opus 5.5 High',
-        tier: 'thorough'
-      });
-      expect(opusAliasTarget.aliases).toContain('opus');
-      const opusXHigh = models.find(m => m.id === 'opus-5.5-xhigh');
-      expect(opusXHigh).toMatchObject({
-        id: 'opus-5.5-xhigh',
-        name: 'Opus 5.5 XHigh',
-        tier: 'thorough'
-      });
-      expect(opusXHigh.default).toBeUndefined();
-      expect(opusXHigh.aliases).not.toContain('opus');
+      // 'opus' is held by the newest Opus at High, and by it alone
+      expect(models.filter(m => (m.aliases || []).includes('opus')).map(m => m.id)).toEqual(['opus-5.6-high']);
       // Exactly one model is the default, and it is opus-5.5-high
       expect(models.filter(m => m.default).map(m => m.id)).toEqual(['opus-5.5-high']);
 
@@ -217,10 +193,9 @@ describe('ClaudeProvider', () => {
       expect(haiku.aliases).toBeUndefined();
 
       // Opus 5.5 variants: thorough tier, pinned to claude-opus-5-5, effort on the
-      // env var, and adaptive-thinking-only like Fable. opus-5.5-high IS the
-      // default (newer and cheaper than Opus 5) and carries the bare 'opus'
-      // generation alias; opus-5.5-xhigh is a non-default pick that holds only
-      // the dropped Opus 4.x XHigh ids.
+      // env var, and adaptive-thinking-only like Fable. opus-5.5-high stays the
+      // default; neither holds the bare 'opus' alias. Each carries the dropped
+      // Opus 4.x and Opus 5 ids at its effort.
       const opus55XHigh = models.find(m => m.id === 'opus-5.5-xhigh');
       expect(opus55XHigh).toMatchObject({
         id: 'opus-5.5-xhigh',
@@ -232,7 +207,8 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive']
       });
       expect(opus55XHigh.default).toBeUndefined();
-      expect(opus55XHigh.aliases).toEqual(['opus-4.8-xhigh', 'opus-4.7-xhigh']);
+      expect(opus55XHigh.aliases).toEqual(['opus-4.8-xhigh', 'opus-4.7-xhigh', 'opus-5-xhigh']);
+      expect(opus55XHigh.tagline).toBe('Previous Opus');
       const opus55High = models.find(m => m.id === 'opus-5.5-high');
       expect(opus55High).toMatchObject({
         id: 'opus-5.5-high',
@@ -245,7 +221,7 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive'],
         default: true
       });
-      expect(opus55High.aliases).toEqual(['opus', 'opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5']);
+      expect(opus55High.aliases).toEqual(['opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5', 'opus-5-high']);
 
       // Opus 5.5 Medium / Low: cheaper effort levels in the balanced and fast
       // tiers, same claude-opus-5-5 CLI model and adaptive thinking. Neither is
@@ -275,40 +251,10 @@ describe('ClaudeProvider', () => {
       expect(opus55Low.default).toBeUndefined();
       expect(opus55Low.aliases).toEqual(['opus-4.6-low']);
 
-      // Opus 5 variants: thorough tier, pinned to claude-opus-5,
-      // effort carried on the env var. Both are now explicit previous-generation
-      // picks (the default moved to opus-5.5-high). They hold no aliases, and
-      // neither overrides the base `--thinking enabled` arg.
-      const opus5XHigh = models.find(m => m.id === 'opus-5-xhigh');
-      expect(opus5XHigh).toMatchObject({
-        id: 'opus-5-xhigh',
-        name: 'Opus 5 XHigh',
-        tier: 'thorough',
-        cli_model: 'claude-opus-5'
-      });
-      expect(opus5XHigh.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
-      expect(opus5XHigh.default).toBeUndefined();
-      expect(opus5XHigh.badgeClass).toBe('badge-power');
-      expect(opus5XHigh.aliases).toBeUndefined();
-      const opus5High = models.find(m => m.id === 'opus-5-high');
-      expect(opus5High).toMatchObject({
-        id: 'opus-5-high',
-        name: 'Opus 5 High',
-        tier: 'thorough',
-        cli_model: 'claude-opus-5'
-      });
-      expect(opus5High.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
-      expect(opus5High.default).toBeUndefined();
-      expect(opus5High.badge).toBe('High Effort');
-      expect(opus5High.badgeClass).toBe('badge-power');
-      expect(opus5High.aliases).toBeUndefined();
-      expect(opus5High.extra_args).toBeUndefined();
-      expect(opus5XHigh.extra_args).toBeUndefined();
-
       // Fable 5.2 variants mirror the earlier Fable shape: thorough tier, pinned to
       // claude-fable-5-2, effort on the env var, adaptive-thinking-only. They are
       // NOT the default; fable-5.2-high carries the bare 'fable' generation
-      // alias (at High, like 'opus', which rides opus-5.5-high).
+      // alias (at High, like 'opus', which rides opus-5.6-high).
       const fable52XHigh = models.find(m => m.id === 'fable-5.2-xhigh');
       expect(fable52XHigh).toMatchObject({
         id: 'fable-5.2-xhigh',
@@ -346,7 +292,7 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive']
       });
       expect(fable51XHigh.default).toBeUndefined();
-      expect(fable51XHigh.aliases).toBeUndefined();
+      expect(fable51XHigh.aliases).toEqual(['fable-5-xhigh']);
       expect(fable51XHigh.tagline).toBe('Previous Fable');
       const fable51High = models.find(m => m.id === 'fable-5.1-high');
       expect(fable51High).toMatchObject({
@@ -358,30 +304,11 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive']
       });
       expect(fable51High.default).toBeUndefined();
-      expect(fable51High.aliases).toBeUndefined();
+      expect(fable51High.aliases).toEqual(['fable-5-high']);
 
-      // Fable 5 variants are thorough, pinned to claude-fable-5, and adaptive-thinking-only.
-      // They are explicit older-generation picks: the 'fable' alias tracks fable-5.2-high.
-      const fable5XHigh = models.find(m => m.id === 'fable-5-xhigh');
-      expect(fable5XHigh).toMatchObject({
-        tier: 'thorough',
-        cli_model: 'claude-fable-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-        extra_args: ['--thinking', 'adaptive']
-      });
-      expect(fable5XHigh.aliases).toBeUndefined();
-      const fable5High = models.find(m => m.id === 'fable-5-high');
-      expect(fable5High).toMatchObject({
-        tier: 'thorough',
-        cli_model: 'claude-fable-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-        extra_args: ['--thinking', 'adaptive']
-      });
-      expect(fable5High.aliases).toBeUndefined();
-
-      // Fable 5.1 and Fable 5 are no longer the newest Fable — their copy must
-      // not claim latest/newest, nor advertise itself as a brand-new tier.
-      for (const id of ['fable-5.1-xhigh', 'fable-5.1-high', 'fable-5-xhigh', 'fable-5-high']) {
+      // Previous-generation copy must not claim latest/newest, nor advertise
+      // itself as a brand-new tier.
+      for (const id of ['fable-5.1-xhigh', 'fable-5.1-high', 'opus-5.5-xhigh', 'opus-5.5-high', 'sonnet-5.5-xhigh', 'sonnet-5.5-high']) {
         const model = models.find(m => m.id === id);
         const copy = `${model.tagline} ${model.description} ${model.badge}`.toLowerCase();
         expect(copy).not.toContain('newest');
@@ -403,7 +330,7 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive']
       });
       expect(sonnet55XHigh.default).toBeUndefined();
-      expect(sonnet55XHigh.aliases).toBeUndefined();
+      expect(sonnet55XHigh.aliases).toEqual(['sonnet-5-xhigh']);
       const sonnet55High = models.find(m => m.id === 'sonnet-5.5-high');
       expect(sonnet55High).toMatchObject({
         name: 'Sonnet 5.5 High',
@@ -413,32 +340,7 @@ describe('ClaudeProvider', () => {
         extra_args: ['--thinking', 'adaptive']
       });
       expect(sonnet55High.default).toBeUndefined();
-
-      // Sonnet 5 variants are balanced tier, pinned to claude-sonnet-5, and keep
-      // the base `--thinking enabled` (Sonnet 5 can still turn thinking off)
-      const sonnet5XHigh = models.find(m => m.id === 'sonnet-5-xhigh');
-      expect(sonnet5XHigh).toMatchObject({
-        tier: 'balanced',
-        cli_model: 'claude-sonnet-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-        tagline: 'Previous Sonnet'
-      });
-      expect(sonnet5XHigh.extra_args).toBeUndefined();
-      const sonnet5High = models.find(m => m.id === 'sonnet-5-high');
-      expect(sonnet5High).toMatchObject({
-        tier: 'balanced',
-        cli_model: 'claude-sonnet-5',
-        env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-        tagline: 'Previous Sonnet'
-      });
-      expect(sonnet5High.extra_args).toBeUndefined();
-      for (const model of [sonnet5XHigh, sonnet5High]) {
-        const copy = `${model.tagline} ${model.description} ${model.badge}`.toLowerCase();
-        expect(copy).not.toContain('newest');
-        expect(copy).not.toContain('latest');
-        expect(copy).not.toContain('recommended');
-      }
-      expect(models.find(m => m.id === 'sonnet-4.6').tier).toBe('balanced');
+      expect(sonnet55High.aliases).toEqual(['sonnet-5-high', 'sonnet-4.6']);
 
       // Haiku 5.5 is a fast-tier entry pinned to claude-haiku-5-5 at medium
       // effort with adaptive thinking (Haiku 5.5 cannot turn thinking off)
@@ -478,13 +380,6 @@ describe('ClaudeProvider', () => {
       expect(resolved.builtIn.id).toBe('fable-5.2-high');
     });
 
-    it('should resolve the canonical fable-5-xhigh id to Fable 5', () => {
-      const provider = new ClaudeProvider('fable-5-xhigh');
-      expect(provider.args).toContain('claude-fable-5');
-      expect(provider.args).not.toContain('claude-fable-5-1');
-      expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
-    });
-
     it('should resolve fable-5.1-xhigh to the claude-fable-5-1 CLI model with adaptive thinking', () => {
       const provider = new ClaudeProvider('fable-5.1-xhigh');
       expect(provider.args).toContain('claude-fable-5-1');
@@ -515,18 +410,13 @@ describe('ClaudeProvider', () => {
       expect(provider.args[modelIdx + 1]).toBe('claude-fable-5-2');
       expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
-      // Exactly one entry carries the alias; Fable 5.1 and Fable 5 stay reachable
-      // by their explicit ids
+      // Exactly one entry carries the alias; Fable 5.1 stays reachable by its
+      // explicit id
       const models = ClaudeProvider.getModels();
       expect(models.filter(m => (m.aliases || []).includes('fable'))).toHaveLength(1);
-      for (const [id, cliModel] of [['fable-5.1-xhigh', 'claude-fable-5-1'], ['fable-5-xhigh', 'claude-fable-5']]) {
-        const entry = models.find(m => m.id === id);
-        expect(entry.cli_model).toBe(cliModel);
-        expect(entry.aliases).toBeUndefined();
-        const explicit = new ClaudeProvider(id);
-        expect(explicit.args[explicit.args.indexOf('--model') + 1]).toBe(cliModel);
-        expect(explicit.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
-      }
+      const explicit = new ClaudeProvider('fable-5.1-xhigh');
+      expect(explicit.args[explicit.args.indexOf('--model') + 1]).toBe('claude-fable-5-1');
+      expect(explicit.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
     });
 
     it('should resolve fable-5.2-xhigh and fable-5.2-high to claude-fable-5-2 with adaptive thinking', () => {
@@ -547,10 +437,6 @@ describe('ClaudeProvider', () => {
         expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: effort });
         expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
       }
-      // Sonnet 5 keeps the base `--thinking enabled`
-      const sonnet5 = new ClaudeProvider('sonnet-5-xhigh');
-      expect(sonnet5.args[sonnet5.args.indexOf('--model') + 1]).toBe('claude-sonnet-5');
-      expect(sonnet5.args[sonnet5.args.lastIndexOf('--thinking') + 1]).toBe('enabled');
     });
 
     it('should resolve haiku-5.5-medium to claude-haiku-5-5 at medium effort with adaptive thinking', () => {
@@ -568,9 +454,9 @@ describe('ClaudeProvider', () => {
       expect(new ClaudeProvider().getFastTierModel()).toBe('haiku-5.5-medium');
       // First balanced entry is the provider-switch / resolver fallback pick
       expect(firstOf('balanced')).toBe('sonnet-5.5-xhigh');
-      // Opus 5.5 Low never displaces Haiku as the extraction model
+      // Opus Low never displaces Haiku as the extraction model
       const fastIds = models.filter(m => m.tier === 'fast').map(m => m.id);
-      expect(fastIds).toEqual(['haiku-5.5-medium', 'haiku', 'opus-5.5-low']);
+      expect(fastIds).toEqual(['haiku-5.5-medium', 'haiku', 'opus-5.6-low', 'opus-5.5-low']);
     });
 
     it('should resolve opus-5.5-xhigh to the claude-opus-5-5 CLI model with adaptive thinking', () => {
@@ -600,10 +486,10 @@ describe('ClaudeProvider', () => {
     it('should resolve the bare "opus" and "fable" aliases to the High twin of the newest generation', () => {
       const provider = new ClaudeProvider('opus');
       const resolved = provider._resolveModelConfig('opus');
-      expect(resolved.builtIn.id).toBe('opus-5.5-high');
-      expect(resolved.builtIn.cli_model).toBe('claude-opus-5-5');
+      expect(resolved.builtIn.id).toBe('opus-5.6-high');
+      expect(resolved.builtIn.cli_model).toBe('claude-opus-5-6');
       const modelIdx = provider.args.indexOf('--model');
-      expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-5');
+      expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-6');
       expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       expect(provider.args[provider.args.lastIndexOf('--thinking') + 1]).toBe('adaptive');
       expect(ClaudeProvider.getModels().some(m => m.aliases?.includes('opus-5.5'))).toBe(false);
@@ -613,14 +499,14 @@ describe('ClaudeProvider', () => {
       expect(fable.args[fable.args.indexOf('--model') + 1]).toBe('claude-fable-5-2');
       expect(fable.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       // The XHigh variants carry no generation alias; they stay explicit picks
-      for (const id of ['opus-5.5-xhigh', 'fable-5.2-xhigh']) {
+      for (const id of ['opus-5.6-xhigh', 'opus-5.5-high', 'fable-5.2-xhigh']) {
         const aliases = ClaudeProvider.getModels().find(m => m.id === id).aliases || [];
         expect(aliases).not.toContain('opus');
         expect(aliases).not.toContain('fable');
       }
-      // Opus 5 stays reachable by its explicit id
-      const explicit = new ClaudeProvider('opus-5-xhigh');
-      expect(explicit.args[explicit.args.indexOf('--model') + 1]).toBe('claude-opus-5');
+      // Opus 5.5 stays reachable by its explicit id
+      const explicit = new ClaudeProvider('opus-5.5-xhigh');
+      expect(explicit.args[explicit.args.indexOf('--model') + 1]).toBe('claude-opus-5-5');
       expect(explicit.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
     });
 
@@ -642,8 +528,8 @@ describe('ClaudeProvider', () => {
     });
 
     it('should create instance with specified model', () => {
-      const provider = new ClaudeProvider('opus-5-high');
-      expect(provider.model).toBe('opus-5-high');
+      const provider = new ClaudeProvider('opus-5.5-medium');
+      expect(provider.model).toBe('opus-5.5-medium');
     });
 
     it('should use default claude command', () => {
@@ -780,11 +666,11 @@ describe('ClaudeProvider', () => {
 
     describe('cli_model resolution', () => {
       it('should resolve cli_model from built-in model definition', () => {
-        // opus-5-high has cli_model: 'claude-opus-5' in built-in definition
-        const provider = new ClaudeProvider('opus-5-high');
+        // opus-5.5-high has cli_model: 'claude-opus-5-5' in built-in definition
+        const provider = new ClaudeProvider('opus-5.5-high');
         const modelIdx = provider.args.indexOf('--model');
         expect(modelIdx).not.toBe(-1);
-        expect(provider.args[modelIdx + 1]).toBe('claude-opus-5');
+        expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-5');
       });
 
       it('should fall back to id when no cli_model is defined', () => {
@@ -796,9 +682,9 @@ describe('ClaudeProvider', () => {
       });
 
       it('should use config cli_model over built-in cli_model', () => {
-        const provider = new ClaudeProvider('opus-5-high', {
+        const provider = new ClaudeProvider('opus-5.5-high', {
           models: [
-            { id: 'opus-5-high', cli_model: 'custom-opus' }
+            { id: 'opus-5.5-high', cli_model: 'custom-opus' }
           ]
         });
         const modelIdx = provider.args.indexOf('--model');
@@ -807,34 +693,23 @@ describe('ClaudeProvider', () => {
       });
 
       it('should suppress --model entirely when cli_model is null', () => {
-        const provider = new ClaudeProvider('opus-5-high', {
+        const provider = new ClaudeProvider('opus-5.5-high', {
           models: [
-            { id: 'opus-5-high', cli_model: null }
+            { id: 'opus-5.5-high', cli_model: null }
           ]
         });
         expect(provider.args).not.toContain('--model');
       });
 
       it('should NOT suppress --model when cli_model is empty string', () => {
-        const provider = new ClaudeProvider('opus-5-high', {
+        const provider = new ClaudeProvider('opus-5.5-high', {
           models: [
-            { id: 'opus-5-high', cli_model: '' }
+            { id: 'opus-5.5-high', cli_model: '' }
           ]
         });
         const modelIdx = provider.args.indexOf('--model');
         expect(modelIdx).not.toBe(-1);
         expect(provider.args[modelIdx + 1]).toBe('');
-      });
-
-      it.each([
-        ['opus-5-xhigh', 'xhigh'],
-        ['opus-5-high',  'high'],
-      ])('should resolve %s to the claude-opus-5 cli_model with %s effort', (id, effort) => {
-        const provider = new ClaudeProvider(id);
-        const modelIdx = provider.args.indexOf('--model');
-        expect(modelIdx).not.toBe(-1);
-        expect(provider.args[modelIdx + 1]).toBe('claude-opus-5');
-        expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: effort });
       });
 
       it.each([
@@ -884,20 +759,20 @@ describe('ClaudeProvider', () => {
     });
 
     describe('alias resolution', () => {
-      it('should resolve the "opus" alias to the canonical opus-5.5-high model', () => {
+      it('should resolve the "opus" alias to the canonical opus-5.6-high model', () => {
         const provider = new ClaudeProvider('opus');
-        // 'opus' is a convenience alias of the canonical 'opus-5.5-high' (5.5 high)
+        // 'opus' is a convenience alias of the canonical 'opus-5.6-high' (5.6 high)
         expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
         const modelIdx = provider.args.indexOf('--model');
-        expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-5');
+        expect(provider.args[modelIdx + 1]).toBe('claude-opus-5-6');
       });
 
       it('should resolve the "opus" alias in _resolveModelConfig', () => {
         const provider = new ClaudeProvider('sonnet');
         const resolved = provider._resolveModelConfig('opus');
         expect(resolved.builtIn).toBeDefined();
-        // 'opus' resolves to the canonical standalone id 'opus-5.5-high'
-        expect(resolved.builtIn.id).toBe('opus-5.5-high');
+        // 'opus' resolves to the canonical standalone id 'opus-5.6-high'
+        expect(resolved.builtIn.id).toBe('opus-5.6-high');
         expect(resolved.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       });
 
@@ -924,8 +799,8 @@ describe('ClaudeProvider', () => {
         expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       });
 
-      it('should include built-in env for opus-5-high', () => {
-        const provider = new ClaudeProvider('opus-5-high');
+      it('should include built-in env for opus-5.5-high', () => {
+        const provider = new ClaudeProvider('opus-5.5-high');
         expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
       });
 
@@ -972,11 +847,11 @@ describe('ClaudeProvider', () => {
       });
 
       it('should match config model override keyed to alias against canonical id', () => {
-        // Regression: when the canonical id ('opus-5.5-high') is passed but the
+        // Regression: when the canonical id ('opus-5.6-high') is passed but the
         // user's config override is keyed to its alias ('opus'), the override
         // must still apply. Previously the config lookup matched only the exact
         // modelId and silently dropped alias-keyed overrides.
-        const provider = new ClaudeProvider('opus-5.5-high', {
+        const provider = new ClaudeProvider('opus-5.6-high', {
           models: [
             { id: 'opus', env: { CUSTOM_VAR: 'from-alias-override' }, extra_args: ['--custom-flag'] }
           ]
@@ -985,16 +860,15 @@ describe('ClaudeProvider', () => {
         expect(provider.args).toContain('--custom-flag');
       });
 
-      it.each(['opus-5-xhigh', 'opus-5.5-xhigh'])('should not apply an alias-keyed override to %s, an entry the alias left', (modelId) => {
-        // The bare 'opus' alias moved from Opus 5 to opus-5.5-xhigh and then to
-        // opus-5.5-high; an override keyed 'opus' follows the alias and touches
-        // neither entry it left behind.
+      it.each([['opus-5.5-xhigh', 'xhigh'], ['opus-5.5-high', 'high']])('should not apply an alias-keyed override to %s, an entry the alias left', (modelId, effort) => {
+        // The bare 'opus' alias moved on to opus-5.6-high; an override keyed
+        // 'opus' follows it and touches neither entry it left behind.
         const provider = new ClaudeProvider(modelId, {
           models: [
             { id: 'opus', env: { CUSTOM_VAR: 'from-alias-override' }, extra_args: ['--custom-flag'] }
           ]
         });
-        expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
+        expect(provider.extraEnv).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: effort });
         expect(provider.args).not.toContain('--custom-flag');
       });
     });
@@ -1903,14 +1777,6 @@ describe('ClaudeProvider', () => {
   });
 
   describe('buildArgsForModel', () => {
-    it('should resolve cli_model for opus-5-high', () => {
-      const provider = new ClaudeProvider('sonnet');
-      const args = provider.buildArgsForModel('opus-5-high');
-      const modelIdx = args.indexOf('--model');
-      expect(modelIdx).not.toBe(-1);
-      expect(args[modelIdx + 1]).toBe('claude-opus-5');
-    });
-
     it('should resolve cli_model and the adaptive thinking override for opus-5.5-high', () => {
       const provider = new ClaudeProvider('sonnet');
       const args = provider.buildArgsForModel('opus-5.5-high');
@@ -1941,7 +1807,7 @@ describe('ClaudeProvider', () => {
     });
 
     it('should fall back to id when no cli_model defined', () => {
-      // 'sonnet' is not a built-in id (the entry id is 'sonnet-4.6'), so it
+      // 'sonnet' is not a built-in id (entry ids are like 'sonnet-5.5-high'), so it
       // falls back to the literal model id passed in.
       const provider = new ClaudeProvider('sonnet');
       const args = provider.buildArgsForModel('sonnet');
@@ -1988,7 +1854,7 @@ describe('ClaudeProvider', () => {
   describe('getExtractionConfig', () => {
     it('should return env from built-in model definition', () => {
       const provider = new ClaudeProvider('sonnet');
-      const config = provider.getExtractionConfig('opus-5-high');
+      const config = provider.getExtractionConfig('opus-5.5-high');
       expect(config.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: 'high' });
     });
 
@@ -2002,10 +1868,10 @@ describe('ClaudeProvider', () => {
       const provider = new ClaudeProvider('sonnet', {
         env: { PROVIDER_VAR: 'yes' },
         models: [
-          { id: 'opus-5-high', env: { MODEL_VAR: 'yes' } }
+          { id: 'opus-5.5-high', env: { MODEL_VAR: 'yes' } }
         ]
       });
-      const config = provider.getExtractionConfig('opus-5-high');
+      const config = provider.getExtractionConfig('opus-5.5-high');
       // Built-in + provider + config model
       expect(config.env.CLAUDE_CODE_EFFORT_LEVEL).toBe('high'); // built-in, not overridden
       expect(config.env.PROVIDER_VAR).toBe('yes');
@@ -2014,10 +1880,10 @@ describe('ClaudeProvider', () => {
 
     it('should resolve cli_model in extraction args', () => {
       const provider = new ClaudeProvider('sonnet');
-      const config = provider.getExtractionConfig('opus-5-xhigh');
+      const config = provider.getExtractionConfig('opus-5.6-xhigh');
       expect(config.args).toContain('--model');
       const modelIdx = config.args.indexOf('--model');
-      expect(config.args[modelIdx + 1]).toBe('claude-opus-5');
+      expect(config.args[modelIdx + 1]).toBe('claude-opus-5-6');
     });
 
     it('should carry Opus 5.5 effort env and adaptive thinking into extraction config', () => {

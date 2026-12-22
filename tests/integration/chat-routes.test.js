@@ -1685,18 +1685,18 @@ describe('Chat Routes', () => {
     it('includes cli_model resolved by the session manager', async () => {
       hookRunnerModule.hasHooks.mockImplementation(() => true);
       mockManager.createSession.mockResolvedValue({
-        id: 1, status: 'active', model: 'opus-5-high', cliModel: 'claude-opus-5',
+        id: 1, status: 'active', model: 'opus-5.5-high', cliModel: 'claude-opus-5-5',
       });
 
       await request(server)
         .post('/api/chat/session')
-        .send({ provider: 'claude', model: 'opus-5-high', reviewId: 1, systemPrompt: 'test' });
+        .send({ provider: 'claude', model: 'opus-5.5-high', reviewId: 1, systemPrompt: 'test' });
 
       await flushHooks();
 
       const [, payload] = hookRunnerModule.fireHooks.mock.calls[0];
-      expect(payload.model).toBe('opus-5-high');
-      expect(payload.cli_model).toBe('claude-opus-5');
+      expect(payload.model).toBe('opus-5.5-high');
+      expect(payload.cli_model).toBe('claude-opus-5-5');
     });
 
     it('reports the canonical catalog id when the model was named by alias', async () => {

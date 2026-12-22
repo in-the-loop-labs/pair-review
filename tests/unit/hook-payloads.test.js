@@ -313,11 +313,11 @@ describe('hook payloads', () => {
 
     it('carries cli_model alongside the selector', () => {
       const payload = buildChatStartedPayload({
-        reviewId: 1, sessionId: 1, provider: 'claude', model: 'opus-5-high',
+        reviewId: 1, sessionId: 1, provider: 'claude', model: 'opus-5.5-high',
         cliModel: 'claude-opus-5', mode: 'pr',
       });
 
-      expect(payload.model).toBe('opus-5-high');
+      expect(payload.model).toBe('opus-5.5-high');
       expect(payload.cli_model).toBe('claude-opus-5');
     });
 

@@ -19,8 +19,8 @@
  * Runtime fields (`cli_model`, `extra_args`, `env`) are resolved against the built-in
  * definition and the config override SEPARATELY — never against the merged catalog
  * entry. `mergeModels` replaces a matched built-in wholesale, so a partial override such
- * as `{ id: 'opus-5-high', tier: 'thorough', name: 'Team Opus' }` erases `cli_model` and
- * `env` on the merged entry; resolving off it would spawn `claude --model opus-5-high`
+ * as `{ id: 'opus-5.5-high', tier: 'thorough', name: 'Team Opus' }` erases `cli_model` and
+ * `env` on the merged entry; resolving off it would spawn `claude --model opus-5.5-high`
  * (not a real CLI model) with no effort env. This mirrors `_resolveModelConfig` in the
  * review providers, which has always used the field-level ladder.
  */

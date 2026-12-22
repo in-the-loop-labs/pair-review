@@ -1,0 +1,16 @@
+---
+"@in-the-loop-labs/pair-review": minor
+---
+
+Add Claude Opus 5.6 (`opus-5.6-xhigh`, `-high`, `-medium`, `-low`) and Sonnet 5.6 (`sonnet-5.6-xhigh`, `-high`) to the Claude provider. They require Claude Code 2.1.354 or later, and Enterprise administrators must enable them. Opus 5.6 also requires 30-day data retention unless your organization is eligible for zero data retention.
+
+The bare `opus` alias now runs Opus 5.6 High, so configs, councils, and `--model opus` naming it move to Opus 5.6 and its requirements. The recommended default is unchanged: Opus 5.5 High.
+
+The Claude picker now keeps the latest two versions of each model line. These ids leave the picker and stay as aliases, so saved councils and configs keep working:
+
+- `opus-5-xhigh`/`-high` now run Opus 5.5 XHigh/High.
+- `sonnet-5-xhigh`/`-high` now run Sonnet 5.5 XHigh/High.
+- `sonnet-4.6` now runs Sonnet 5.5 High.
+- `fable-5-xhigh`/`-high` now run Fable 5.1 XHigh/High.
+
+A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. To keep running an old model itself, name the raw model id (for example `claude-opus-5`).
