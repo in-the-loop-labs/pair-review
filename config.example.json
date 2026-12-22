@@ -118,10 +118,13 @@
           "description": "Our team's standard model for reviews"
         },
         {
-          "_comment": "Example: override cli_model to use a specific version string for the CLI --model flag",
-          "id": "opus-4.5",
-          "cli_model": "claude-opus-4-5-20251101",
-          "tier": "thorough"
+          "_comment": "Example: keep a model that left the picker. 'cli_model' is the exact string for the CLI --model flag. The 'id' must not be a built-in id or alias (opus-5-high is an alias of opus-5.5-high), or the entry overrides that model instead. A new id inherits no built-in settings, so set the effort here.",
+          "id": "team-opus-5",
+          "cli_model": "claude-opus-5",
+          "tier": "thorough",
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "high"
+          }
         },
         {
           "_comment": "Example: cli_model set to null suppresses --model entirely (model set via env instead)",
