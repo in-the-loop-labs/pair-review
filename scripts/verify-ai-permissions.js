@@ -217,14 +217,14 @@ const providerTestConfigs = {
     // via --dangerously-skip-permissions rather than preventing use of other tools.
     writeBlockKnownLimitation: 'Antigravity CLI cannot restrict tool availability (only auto-approval). Write operations rely on prompt engineering.',
     buildTestCommands: (provider, testPrompt) => {
-      // Reproduce the real analysis invocation (ANALYSIS_DIRECTIVE on -p,
-      // --dangerously-skip-permissions, shell-wrapping handled) so the security
-      // test exercises exactly what production spawns. The prompt goes via stdin.
+      // Reproduce the real analysis invocation (--dangerously-skip-permissions,
+      // shell-wrapping handled, directive and prompt on stdin) so the security
+      // test exercises exactly what production spawns.
       const { command, args } = provider.getAnalysisSpawnConfig();
       return {
         command,
         args,
-        stdin: testPrompt,
+        stdin: provider.getAnalysisInput(testPrompt),
         useShell: provider.useShell,
       };
     },

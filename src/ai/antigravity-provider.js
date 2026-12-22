@@ -19,11 +19,13 @@
  *   - PLAIN-TEXT OUTPUT. There is no JSON/stream output-format flag, so we
  *     parse the final text block with extractJSON() and fall back to the
  *     inherited LLM-extraction path.
- *   - PROMPT VIA STDIN. `agy` reads the prompt from BOTH the `-p` value and
- *     stdin. We put a small directive on `-p` and stream the (potentially
- *     large) analysis prompt over stdin. Delivering the whole prompt on argv
- *     would hit the per-argument length limit (E2BIG, ~128 KB on Linux) for
- *     large diffs, so stdin is the robust transport.
+ *   - PROMPT VIA STDIN, WITHOUT `-p`. `agy` ignores stdin when `-p` is given
+ *     (verified on 1.6.2), so a directive on `-p` hides the real prompt. With
+ *     piped stdin and no `-p` it runs in print mode on the stdin text. We
+ *     therefore send directive and prompt together over stdin. Argv is no
+ *     alternative: it hits the per-argument limit (E2BIG, ~128 KB on Linux).
+ *   - MESSAGE LIMIT. agy cuts the end off a message longer than about 190 KB, on
+ *     stdin and on `-p` alike, and still exits 0. execute() logs a warning.
  *   - THE AGENTIC LOOP TAKES TIME. A single level commonly runs ~40-90s (tree
  *     search + file reads + reasoning). Short timeouts cut the loop off
  *     mid-flight and surface as "Error: timeout waiting for response"; we give
@@ -57,12 +59,13 @@ const { wireAbortToChild, makeAbortError, killChildSafely } = require('./abort-s
 const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
 
 /**
- * Fixed directive passed via `-p`. The real work lives in the prompt streamed
- * over stdin; this frames the task, permits read-only agentic exploration of
- * the worktree, and constrains the output shape.
+ * Fixed directive sent ahead of the analysis prompt on stdin. It frames the
+ * task, permits read-only agentic exploration of the worktree, and constrains the
+ * output shape. Coming first, it also keeps agy from parsing a prompt that starts
+ * with `/` as a slash command.
  */
 const ANALYSIS_DIRECTIVE =
-  'Perform the code-review task described in the input provided on standard input. You are ' +
+  'Perform the code-review task described below. You are ' +
   'running non-interactively in the repository at the current working directory; you MAY use ' +
   'your tools (reading files, searching, and running git/shell commands) to gather the context ' +
   'the instructions call for. Follow the access and leave-no-trace rules stated in the task ' +
@@ -70,10 +73,9 @@ const ANALYSIS_DIRECTIVE =
   'example, a single JSON object when JSON is requested), with no extra commentary and no ' +
   'surrounding markdown code fences.';
 
-/** Directive for the LLM JSON-extraction fallback (base class supplies the text on stdin). */
-const EXTRACTION_DIRECTIVE =
-  'Read the input provided on standard input and return ONLY the raw JSON object it describes — ' +
-  'no explanation, no markdown, no code fences. Do not use any tools.';
+// agy truncates longer messages (measured on 1.6.2: 182 KB arrives whole, 197 KB
+// loses its last 5.6 KB).
+const MAX_MESSAGE_BYTES = 190000;
 
 // agy self-terminates print mode at --print-timeout; extraction is capped at
 // LLM_EXTRACTION_TIMEOUT_MS (300s) in the base class, so ask agy to give up
@@ -298,17 +300,15 @@ class AntigravityProvider extends AIProvider {
 
   /**
    * Build the argument list (before any shell wrapping) for a single agy print
-   * invocation. The heavy prompt travels over stdin; `directive` is the small
-   * fixed `-p` value.
+   * invocation. There is no `-p`: agy would then ignore the prompt on stdin.
    * @param {Object} opts
    * @param {string} opts.model - Model id
-   * @param {string} opts.directive - The `-p` directive
    * @param {number} opts.printTimeoutSecs - Value for --print-timeout
    * @param {boolean} [opts.agentic=false] - If true, pass --dangerously-skip-permissions
    *   so the tool loop runs unattended (analysis path). Extraction leaves it off.
    * @returns {string[]}
    */
-  _composeArgs({ model, directive, printTimeoutSecs, agentic = false }) {
+  _composeArgs({ model, printTimeoutSecs, agentic = false }) {
     const { cliModel, extraArgs } = this._resolveModelConfig(model);
     const baseArgs = ['--print-timeout', `${printTimeoutSecs}s`, '--model', cliModel];
     if (agentic) {
@@ -317,7 +317,6 @@ class AntigravityProvider extends AIProvider {
       // not block non-interactively. Blast radius is bounded by the worktree.
       baseArgs.push('--dangerously-skip-permissions');
     }
-    baseArgs.push('-p', directive);
     return [...baseArgs, ...extraArgs];
   }
 
@@ -358,11 +357,16 @@ class AntigravityProvider extends AIProvider {
       // timer below is only a backstop for a process that ignores its own timeout.
       const budgetMs = timeout || 600000;
       const printTimeoutSecs = Math.max(1, Math.ceil(budgetMs / 1000));
-      const composed = this._composeArgs({ model: this.model, directive: ANALYSIS_DIRECTIVE, printTimeoutSecs, agentic: true });
+      const composed = this._composeArgs({ model: this.model, printTimeoutSecs, agentic: true });
       const { command, args } = this._wrapCommand(composed);
 
       logger.info(`${levelPrefix} Executing Antigravity CLI...`);
-      logger.info(`${levelPrefix} Writing prompt: ${prompt.length} bytes`);
+      const input = this.getAnalysisInput(prompt);
+      const inputBytes = Buffer.byteLength(input);
+      logger.info(`${levelPrefix} Writing prompt: ${inputBytes} bytes`);
+      if (inputBytes > MAX_MESSAGE_BYTES) {
+        logger.warn(`${levelPrefix} Prompt is ${inputBytes} bytes; Antigravity CLI cuts off messages over about ${MAX_MESSAGE_BYTES} bytes, so the end may not reach the model`);
+      }
 
       const agy = spawn(command, args, {
         cwd,
@@ -533,8 +537,8 @@ class AntigravityProvider extends AIProvider {
         logger.error(`${levelPrefix} stdin error: ${err.message}`);
       });
 
-      // Deliver the full prompt via stdin (avoids argv length limits on large diffs)
-      agy.stdin.write(prompt, (err) => {
+      // Deliver directive and prompt via stdin (avoids argv length limits)
+      agy.stdin.write(input, (err) => {
         if (err) {
           logger.error(`${levelPrefix} Failed to write prompt to stdin: ${err}`);
           // A failed spawn (ENOENT) EPIPEs stdin and lands here with a pidless
@@ -552,14 +556,13 @@ class AntigravityProvider extends AIProvider {
    * Exposed so out-of-band callers (e.g. the security verifier) can reproduce
    * the real analysis invocation — including the shell-wrapping branch and the
    * --dangerously-skip-permissions flag — without reaching into `_`-internals.
-   * The heavy prompt still travels over stdin; this covers argv only.
+   * This covers argv only; pass getAnalysisInput(prompt) on stdin.
    * @param {number} [printTimeoutSecs=60] - Value for --print-timeout.
    * @returns {{command: string, args: string[]}}
    */
   getAnalysisSpawnConfig(printTimeoutSecs = 60) {
     const composed = this._composeArgs({
       model: this.model,
-      directive: ANALYSIS_DIRECTIVE,
       printTimeoutSecs,
       agentic: true
     });
@@ -567,15 +570,23 @@ class AntigravityProvider extends AIProvider {
   }
 
   /**
+   * Build the text execute() sends on stdin for an analysis prompt.
+   * @param {string} prompt - The full analysis prompt
+   * @returns {string}
+   */
+  getAnalysisInput(prompt) {
+    return `${ANALYSIS_DIRECTIVE}\n\n${prompt}`;
+  }
+
+  /**
    * Get CLI configuration for LLM extraction. The base class writes the
-   * extraction prompt to stdin; we bake the extraction directive into `-p`.
+   * extraction prompt, which carries its own output instructions, to stdin.
    * @param {string} model - The model to use for extraction
    * @returns {Object} Configuration for spawning the extraction process
    */
   getExtractionConfig(model) {
     const args = this._composeArgs({
       model,
-      directive: EXTRACTION_DIRECTIVE,
       printTimeoutSecs: EXTRACTION_PRINT_TIMEOUT_SECS
     });
     const { command, args: wrappedArgs } = this._wrapCommand(args);

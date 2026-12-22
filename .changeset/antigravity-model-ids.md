@@ -4,6 +4,8 @@
 
 Fix the built-in Antigravity models failing with `invalid model selection ... is not recognized`. Antigravity renamed its display names (`Gemini 4 Neon (High)` is now `Gemini Neon (High)`), and pair-review passed those names to `agy --model`. It now passes the model ids (`gemini-4-neon-high`), which did not change.
 
+Fix Antigravity reviews failing with `No input was received from standard input`. `agy` ignores standard input when it also gets `-p`, so the model never saw the review prompt. pair-review now sends everything on standard input, without `-p`. It also logs a warning when a prompt is over about 190 KB, because `agy` cuts off the end of longer messages.
+
 Gemini 3.8 Flash is now Enterprise only, so it leaves the picker. The Antigravity default changes from 3.8 Flash (High) to Hydrogen (High), which every plan can run, and Hydrogen (Low) is new. These ids are now aliases, so saved councils and configs keep running:
 
 - `gemini-3.8-flash-high` and `gemini-3.5-flash-high` run `gemini-4-hydrogen-high`.

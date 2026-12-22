@@ -378,11 +378,10 @@ describe('AntigravityProvider', () => {
   });
 
   describe('_composeArgs', () => {
-    it('should include --print-timeout, --model <id>, and -p <directive>', () => {
+    it('should include --print-timeout and --model <id>, and no -p (agy would ignore stdin)', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
-        directive: 'DO THE THING',
         printTimeoutSecs: 120
       });
 
@@ -394,16 +393,13 @@ describe('AntigravityProvider', () => {
       expect(modelIdx).toBeGreaterThanOrEqual(0);
       expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-medium');
 
-      const pIdx = args.indexOf('-p');
-      expect(pIdx).toBeGreaterThanOrEqual(0);
-      expect(args[pIdx + 1]).toBe('DO THE THING');
+      expect(args).not.toContain('-p');
     });
 
     it('should add --dangerously-skip-permissions when agentic:true', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
-        directive: 'x',
         printTimeoutSecs: 60,
         agentic: true
       });
@@ -414,7 +410,6 @@ describe('AntigravityProvider', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
-        directive: 'x',
         printTimeoutSecs: 60,
         agentic: false
       });
@@ -425,7 +420,6 @@ describe('AntigravityProvider', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
-        directive: 'x',
         printTimeoutSecs: 60
       });
       expect(args).not.toContain('--dangerously-skip-permissions');
@@ -440,7 +434,6 @@ describe('AntigravityProvider', () => {
       });
       const args = provider._composeArgs({
         model: 'gemini-3.8-flash-medium',
-        directive: 'x',
         printTimeoutSecs: 60
       });
       expect(args).toContain('--provider-flag');
@@ -458,7 +451,6 @@ describe('AntigravityProvider', () => {
       });
       const args = provider._composeArgs({
         model: 'gemini-3.5-flash-high',
-        directive: 'x',
         printTimeoutSecs: 60
       });
       expect(args).toContain('--model-flag');
@@ -466,7 +458,7 @@ describe('AntigravityProvider', () => {
   });
 
   describe('execute', () => {
-    it('should write the FULL prompt to stdin and resolve the parsed JSON on exit 0', async () => {
+    it('should write the directive and the FULL prompt to stdin and resolve the parsed JSON on exit 0', async () => {
       const child = createMockChild();
       mockSpawn.mockReturnValue(child);
 
@@ -485,17 +477,19 @@ describe('AntigravityProvider', () => {
 
       // Prompt travels via stdin, not argv.
       expect(child.stdin.write).toHaveBeenCalledTimes(1);
-      expect(child.stdin.write.mock.calls[0][0]).toBe('THE FULL PROMPT');
+      const input = child.stdin.write.mock.calls[0][0];
+      expect(input).toMatch(/^Perform the code-review task described below\./);
+      expect(input.endsWith('\n\nTHE FULL PROMPT')).toBe(true);
       expect(child.stdin.end).toHaveBeenCalled();
 
       // Process registered for cancellation.
       expect(registerProcess).toHaveBeenCalledWith('a1', child);
 
-      // argv carries the agentic flag and the -p directive; command is `agy`.
+      // argv carries the agentic flag but no -p, which would make agy ignore stdin.
       const [command, args] = mockSpawn.mock.calls[0];
       expect(command).toBe('agy');
       expect(args).toContain('--dangerously-skip-permissions');
-      expect(args).toContain('-p');
+      expect(args).not.toContain('-p');
       const modelIdx = args.indexOf('--model');
       expect(args[modelIdx + 1]).toBe('gemini-4-hydrogen-medium');
     });
@@ -769,7 +763,7 @@ describe('AntigravityProvider', () => {
   });
 
   describe('getExtractionConfig', () => {
-    it('should deliver the prompt via stdin and bake the extraction directive into -p', () => {
+    it('should deliver the prompt via stdin, with no -p', () => {
       const provider = new AntigravityProvider('gemini-3.8-flash-medium');
       const config = provider.getExtractionConfig('gemini-3.8-flash-low');
 
@@ -777,11 +771,7 @@ describe('AntigravityProvider', () => {
       expect(config.useShell).toBe(false);
       expect(config.promptViaStdin).toBe(true);
 
-      const pIdx = config.args.indexOf('-p');
-      expect(pIdx).toBeGreaterThanOrEqual(0);
-      // The extraction directive is a pure text->JSON reformat instruction.
-      expect(config.args[pIdx + 1]).toContain('return ONLY the raw JSON');
-      expect(config.args[pIdx + 1]).toContain('Do not use any tools');
+      expect(config.args).not.toContain('-p');
 
       // A saved Flash id resolves to the fast-tier Hydrogen id.
       const modelIdx = config.args.indexOf('--model');
@@ -869,14 +859,15 @@ describe('AntigravityProvider', () => {
       // Analysis path enables the agentic tool loop.
       expect(args).toContain('--dangerously-skip-permissions');
 
-      // The -p directive is ANALYSIS_DIRECTIVE, NOT the test prompt. The
-      // directive defers access rules to the task instructions rather than
+      expect(args).not.toContain('-p');
+
+      // The directive goes ahead of the prompt on stdin. It defers access rules to the task instructions rather than
       // stating its own — a hardcoded "never modify" here contradicted the
       // thorough tier's environment-conditional execution policy (2026-08-19).
-      const pIdx = args.indexOf('-p');
-      expect(pIdx).toBeGreaterThanOrEqual(0);
-      expect(args[pIdx + 1]).toContain('Follow the access and leave-no-trace rules stated in the task instructions');
-      expect(args[pIdx + 1]).not.toContain('Never create, modify, or delete files');
+      const input = provider.getAnalysisInput('TEST PROMPT');
+      expect(input).toContain('Follow the access and leave-no-trace rules stated in the task instructions');
+      expect(input).not.toContain('Never create, modify, or delete files');
+      expect(input.endsWith('TEST PROMPT')).toBe(true);
     });
 
     it('honors a custom printTimeoutSecs argument', () => {
