@@ -6,19 +6,20 @@
  * the official successor to the Gemini CLI.
  *
  * ============================================================================
- * HOW THIS ADAPTER DRIVES `agy` (verified against agy 1.0.16)
+ * HOW THIS ADAPTER DRIVES `agy` (verified against agy 1.6.3)
  * ============================================================================
- * The Antigravity CLI's non-interactive "print" mode (`agy -p`) IS a real
- * agentic loop — it reads files, searches the tree, and runs shell commands to
- * gather context, then prints a final answer. Verified empirically: given a
- * high-entropy random token written to a file (and NEVER shown in the prompt),
- * `agy -p` locates and reads that file and returns the exact token. So this is
- * a full agentic review harness, on par with what the Gemini adapter offered.
+ * The Antigravity CLI's non-interactive "print" mode (prompt piped on stdin, no
+ * `-p`) IS a real agentic loop — it reads files, searches the tree, and runs
+ * shell commands to gather context, then prints a final answer. Verified
+ * empirically: given a high-entropy random token written to a file (and NEVER
+ * shown in the prompt), it locates and reads that file and returns the exact
+ * token. So this is a full agentic review harness, on par with what the Gemini
+ * adapter offered.
  *
  * Practical consequences we design around:
- *   - PLAIN-TEXT OUTPUT. There is no JSON/stream output-format flag, so we
- *     parse the final text block with extractJSON() and fall back to the
- *     inherited LLM-extraction path.
+ *   - PLAIN-TEXT OUTPUT. We use agy's default text output (not its newer
+ *     `--output-format`), so we parse the final text block with extractJSON()
+ *     and fall back to the inherited LLM-extraction path.
  *   - PROMPT VIA STDIN, WITHOUT `-p`. `agy` ignores stdin when `-p` is given
  *     (verified on 1.6.2), so a directive on `-p` hides the real prompt. With
  *     piped stdin and no `-p` it runs in print mode on the stdin text. We
