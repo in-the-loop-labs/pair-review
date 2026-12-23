@@ -540,7 +540,7 @@ class AntigravityProvider extends AIProvider {
           try {
             answer = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n\s*```$/, '$1'));
           } catch { /* not JSON as a whole */ }
-          if (!answer || typeof answer !== 'object') {
+          if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
             settle(reject, new Error(`${levelPrefix} Antigravity CLI failed: ${runError}`));
             return;
           }

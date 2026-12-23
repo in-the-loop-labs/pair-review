@@ -691,6 +691,8 @@ describe('AntigravityProvider', () => {
         ['an unparseable partial answer', { status: 'ERROR', response: 'I was about to', error: 'quota exceeded' }, /failed: quota exceeded/],
         ['a partial answer with braces in it', { status: 'ERROR', response: 'handler() {} is empty, next I will', error: 'quota exceeded' }, /failed: quota exceeded/],
         ['a bare JSON value', { status: 'ERROR', response: '42', error: 'quota exceeded' }, /failed: quota exceeded/],
+        ['a bare array', { status: 'ERROR', response: '[]', error: 'quota exceeded' }, /failed: quota exceeded/],
+        ['a fenced array', { status: 'ERROR', response: '```json\n[]\n```', error: 'quota exceeded' }, /failed: quota exceeded/],
         ['a status only', { status: 'INTERRUPTED', response: '' }, /no answer: run ended with status INTERRUPTED/],
         ['a response that is not text', { status: 'SUCCESS', response: { odd: true } }, /returned no answer/]
       ])('rejects with the reason, without LLM extraction, when a run exits 0 with %s', async (_name, result, message) => {
