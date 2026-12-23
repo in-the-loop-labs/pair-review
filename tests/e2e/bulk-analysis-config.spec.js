@@ -43,7 +43,7 @@ test('bulk Analyze opens analysis config modal and applies the config to all sel
       body: JSON.stringify({
         repository: 'test-owner/test-repo',
         default_provider: 'claude',
-        default_model: 'sonnet-4.6',
+        default_model: 'sonnet-5.5-high',
         default_instructions: null,
         default_council_id: null,
         default_tab: null
@@ -86,7 +86,7 @@ test('bulk Analyze opens analysis config modal and applies the config to all sel
   await expect.poll(() => storedConfigBody).not.toBeNull();
   expect(storedConfigBody.analysisConfig).toMatchObject({
     provider: 'claude',
-    model: 'sonnet-4.6',
+    model: 'sonnet-5.5-high',
     customInstructions: 'Use this prompt for every selected PR.'
   });
 

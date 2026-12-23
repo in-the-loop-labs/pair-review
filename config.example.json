@@ -100,7 +100,7 @@
     },
 
     "claude": {
-      "_comment": "Override Claude's built-in configuration. Useful for custom paths, wrapper scripts, or additional arguments. Built-in model IDs: fable-5.2-xhigh, fable-5.2-high, fable-5.1-xhigh, fable-5.1-high, fable-5-xhigh, fable-5-high, opus-5.5-xhigh, opus-5.5-high, opus-5.5-medium, opus-5.5-low, opus-5-xhigh, opus-5-high, sonnet-5.5-xhigh, sonnet-5.5-high, sonnet-5-xhigh, sonnet-5-high, sonnet-4.6, haiku-5.5-medium, and haiku ('opus' and 'fable' are convenience aliases for opus-5.5-high and fable-5.2-high; each tracks the newest generation at High effort, so name an explicit id such as opus-5.5-xhigh, opus-5-high, or fable-5.1-xhigh to pin an effort or an older generation). Use 'cli_model' to decouple the app-level model ID from the CLI --model argument. Use 'env' for model-specific environment variables. A model override only replaces the fields it names — 'cli_model', 'extra_args', and 'env' fall back to the built-in definition, so renaming a built-in keeps its effort settings for both analysis and chat. Set 'supports_chat': false on a model that only makes sense for analysis (it stays in the analysis picker but is hidden from the chat model picker).",
+      "_comment": "Override Claude's built-in configuration. Useful for custom paths, wrapper scripts, or additional arguments. Built-in model IDs: fable-5.2-xhigh, fable-5.2-high, fable-5.1-xhigh, fable-5.1-high, opus-5.6-xhigh, opus-5.6-high, opus-5.6-medium, opus-5.6-low, opus-5.5-xhigh, opus-5.5-high, opus-5.5-medium, opus-5.5-low, sonnet-5.6-xhigh, sonnet-5.6-high, sonnet-5.5-xhigh, sonnet-5.5-high, haiku-5.5-medium, and haiku ('opus' and 'fable' are convenience aliases for opus-5.6-high and fable-5.2-high; each tracks the newest generation at High effort, so name an explicit id such as opus-5.6-xhigh, opus-5.5-high, or fable-5.1-xhigh to pin an effort or an older generation). Use 'cli_model' to decouple the app-level model ID from the CLI --model argument. Use 'env' for model-specific environment variables. A model override only replaces the fields it names — 'cli_model', 'extra_args', and 'env' fall back to the built-in definition, so renaming a built-in keeps its effort settings for both analysis and chat. Set 'supports_chat': false on a model that only makes sense for analysis (it stays in the analysis picker but is hidden from the chat model picker).",
       "_comment_default_model": "Provider-level 'default_model' selects which model is the default in the picker and when no model is specified. Preferred over the per-model 'default: true' flag (which is deprecated). If it names an unknown or disabled model, the provider falls back to automatic selection.",
       "_comment_disabled_models": "'disabled_models' hides specific models (built-in or config-defined) from the picker for this provider. A list that would hide every model is ignored. disabled_models matches canonical model ids only; an alias such as 'fable' or 'opus' is ignored with a warning. Example below removes the fast-tier 'haiku' model and the thorough-tier Fable 5.1 XHigh model.",
       "command": "claude",
@@ -118,10 +118,13 @@
           "description": "Our team's standard model for reviews"
         },
         {
-          "_comment": "Example: override cli_model to use a specific version string for the CLI --model flag",
-          "id": "opus-4.5",
-          "cli_model": "claude-opus-4-5-20251101",
-          "tier": "thorough"
+          "_comment": "Example: keep a model that left the picker. 'cli_model' is the exact string for the CLI --model flag. The 'id' must not be a built-in id or alias (opus-5-high is an alias of opus-5.5-high), or the entry overrides that model instead. A new id inherits no built-in settings, so set the effort here.",
+          "id": "team-opus-5",
+          "cli_model": "claude-opus-5",
+          "tier": "thorough",
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "high"
+          }
         },
         {
           "_comment": "Example: cli_model set to null suppresses --model entirely (model set via env instead)",
@@ -324,9 +327,9 @@
   "chat_providers": {
     "_comment": "Chat provider command overrides. Separate from 'providers' (AI analysis). Chat providers are: pi, omp, claude, codex, copilot-acp, opencode-acp, cursor-acp, antigravity-acp. Supports 'command', 'args' (replaces defaults), 'extra_args' (appends), 'env', 'load_skills' (Pi/OMP: false suppresses skill auto-discovery), and 'app_extensions' (Pi: false omits pair-review task extension; OMP never loads it) overrides. Codex also supports 'sandbox' ('workspace-write' or 'read-only'). 'availability_command' overrides the startup availability probe and 'availability_timeout_seconds' bounds it (default 10; raise for slow build commands). 'model' sets the default model the chat picker starts on for that provider (a catalog id, alias, or raw CLI model string, passed through verbatim if unrecognized). 'models_from' picks which review provider's model catalog (from 'providers' above) feeds the chat picker; built-ins map automatically (copilot-acp->copilot, opencode-acp->opencode, cursor-acp->cursor-agent, antigravity-acp->antigravity, others use their own id), and a config-defined chat provider falls back to its 'type'.",
     "claude": {
-      "_comment": "Example: use a wrapper script for Claude chat, and default new conversations to the opus-5-high effort tier",
+      "_comment": "Example: use a wrapper script for Claude chat, and default new conversations to the opus-5.5-high effort tier",
       "command": "claude",
-      "model": "opus-5-high"
+      "model": "opus-5.5-high"
     },
     "codex": {
       "_comment": "Example: use a wrapper script for Codex chat. Use sandbox='read-only' for discussion-only sessions.",

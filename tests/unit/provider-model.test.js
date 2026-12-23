@@ -32,8 +32,8 @@ const PROVIDERS = [
   {
     id: 'claude',
     defaultModel: 'opus',
-    // `sonnet-4.6` carries an alias to exercise alias-aware membership matching.
-    models: [{ id: 'opus' }, { id: 'sonnet-4.6', aliases: ['sonnet'] }, { id: 'haiku' }]
+    // `sonnet-5.5-high` carries an alias to exercise alias-aware membership matching.
+    models: [{ id: 'opus' }, { id: 'sonnet-5.5-high', aliases: ['sonnet'] }, { id: 'haiku' }]
   },
   {
     id: 'antigravity',
@@ -76,7 +76,7 @@ describe('resolveProviderModelPair', () => {
 
   it('keeps a model named by an alias rather than falling back to the default', () => {
     // A persisted value may name an alias ('sonnet') instead of the canonical id
-    // ('sonnet-4.6'). It belongs to claude, so the user's choice must be kept.
+    // ('sonnet-5.5-high'). It belongs to claude, so the user's choice must be kept.
     expect(resolveProviderModelPair([{ provider: 'claude', model: 'sonnet' }], PROVIDERS))
       .toEqual({ provider: 'claude', model: 'sonnet' });
   });
@@ -94,10 +94,10 @@ describe('resolveProviderModelPair', () => {
   it('falls through a model-only scope whose model no provider owns', () => {
     const scopes = [
       { provider: null, model: 'unknown-model' },
-      { provider: 'claude', model: 'sonnet-4.6' }
+      { provider: 'claude', model: 'sonnet-5.5-high' }
     ];
     expect(resolveProviderModelPair(scopes, PROVIDERS))
-      .toEqual({ provider: 'claude', model: 'sonnet-4.6' });
+      .toEqual({ provider: 'claude', model: 'sonnet-5.5-high' });
   });
 
   it('passes through an unknown provider without inventing a model', () => {

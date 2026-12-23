@@ -548,10 +548,10 @@ describe('resolveReviewConfig', () => {
     });
 
     it('honors a configured providers.claude.default_model on a provider-only pick', async () => {
-      applyConfigOverrides({ providers: { claude: { default_model: 'sonnet-5-xhigh' } } });
+      applyConfigOverrides({ providers: { claude: { default_model: 'sonnet-5.5-xhigh' } } });
 
       const result = await resolveReviewConfig(db, REPOSITORY, { provider: 'claude' }, {});
-      expect(result).toEqual({ type: 'single', provider: 'claude', model: 'sonnet-5-xhigh' });
+      expect(result).toEqual({ type: 'single', provider: 'claude', model: 'sonnet-5.5-xhigh' });
     });
 
     it('does not resurrect a disabled default: opus-5.5-high in disabled_models resolves another model', async () => {

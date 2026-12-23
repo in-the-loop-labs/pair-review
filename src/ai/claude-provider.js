@@ -26,17 +26,33 @@ const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
  * in the constructor's base args; individual models can override this via extra_args
  * (e.g., Haiku uses adaptive thinking for efficiency).
  *
- * Effort support by model (newest CLIs): Fable 5.2, Fable 5.1, Fable 5,
- * Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, and Haiku 5.5 support
- * low|medium|high|xhigh|max; Sonnet 4.6 supports low|medium|high|max (no xhigh);
- * Haiku 4.5 has no effort levels.
- * The CLI's own default effort for Fable 5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5
- * is `medium` (and a top-level `effortLevel` in user settings does not apply to
- * Opus 5.5 or later models), so their entries rely on the env var, which the CLI
- * treats as an explicit choice at the top of its effort precedence.
+ * Effort support by model (newest CLIs): Fable 5.2, Fable 5.1, Opus 5.6,
+ * Opus 5.5, Sonnet 5.6, Sonnet 5.5, and Haiku 5.5 support
+ * low|medium|high|xhigh|max; Haiku 4.5 has no effort levels.
+ * The CLI's own default effort for Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6,
+ * Sonnet 5.5, and Haiku 5.5 is `medium` (and a top-level `effortLevel` in user
+ * settings does not apply to Opus 5.5 or later models), so their entries rely on
+ * the env var, which the CLI treats as an explicit choice at the top of its
+ * effort precedence.
  *
- * Thinking cannot be turned off on Fable (every generation), Opus 5.5,
- * Sonnet 5.5, or Haiku 5.5, so those entries pin `--thinking adaptive`.
+ * Thinking cannot be turned off on Fable (every generation), Opus 5.6, Opus 5.5,
+ * Sonnet 5.6, Sonnet 5.5, or Haiku 5.5, so those entries pin `--thinking adaptive`.
+ *
+ * Opus 5.6 and Sonnet 5.6 need Claude Code 2.1.354 or later, and are off on
+ * Enterprise plans until an administrator enables them. Opus 5.6 also requires
+ * 30-day data retention unless the organization is eligible for zero data
+ * retention. The default, the first balanced entry, and the first fast entry
+ * therefore stay off 5.6: an inaccessible model would fail automatic analyses.
+ *
+ * The picker keeps the latest two versions of each model line. Dropped ids stay
+ * as `aliases` on the same line's next version at the same effort:
+ * opus-5-xhigh / -high -> opus-5.5-xhigh / -high; sonnet-5-xhigh / -high ->
+ * sonnet-5.5-xhigh / -high; sonnet-4.6 -> sonnet-5.5-high (it ran at its default
+ * effort, high); fable-5-xhigh / -high -> fable-5.1-xhigh / -high. To run a
+ * dropped model itself, define it under `providers.claude.models` with its raw
+ * CLI id (e.g. `claude-opus-5`), effort env, and thinking args. Naming the raw id
+ * alone is not enough: the browser replaces an unlisted model with the default,
+ * and the CLI gets no effort level and `--thinking enabled`.
  */
 const CLAUDE_MODELS = [
   // ── Thorough tier ───────────────────────────────────────────────────────
@@ -57,7 +73,7 @@ const CLAUDE_MODELS = [
   },
   {
     id: 'fable-5.2-high',
-    // The bare generation aliases ('fable' here, 'opus' on opus-5.5-high) track
+    // The bare generation aliases ('fable' here, 'opus' on opus-5.6-high) track
     // the newest generation at High: a config, council, or --model naming the
     // alias moves up a generation on each update without changing effort. Older
     // generations and the XHigh variants stay reachable by their explicit ids.
@@ -76,6 +92,7 @@ const CLAUDE_MODELS = [
   },
   {
     id: 'fable-5.1-xhigh',
+    aliases: ['fable-5-xhigh'],
     cli_model: 'claude-fable-5-1',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
     name: 'Fable 5.1 XHigh',
@@ -89,6 +106,7 @@ const CLAUDE_MODELS = [
   },
   {
     id: 'fable-5.1-high',
+    aliases: ['fable-5-high'],
     cli_model: 'claude-fable-5-1',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
     name: 'Fable 5.1 High',
@@ -100,42 +118,44 @@ const CLAUDE_MODELS = [
     extra_args: ['--thinking', 'adaptive']
   },
   {
-    id: 'fable-5-xhigh',
-    cli_model: 'claude-fable-5',
+    id: 'opus-5.6-xhigh',
+    cli_model: 'claude-opus-5-6',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-    name: 'Fable 5 XHigh',
+    name: 'Opus 5.6 XHigh',
     tier: 'thorough',
-    tagline: 'Older Fable',
-    description: 'Fable 5 (older Fable) with extra-high effort',
+    tagline: 'Newest Opus',
+    description: 'Opus 5.6 (newest) with extra-high effort — deepest thorough reviews. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'Extra-High Effort',
     badgeClass: 'badge-power',
-    // Adaptive-thinking-only, as with Fable 5.2 above.
+    // Adaptive-thinking-only: the API rejects an explicit "enabled".
     extra_args: ['--thinking', 'adaptive']
   },
   {
-    id: 'fable-5-high',
-    cli_model: 'claude-fable-5',
+    id: 'opus-5.6-high',
+    // Generation alias 'opus'; see fable-5.2-high above.
+    aliases: ['opus'],
+    cli_model: 'claude-opus-5-6',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-    name: 'Fable 5 High',
+    name: 'Opus 5.6 High',
     tier: 'thorough',
-    tagline: 'Older Fable',
-    description: 'Fable 5 with high effort — quicker than XHigh',
+    tagline: 'Newest Opus',
+    description: 'Opus 5.6 (newest) with high effort — quicker than XHigh. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'High Effort',
     badgeClass: 'badge-power',
     extra_args: ['--thinking', 'adaptive']
   },
   {
     id: 'opus-5.5-xhigh',
-    // The Opus 4.x entries were dropped; their ids resolve to the Opus 5.5 entry
-    // at the matching effort so saved configs, councils, and --model flags keep
-    // working.
-    aliases: ['opus-4.8-xhigh', 'opus-4.7-xhigh'],
+    // The Opus 4.x and Opus 5 entries were dropped; their ids resolve to the
+    // Opus 5.5 entry at the matching effort so saved configs, councils, and
+    // --model flags keep working.
+    aliases: ['opus-4.8-xhigh', 'opus-4.7-xhigh', 'opus-5-xhigh'],
     cli_model: 'claude-opus-5-5',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
     name: 'Opus 5.5 XHigh',
     tier: 'thorough',
-    tagline: 'Newest Opus',
-    description: 'Opus 5.5 (newest) with extra-high effort — deepest thorough reviews',
+    tagline: 'Previous Opus',
+    description: 'Opus 5.5 (previous Opus) with extra-high effort',
     badge: 'Extra-High Effort',
     badgeClass: 'badge-power',
     // Opus 5.5, like every Fable generation, is adaptive-thinking-only. Current
@@ -145,58 +165,40 @@ const CLAUDE_MODELS = [
   },
   {
     id: 'opus-5.5-high',
-    // Generation alias 'opus'; see fable-5.2-high above.
-    aliases: ['opus', 'opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5'],
+    // The default stays here rather than on opus-5.6-high (see the JSDoc above).
+    aliases: ['opus-4.8-high', 'opus-4.7-high', 'opus-4.6-high', 'opus-4.6-1m', 'opus-4.5', 'opus-5-high'],
     cli_model: 'claude-opus-5-5',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
     name: 'Opus 5.5 High',
     tier: 'thorough',
     tagline: 'Recommended Default',
-    description: 'Opus 5.5 (newest) with high effort — the recommended default for thorough reviews',
+    description: 'Opus 5.5 (previous Opus) with high effort — the recommended default for thorough reviews',
     badge: 'Recommended',
     badgeClass: 'badge-recommended',
     default: true,
     extra_args: ['--thinking', 'adaptive']
   },
-  {
-    id: 'opus-5-xhigh',
-    cli_model: 'claude-opus-5',
-    env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-    name: 'Opus 5 XHigh',
-    tier: 'thorough',
-    tagline: 'Previous Opus',
-    description: 'Opus 5 (previous Opus) with extra-high effort',
-    badge: 'Extra-High Effort',
-    badgeClass: 'badge-power'
-  },
-  {
-    id: 'opus-5-high',
-    cli_model: 'claude-opus-5',
-    env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-    name: 'Opus 5 High',
-    tier: 'thorough',
-    tagline: 'Previous Opus',
-    description: 'Opus 5 with high effort — quicker than XHigh',
-    badge: 'High Effort',
-    badgeClass: 'badge-power'
-  },
   // ── Balanced tier ───────────────────────────────────────────────────────
   {
+    // Sonnet 5.5 is listed ahead of 5.6 on purpose: the first balanced entry is
+    // the provider-switch and resolver fallback pick (see the JSDoc above).
     id: 'sonnet-5.5-xhigh',
+    aliases: ['sonnet-5-xhigh'],
     cli_model: 'claude-sonnet-5-5',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
     name: 'Sonnet 5.5 XHigh',
     tier: 'balanced',
     tagline: 'Best Balance',
-    description: 'Sonnet 5.5 (newest) with extra-high effort — recommended for most reviews',
+    description: 'Sonnet 5.5 (previous Sonnet) with extra-high effort — recommended for most reviews',
     badge: 'Recommended',
     badgeClass: 'badge-recommended',
-    // Thinking cannot be turned off on Sonnet 5.5 (unlike Sonnet 5), so pin
-    // adaptive as with Opus 5.5 and Fable.
+    // Thinking cannot be turned off on Sonnet 5.5, so pin adaptive as with
+    // Opus 5.5 and Fable.
     extra_args: ['--thinking', 'adaptive']
   },
   {
     id: 'sonnet-5.5-high',
+    aliases: ['sonnet-5-high', 'sonnet-4.6'],
     cli_model: 'claude-sonnet-5-5',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
     name: 'Sonnet 5.5 High',
@@ -208,26 +210,40 @@ const CLAUDE_MODELS = [
     extra_args: ['--thinking', 'adaptive']
   },
   {
-    id: 'sonnet-5-xhigh',
-    cli_model: 'claude-sonnet-5',
+    id: 'sonnet-5.6-xhigh',
+    cli_model: 'claude-sonnet-5-6',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' },
-    name: 'Sonnet 5 XHigh',
+    name: 'Sonnet 5.6 XHigh',
     tier: 'balanced',
-    tagline: 'Previous Sonnet',
-    description: 'Sonnet 5 (previous Sonnet) with extra-high effort',
+    tagline: 'Newest Sonnet',
+    description: 'Sonnet 5.6 (newest) with extra-high effort. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'Extra-High Effort',
-    badgeClass: 'badge-balanced'
+    badgeClass: 'badge-balanced',
+    extra_args: ['--thinking', 'adaptive']
   },
   {
-    id: 'sonnet-5-high',
-    cli_model: 'claude-sonnet-5',
+    id: 'sonnet-5.6-high',
+    cli_model: 'claude-sonnet-5-6',
     env: { CLAUDE_CODE_EFFORT_LEVEL: 'high' },
-    name: 'Sonnet 5 High',
+    name: 'Sonnet 5.6 High',
     tier: 'balanced',
-    tagline: 'Previous Sonnet',
-    description: 'Sonnet 5 with high effort — quicker than XHigh',
+    tagline: 'Newest Sonnet',
+    description: 'Sonnet 5.6 (newest) with high effort — quicker than XHigh. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'High Effort',
-    badgeClass: 'badge-balanced'
+    badgeClass: 'badge-balanced',
+    extra_args: ['--thinking', 'adaptive']
+  },
+  {
+    id: 'opus-5.6-medium',
+    cli_model: 'claude-opus-5-6',
+    env: { CLAUDE_CODE_EFFORT_LEVEL: 'medium' },
+    name: 'Opus 5.6 Medium',
+    tier: 'balanced',
+    tagline: 'Newest Opus',
+    description: 'Opus 5.6 (newest) with medium effort — strong everyday reviews. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
+    badge: 'Medium Effort',
+    badgeClass: 'badge-balanced',
+    extra_args: ['--thinking', 'adaptive']
   },
   {
     id: 'opus-5.5-medium',
@@ -241,16 +257,6 @@ const CLAUDE_MODELS = [
     badge: 'Medium Effort',
     badgeClass: 'badge-balanced',
     extra_args: ['--thinking', 'adaptive']
-  },
-  {
-    id: 'sonnet-4.6',
-    cli_model: 'claude-sonnet-4-6',
-    name: 'Sonnet 4.6',
-    tier: 'balanced',
-    tagline: 'Previous Gen',
-    description: 'Sonnet 4.6 — previous generation balanced model',
-    badge: 'Previous Gen',
-    badgeClass: 'badge-balanced'
   },
   // ── Fast tier ───────────────────────────────────────────────────────────
   {
@@ -283,8 +289,10 @@ const CLAUDE_MODELS = [
     extra_args: ['--thinking', 'adaptive']
   },
   {
-    // Kept after the Haiku entries: getFastTierModel() takes the first fast-tier
-    // entry for extraction and hunk summaries, which should stay on Haiku.
+    // Kept after the Haiku entries: getFastTierModel() takes the first enabled
+    // fast-tier entry for extraction and hunk summaries, which should stay on
+    // Haiku. Listed ahead of 5.6 on purpose: with both Haikus disabled, that work
+    // must land on a model every account can run (see the JSDoc above).
     id: 'opus-5.5-low',
     aliases: ['opus-4.6-low'],
     cli_model: 'claude-opus-5-5',
@@ -293,6 +301,18 @@ const CLAUDE_MODELS = [
     tier: 'fast',
     tagline: 'Quick Opus',
     description: 'Opus 5.5 with low effort — fast passes over simple changes',
+    badge: 'Low Effort',
+    badgeClass: 'badge-speed',
+    extra_args: ['--thinking', 'adaptive']
+  },
+  {
+    id: 'opus-5.6-low',
+    cli_model: 'claude-opus-5-6',
+    env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' },
+    name: 'Opus 5.6 Low',
+    tier: 'fast',
+    tagline: 'Newest Opus',
+    description: 'Opus 5.6 (newest) with low effort — fast passes over simple changes. Requires Claude Code 2.1.354 or later; Enterprise administrators must enable it.',
     badge: 'Low Effort',
     badgeClass: 'badge-speed',
     extra_args: ['--thinking', 'adaptive']
