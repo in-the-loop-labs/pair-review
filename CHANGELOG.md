@@ -1,5 +1,68 @@
 # Changelog
 
+## 5.6.5
+
+### Patch Changes
+
+- 3d67569: Fix the built-in Antigravity models failing with `invalid model selection ... is not recognized`. Antigravity renamed its display names (`Gemini 4 Neon (High)` is now `Gemini Neon (High)`), and pair-review passed those names to `agy --model`. It now passes the model ids (`gemini-4-neon-high`), which did not change.
+
+  Fix Antigravity reviews failing with `No input was received from standard input`. `agy` ignores standard input when it also gets `-p`, so the model never saw the review prompt. pair-review now sends everything on standard input, without `-p`. It also logs a warning when a prompt is over 182 KB, because `agy` can cut off the end of longer messages.
+
+  Gemini 3.8 Flash is now Enterprise only, so it leaves the picker. The Antigravity default changes from 3.8 Flash (High) to Hydrogen (High), which every plan can run, and Hydrogen (Low) is new. These ids are now aliases, so saved councils and configs keep running:
+
+  - `gemini-3.8-flash-high` and `gemini-3.5-flash-high` run `gemini-4-hydrogen-high`.
+  - `gemini-3.8-flash-medium` runs `gemini-4-hydrogen-medium`.
+  - `gemini-3.8-flash-low`, `gemini-3.8-flash`, `gemini-3.5-flash-low`, and `gemini-3.5-flash` run `gemini-4-hydrogen-low`.
+
+  If you pay per token, Hydrogen costs $1.50/$7.50 per 1M input/output tokens. 3.8 Flash costs $0.75/$3.75 through December 31, 2026, and the same as Hydrogen after that.
+
+  A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.antigravity.models` entry keyed by one of them now overrides the Hydrogen model it points to. If your config also has an entry for that Hydrogen model, the Hydrogen entry is used, and the other is ignored with a warning. This applies to every built-in provider: two `models` entries for the same model no longer list it twice. Providers you define with `type` keep every entry they list.
+
+  Enterprise users who want 3.8 Flash itself can define a custom model under `providers.antigravity.models`, with an `id` that is not one of the ids above. `tier` is required:
+
+  ```json
+  {
+    "id": "agy-3.8-flash-high",
+    "cli_model": "gemini-3.8-flash-high",
+    "tier": "thorough"
+  }
+  ```
+
+- 49d7d65: Add Claude Opus 5.6 (`opus-5.6-xhigh`, `-high`, `-medium`, `-low`) and Sonnet 5.6 (`sonnet-5.6-xhigh`, `-high`) to the Claude provider. They require Claude Code 2.1.354 or later, and Enterprise administrators must enable them. Opus 5.6 also requires 30-day data retention unless your organization is eligible for zero data retention.
+
+  The bare `opus` alias now runs Opus 5.6 High, so configs, councils, and `--model opus` naming it move to Opus 5.6 and its requirements. That includes a config file first created before Opus 5.5 became the default, which saved `"default_model": "opus"`. If you can't run Opus 5.6 yet, name `opus-5.5-high` instead. The recommended default is unchanged: Opus 5.5 High.
+
+  The Claude picker now keeps the latest two versions of each model line. These ids leave the picker and stay as aliases, so saved councils, configs, and the chat model remembered in your browser keep working:
+
+  - `opus-5-xhigh`/`-high` now run Opus 5.5 XHigh/High.
+  - `sonnet-5-xhigh`/`-high` now run Sonnet 5.5 XHigh/High.
+  - `sonnet-4.6` now runs Sonnet 5.5 High.
+  - `fable-5-xhigh`/`-high` now run Fable 5.1 XHigh/High.
+
+  A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.claude.models` entry keyed by one of them now overrides the newer model it points to, which can be the default, and also logs a warning.
+
+  To keep running an old model itself, define it under `providers.claude.models` with its raw CLI model id as the `id`. To use another `id`, one that is not a retired id above, set `cli_model` to the raw id. A model defined this way inherits nothing from the built-in ones, so set its effort and thinking too:
+
+  ```json
+  {
+    "id": "claude-fable-5",
+    "tier": "thorough",
+    "env": { "CLAUDE_CODE_EFFORT_LEVEL": "high" },
+    "extra_args": ["--thinking", "adaptive"]
+  }
+  ```
+
+- 7abfd3c: Add GPT-6.3 Astra (`gpt-6.3-astra-high`, `gpt-6.3-astra-xhigh`) as explicit thorough choices in the Codex provider. They require Codex CLI 0.177.3 or later, and Enterprise access depends on workspace administrator controls. GPT-6.2 Astra is relabeled as the previous generation. GPT-5.6 Sol High stays the recommended default.
+
+  The Codex picker now keeps the latest two generations of each model line. GPT-6 Sol and GPT-6 Astra leave the picker, and their ids stay as aliases, so saved councils and configs keep working:
+
+  - `gpt-6-sol-high`/`-xhigh` now run GPT-6.1 Sol. The Codex CLI floor is unchanged; Enterprise and Edu administrators must enable GPT-6.1 Sol.
+  - `gpt-6-astra-high`/`-xhigh` now run GPT-6.2 Astra, which needs Codex CLI 0.170.0 or later and Enterprise and Edu administrator enablement.
+
+  To keep running GPT-6 Sol or Astra itself, name the raw model id (`gpt-6-sol`, `gpt-6-astra`).
+
+- e5c5fc3: Fix the council progress window losing track of a reviewer whose saved model is an alias, such as `opus` or a retired id. That reviewer showed no live status and, if it failed, could be shown as complete. The analysis itself was not affected.
+
 ## 5.6.4
 
 ### Patch Changes
