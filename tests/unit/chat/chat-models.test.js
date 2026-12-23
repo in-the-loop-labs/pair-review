@@ -328,9 +328,9 @@ describe('chat-models', () => {
     });
 
     it('ignores cliName — only cli_model and the id are chat rungs', () => {
-      // `cliName` is antigravity's print-mode `--model` display string. Chat reaches
-      // agy over ACP, whose session model ids are the kebab ids, so the chat ladder is
-      // cli_model > id. Pinned so the rung is not reintroduced by accident.
+      // `cliName` is a print-mode `--model` string an antigravity config override may
+      // set. The chat ladder is cli_model > id. Pinned so the rung is not
+      // reintroduced by accident.
       applyProviderConfigOverrides({
         providers: { claude: { models: [{ id: 'named-model', tier: 'balanced', cliName: 'Fancy Name' }] } },
       });
@@ -340,13 +340,13 @@ describe('chat-models', () => {
     });
 
     it('resolves antigravity-acp models to the kebab ids agy acp accepts', () => {
-      // Built-in antigravity models carry `cliName`, not `cli_model`, so the ladder
-      // falls back to the canonical id — exactly the modelId `agy acp` lists.
+      // Built-in antigravity models carry no `cli_model`, so the ladder falls back
+      // to the canonical id — exactly the modelId `agy acp` lists.
       const { models, hasCatalog } = getChatModelCatalog('antigravity-acp');
       expect(hasCatalog).toBe(true);
       expect(models.map(m => m.id)).toEqual(builtIns('antigravity').map(m => m.id));
 
-      const model = firstWith('antigravity', m => typeof m.cliName === 'string' && !m.cli_model);
+      const model = firstWith('antigravity', m => !m.cli_model);
       expect(resolveChatModel('antigravity-acp', model.id)).toMatchObject({
         id: model.id,
         cliModel: model.id,

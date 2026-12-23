@@ -76,10 +76,12 @@ script auto-updates hourly).
 
 Each CLI has different model listing commands:
 - **Antigravity**: `agy models` lists what the *installed binary* knows (e.g.
-  `gemini-3.8-flash-high	Gemini 3.8 Flash (High)` — slug, tab, display name, as of
-  agy 1.5.7), which reflects the account's plan. Backend models can appear here
-  with no CLI changelog entry (Gemini 4 Hydrogen, 2026-11-12). agy **updates itself
-  silently on first use** (1.3.5 → 1.5.7 mid-run on 2026-11-12), so re-check
+  `gemini-4-neon-high	Gemini Neon (High)` — slug, tab, display name), which
+  reflects the account's plan. **Pass ids, never display labels**: labels get
+  renamed (on 2026-12-22 `Gemini 4 Neon (High)` was rejected as `not recognized`
+  because it had become `Gemini Neon (High)`; the ids did not change).
+  Backend models can appear here with no CLI changelog entry (Gemini 4 Hydrogen,
+  2026-11-12). agy **updates itself silently on first use** (1.3.5 → 1.5.7 mid-run on 2026-11-12), so re-check
   `agy --version` after your first real call, then compare against `agy changelog`.
   Probe an id directly:
   ```
@@ -87,23 +89,25 @@ Each CLI has different model listing commands:
   ```
   A valid id answers with the model name and exits 0. An unknown id exits 1 and prints
   the available-model listing (agy no longer falls back to its default silently). The
-  provider's clean ids (`gemini-3.8-flash-low`) work as `--model` values too.
+  provider's clean ids (`gemini-4-hydrogen-low`) are what built-ins pass.
+  This only proves the id. The provider sends its prompt on stdin without `-p`, because
+  agy ignores stdin when `-p` is given (1.6.2), so also pipe a prompt in:
+  `echo 'Reply with OK' | agy --model <id> --print-timeout 2m`.
   The model's reply never states its effort. To see which variant actually ran, add
   `--log-file <path>` and grep it for `model alias ... resolved to` or
   `Propagating selected model override ... label=`. Bare slugs resolve to the
   model's server-default effort, which varies by model: **Medium** for Argon
   (`gemini-4-argon` → `gemini-4-argon-medium`), **High** for Neon (`gemini-4-neon`
-  → `gemini-4-neon-high`, agy 1.5.12). Probe a bare slug before aliasing it onto an
-  entry. As of 1.5.7 bare display names
-  (`Gemini 4 Argon`) are rejected as `not recognized`. Every built-in `cliName` must
-  therefore carry an effort suffix (`Gemini 4 Argon (High)`).
+  → `gemini-4-neon-high`, agy 1.5.12; Google's docs gave Medium for Neon on
+  2026-12-22). Probe a bare slug before aliasing it onto an entry, and keep the
+  effort in every built-in id.
   A plan-gated model answers differently from an unknown one: on 2026-10-14 (agy
   1.3.5) `--model 'Gemini 4 Argon'` failed with `"Gemini 4 Argon" is unavailable:
   Gemini 4 Argon is currently available to Ultra plan subscribers`, while other
   forms failed with `is not recognized`. The "unavailable" message proves the id is
   real; keep such an entry even though our account cannot run it. agy also has `--effort`, but it is
   rejected (`--effort is not supported for model ...`) for display names and
-  plan-gated slugs, so built-ins keep effort in the `cliName`.
+  plan-gated slugs, so built-ins keep effort in the id.
 - **Codex**: No `--list-models` flag, but the CLI caches the backend catalog at
   `~/.codex/models_cache.json` (`models[]` with `slug`, `display_name`, `description`,
   `visibility` (`list`/`hide`), `supported_reasoning_levels[].effort`,
@@ -326,17 +330,19 @@ Opus 5, Sonnet 5, Fable 5 and Sonnet 4.6 entries were trimmed the same way
   and GPT-OSS models, reachable via config override only (Antigravity dropped Claude
   Opus/Sonnet 4.6 on 2026-11-18; agy 1.5.12 lists Claude Opus 5.5, Sonnet 5.5, and
   still `gpt-oss-120b-medium`). Gemini 3.1 Pro remains in agy for
-  Enterprise only. Gemini 4 Argon is gated to paid Google AI Pro / Ultra / eligible
-  Enterprise plans, and Gemini 4 Hydrogen (2026-11-12) is still rolling out to paid
-  plans, so neither is the default and neither leads a tier. Gemini 4 Neon
-  (2026-11-18, agy 1.5.12, $3/$15, no API free tier) is paid-plan only (Pro, Ultra,
-  Enterprise, paid `GEMINI_API_KEY`) and follows the same rule even though
-  Antigravity made it its own default; 3.8 Flash leads every tier. Gemini 4 Carbon
-  is offered only to Application Default Credentials (`AGY_ADC_AUTH`) and
-  `GEMINI_API_KEY` sign-ins and answers `not recognized` otherwise, so it is not
-  built in. The `gemini-pro-orchestrator-*` rows (a Neon/Argon/Carbon planner plus a
-  Hydrogen implementer at fixed effort) are an editing workflow, not a review
-  model; do not build them in.
+  Enterprise only. Built-ins pass their kebab `id` to `--model`, never a display
+  label: on 2026-12-22 the labels lost the "4" (`Gemini Neon (High)`) and every
+  label we passed failed. Availability by plan that day
+  (https://antigravity.google/docs/models): Hydrogen and Helium on every plan, Free
+  included; Neon and Carbon on paid Google AI Pro, Ultra, or Enterprise; Argon and
+  3.8 Flash on Enterprise only. Only a model every plan can run may be the default
+  or lead a tier, so Hydrogen does. The 3.8 and 3.5 Flash ids are its aliases, a
+  deliberate exception to step 5's same-line, same-price rule: Flash was the default
+  and the extraction model, so without them saved councils and configs would fail on
+  every plan but Enterprise. Keep them on the next update.
+  Neon ($3/$15) stays an explicit choice. Helium, Carbon, and the Orchestrator rows
+  (a planner plus implementer, an editing workflow, not a review model) are not
+  built in.
   agy 1.5.x also added `acp`, `--output-format json|stream-json`, and `--effort`.
   The review provider still drives agy as plain-text print mode; `agy acp` backs the
   `antigravity-acp` chat provider, which borrows this catalog and sends the kebab `id`
