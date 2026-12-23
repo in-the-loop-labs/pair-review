@@ -22,9 +22,9 @@ const {
 const logger = require('../../../src/utils/logger');
 
 /** Exactly the fields the picker is allowed to see. */
-const CATALOG_FIELDS = ['id', 'name', 'tier', 'tagline', 'badge', 'badgeClass', 'description'];
+const CATALOG_FIELDS = ['id', 'aliases', 'name', 'tier', 'tagline', 'badge', 'badgeClass', 'description'];
 /** Fields that must never cross into the catalog payload. */
-const CLI_FIELDS = ['cli_model', 'cliName', 'extra_args', 'env', 'aliases', 'supports_chat'];
+const CLI_FIELDS = ['cli_model', 'cliName', 'extra_args', 'env', 'supports_chat'];
 
 /**
  * Built-in models for a review provider, so expectations track the real catalog

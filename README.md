@@ -640,7 +640,7 @@ Create a Personal Access Token (PAT) with these scopes:
 
 pair-review integrates with AI providers via their CLI tools:
 
-- **Claude**: Uses Claude Code CLI
+- **Claude**: Uses Claude Code CLI. Opus 5.5 High (`opus-5.5-high`) is the recommended default. The bare `opus` alias runs Opus 5.6 High. Opus 5.6 and Sonnet 5.6 require Claude Code 2.1.354 or later, and Enterprise administrators must enable them; Opus 5.6 also requires 30-day data retention unless your organization is eligible for zero data retention.
 - **Antigravity**: Uses the Antigravity CLI (`agy`), the successor to the Gemini CLI. Install it with `curl -fsSL https://antigravity.google/cli/install.sh | bash` (macOS/Linux; it is not an npm package) — see the [Antigravity docs](https://antigravity.google/docs). For analysis it runs as an agentic reviewer in non-interactive print mode; chat uses `agy acp` (the `antigravity-acp` chat provider, agy 1.5 or later), and the chat model picker offers the same Antigravity models.
 - **Codex**: Uses Codex CLI. GPT-5.6 Sol High (`gpt-5.6-sol-high`) remains the recommended default during rollout. GPT-6.3 Astra High (`gpt-6.3-astra-high`) and XHigh (`gpt-6.3-astra-xhigh`) are the most capable explicit choices; they require Codex CLI 0.177.3 or later, and Enterprise access depends on workspace administrator controls. GPT-6.2 Sol High (`gpt-6.2-sol-high`) and XHigh (`gpt-6.2-sol-xhigh`), GPT-6.2 Astra High (`gpt-6.2-astra-high`) and XHigh (`gpt-6.2-astra-xhigh`), and GPT-6.1 Sol High (`gpt-6.1-sol-high`) and XHigh (`gpt-6.1-sol-xhigh`) are explicit choices for reviews and chat; Enterprise and Edu administrators must enable GPT-6.1 and GPT-6.2 access, and GPT-6.2 requires Codex CLI 0.170.0 or later. GPT-6.1 Terra XHigh (`gpt-6.1-terra-xhigh`) is an explicit balanced choice; Enterprise access depends on workspace administrator controls.
 - **GitHub Copilot**: Uses Copilot CLI
@@ -771,14 +771,14 @@ Use the provider-level `default_model` and `disabled_models` fields to tailor wh
 {
   "providers": {
     "claude": {
-      "default_model": "sonnet-4.6",
+      "default_model": "sonnet-5.5-high",
       "disabled_models": ["haiku", "fable-5.2-xhigh"]
     }
   }
 }
 ```
 
-- `disabled_models` removes those models from the picker. It matches canonical ids only (`opus-5.5-high`, not the `opus` alias). An alias entry is ignored with a warning, so hiding a retired id such as `opus-4.7-high` never hides the newer model it now redirects to. To find the built-in IDs for a provider, see the comments in `config.example.json` (e.g. Claude ships `opus-5.5-medium`, `sonnet-4.6`, `haiku`, …).
+- `disabled_models` removes those models from the picker. It matches canonical ids only (`opus-5.5-high`, not the `opus` alias). An alias entry is ignored with a warning, so hiding a retired id such as `opus-4.7-high` never hides the newer model it now redirects to. To find the built-in IDs for a provider, see the comments in `config.example.json` (e.g. Claude ships `opus-5.5-medium`, `sonnet-5.5-high`, `haiku`, …).
 - `default_model` selects which of the *remaining* models is the default. If it points at a model that is unknown or also disabled, the provider falls back to automatic selection (the model marked `default: true`, then the first `balanced`-tier model, then the first model).
 - Prefer `default_model` over the per-model `default: true` flag, which is deprecated. Setting `default_model` suppresses the deprecation warning.
 
@@ -874,7 +874,7 @@ Configure your preferred models in `providers.pi.models` — see [AI Provider Co
 
 [OMP (Oh My Pi)](https://github.com/can1357/oh-my-pi), a fork of Pi, is also available as a chat provider (`omp`) — it speaks the same RPC protocol through the `omp` CLI (`npm install -g @oh-my-pi/pi-coding-agent`) and uses whatever model your OMP configuration selects (set a chat model via `chat_providers.omp.model`; values are passed to `omp --model`, which fuzzy-matches). Unlike Pi chat, OMP chat does not load pair-review's task extension; subagent delegation uses OMP's built-in `task` tool instead.
 
-**Choosing a model:** The chat header includes a model picker, fed by the same per-provider model catalog used for AI review analysis (`providers.<id>.models` and `disabled_models` both apply; `default_model` does not — it is the *analysis* default, and chat's starting selection comes from `chat_providers.<id>.model` — see [AI Provider Configuration](#ai-provider-configuration)). The model is chosen before the first message is sent; once a conversation has messages, picking a different model opens a new tab (after a one-time "Start a new conversation?" dialog with a "Don't ask again" checkbox) rather than switching the model mid-conversation — pair-review keeps one model per chat by design. "Provider default" means the configured `chat_providers.<id>.model` if set, otherwise the CLI's own default. pair-review remembers the last model you picked for each provider in this browser and uses it as the starting model for new conversations (picking "Provider default" is remembered too). Effort variants like `opus-5-high` carry their effort env/flags into chat the same way they do for analysis.
+**Choosing a model:** The chat header includes a model picker, fed by the same per-provider model catalog used for AI review analysis (`providers.<id>.models` and `disabled_models` both apply; `default_model` does not — it is the *analysis* default, and chat's starting selection comes from `chat_providers.<id>.model` — see [AI Provider Configuration](#ai-provider-configuration)). The model is chosen before the first message is sent; once a conversation has messages, picking a different model opens a new tab (after a one-time "Start a new conversation?" dialog with a "Don't ask again" checkbox) rather than switching the model mid-conversation — pair-review keeps one model per chat by design. "Provider default" means the configured `chat_providers.<id>.model` if set, otherwise the CLI's own default. pair-review remembers the last model you picked for each provider in this browser and uses it as the starting model for new conversations (picking "Provider default" is remembered too). Effort variants like `opus-5.5-high` carry their effort env/flags into chat the same way they do for analysis.
 
 Two `chat_providers.<id>` keys control this: `model` sets the default model for that chat provider (a catalog id, alias, or raw CLI model string, passed through verbatim if it's not in the catalog), and `models_from` picks which review provider's catalog the picker uses. Built-in chat providers map automatically (`copilot-acp` → `copilot`, `opencode-acp` → `opencode`, `cursor-acp` → `cursor-agent`, `antigravity-acp` → `antigravity`; the rest map to their own id), and a config-defined chat provider falls back to its `type`.
 

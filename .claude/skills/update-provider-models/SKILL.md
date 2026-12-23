@@ -208,12 +208,12 @@ For each provider, update:
 4. Retired ids: remove the entry and list it in the JSDoc "Deprecated" line. Add an
    `aliases` entry pointing at a successor only when the successor is the same model
    line at the same price and effort (e.g. `gemini-3.5-flash-low` → `gemini-3.8-flash-low`,
-   `muse-spark-1.2-high` → `muse-spark-1.3-high`); never alias a dead id onto a
+   `muse-spark-1.2-high` → `muse-spark-1.3-high`; a "Two generations per line" trim,
+   below, needs only the same line and effort); never alias a dead id onto a
    different model family, an explicit unknown-model error is better than a silent swap.
-   For a same-line point release the provider decides: Claude (and other high-attention
-   providers) keeps the previous generation as explicit entries, because users hold
-   strong opinions between point releases and a council or config that names an
-   explicit id must keep the generation it was written against; lightly used providers
+   For a same-line point release the provider decides: Claude and Codex keep the
+   latest two versions of each line (see "Two generations per line" below), so a
+   council or config naming the previous version keeps it; lightly used providers
    such as Muse may replace the entries and alias the old ids onto the new generation
    in place. Bare generation aliases (Claude's `opus`, `fable`) are the exception to
    pinning: on each update, move every one to the newest generation's entry at its
@@ -254,12 +254,23 @@ default where it is.
 The counterpoint: a new model that is both newer and cheaper than the current
 default's model takes the default, on its `-high` variant, but only once every
 account the provider serves can run it. Opus 5.5 qualified ($4/$20 over Opus 5 at
-$5/$25): the demoted entries stay as the previous generation under their explicit ids.
-The bare generation aliases (`opus`, `fable`) are separate from the default: they
-move to the newest generation's High variant (step 5, item 4), not to the new
-default — though for Opus the two currently coincide (`opus-5.5-high`).
-GPT-6 Sol/Luna did not (2026-09-22): access was still rolling out and required
-Enterprise administrator enablement. The GPT-6.1 Sol update (2026-10-03) also
+$5/$25). The bare generation aliases (`opus`, `fable`) are separate from the
+default: they move to the newest generation's High variant (step 5, item 4), not to
+the default, so `opus` is `opus-5.6-high` while the default is `opus-5.5-high`.
+
+Opus 5.6 ($4/$20) and Sonnet 5.6 ($2/$10) were added on 2026-12-21 at their 5.5
+prices: 1M context, effort low to max (default medium), thinking cannot be turned
+off (pin `--thinking adaptive`), Claude Code 2.1.354 or later. On Enterprise plans
+both are off until an administrator enables them, and Opus 5.6 requires 30-day data
+retention unless the organization is eligible for zero data retention. So Claude
+keeps `opus-5.5-high` as the default, `sonnet-5.5-xhigh` as the first balanced
+entry, and `haiku-5.5-medium` as the first fast entry, with the Recommended badges
+on the first two. Move the default and first balanced entry to 5.6 once Enterprise
+no longer requires admin enablement, the data retention condition no longer
+excludes accounts, and Claude Code 2.1.354 is widely installed.
+
+GPT-6 Sol/Luna did not qualify for the default either (2026-09-22): access was
+still rolling out and required Enterprise administrator enablement. The GPT-6.1 Sol update (2026-10-03) also
 keeps the new model opt-in: Enterprise and Edu administrators must enable it,
 and selecting it locally does not grant access. See
 [workspace model availability](https://learn.chatgpt.com/docs/enterprise/workspace-model-availability).
@@ -288,17 +299,20 @@ above stands. Its price was not recorded when it was added (GPT-6.2 Astra is
 $8/$40); add it on the next run. GPT-5.5 was retired from Codex with ChatGPT
 sign-in on 2026-10-14 (API keys unaffected); its entries were removed on 2026-11-12.
 
-**Two generations per line.** Codex's picker keeps the latest two generations of
-each model line (Sol, Astra, Terra, Luna), plus GPT-5.6 Sol while it is the
-default. When a new generation lands, drop the line's oldest entries and add
-their ids as `aliases` on the matching effort of the next generation's entry,
-so saved councils and configs keep running. Name the access trade-off in the
-changeset: an alias runs the newer model under its access bar and Codex CLI
-floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
+**Two generations per line.** The Codex and Claude pickers keep the latest two
+generations of each model line (Sol, Astra, Terra, Luna; Opus, Sonnet, Fable,
+Haiku), plus GPT-5.6 Sol while it is Codex's default. When a new generation
+lands, drop the line's oldest entries and add their ids as `aliases` on the
+matching effort of the next generation's entry, so saved councils and configs keep
+running. The price may differ between the two (Opus 5 was $5/$25, Opus 5.5 is
+$4/$20). Name the access trade-off in the changeset: an alias runs the newer model
+under its access bar and CLI version floor. On 2026-12-21 GPT-6 Sol went to GPT-6.1 Sol (same CLI floor; admin
 enablement now in Enterprise and Edu) and GPT-6 Astra to GPT-6.2 Astra (adds
 the Codex CLI 0.170.0 floor and Enterprise and Edu admin enablement). Alias only
-within a line: a retired model whose successor is another line or price (the
-GPT-5.4 and GPT-5.5 retirements above) is never aliased.
+within a line: a retired model whose successor is another line (the GPT-5.4 and
+GPT-5.5 retirements above) is never aliased. On 2026-12-21 Claude's
+Opus 5, Sonnet 5, Fable 5 and Sonnet 4.6 entries were trimmed the same way
+(`sonnet-4.6` to `sonnet-5.5-high`, since it ran at its default effort, high).
 
 ## Notes
 

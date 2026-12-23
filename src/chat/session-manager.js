@@ -110,7 +110,7 @@ class ChatSessionManager extends EventEmitter {
     const selector = model || providerDef?.model || null;
 
     // Canonicalise BEFORE the INSERT. Both the request and `chat_providers.<id>.model`
-    // may name a model by alias (`opus` -> `opus-5.5-high`); storing the alias would
+    // may name a model by alias (`opus` -> `opus-5.6-high`); storing the alias would
     // leave the sessions list, the hook payload, and the picker's checkmark disagreeing
     // with the catalog. `resolution.id` is exactly what to store: the canonical id when
     // known, the raw selector for a passthrough (raw CLI strings are supported), and
@@ -740,8 +740,8 @@ class ChatSessionManager extends EventEmitter {
     }
 
     // Resume re-resolves the stored selector: a session created on a canonical catalog
-    // id (e.g. `opus-5-high`) must get its cli_model and effort env back after a restart,
-    // not `--model opus-5-high`, which the CLI would reject.
+    // id (e.g. `opus-5.5-high`) must get its cli_model and effort env back after a restart,
+    // not `--model opus-5.5-high`, which the CLI would reject.
     const { bridge, resolved } = this._createBridge(row.provider, {
       provider: row.provider,
       model: row.model,

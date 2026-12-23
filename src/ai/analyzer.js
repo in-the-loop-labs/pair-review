@@ -4241,8 +4241,8 @@ File-level suggestions should NOT have a line number. They apply to the entire f
       }
     }
 
-    // Fallback to claude/sonnet-4.6
-    return { provider: 'claude', model: 'sonnet-4.6', tier: 'balanced' };
+    // Fallback to claude/sonnet-5.5-high
+    return { provider: 'claude', model: 'sonnet-5.5-high', tier: 'balanced' };
   }
 
   /**
@@ -4262,8 +4262,8 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         tier: nativeVoice.tier || 'balanced'
       };
     }
-    // All-executable council: fall back to claude/sonnet-4.6
-    return { provider: 'claude', model: 'sonnet-4.6', tier: 'balanced' };
+    // All-executable council: fall back to claude/sonnet-5.5-high
+    return { provider: 'claude', model: 'sonnet-5.5-high', tier: 'balanced' };
   }
 
   /**

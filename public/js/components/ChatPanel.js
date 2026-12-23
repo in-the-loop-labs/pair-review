@@ -1464,6 +1464,8 @@ class ChatPanel {
    *
    * Validation rules:
    *   - provider has a catalog entry and it lists the id  → honour it
+   *   - it lists the id as an alias (an older generation
+   *     dropped from the picker)                          → its successor's id
    *   - provider has a catalog entry and it does NOT      → stale: forget it
    *   - no entry at all (catalog not loaded, or an unknown/unavailable
    *     provider)                                          → honour optimistically
@@ -1481,7 +1483,9 @@ class ChatPanel {
     const entry = this._getCatalogEntry(providerId);
     if (!entry) return raw;
     const models = Array.isArray(entry.models) ? entry.models : [];
-    if (models.some(m => m && m.id === raw)) return raw;
+    const resolve = (typeof window !== 'undefined' && window.canonicalModelId) || require('../utils/provider-model.js').canonicalModelId;
+    const canonical = resolve(models, raw);
+    if (canonical) return canonical;
     // The catalog answered and does not know this id (config change, provider
     // upgrade, disabled_models). Seeding it would spawn a session on a model
     // the CLI rejects.

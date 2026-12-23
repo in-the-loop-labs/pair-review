@@ -109,9 +109,9 @@ class AnalysisConfigModal {
           id: 'claude',
           name: 'Claude',
           models: [
-            { id: 'opus', name: 'Opus 4.6 High', tier: 'thorough', default: true }
+            { id: 'opus-5.5-high', name: 'Opus 5.5 High', tier: 'thorough', default: true }
           ],
-          defaultModel: 'opus'
+          defaultModel: 'opus-5.5-high'
         }
       };
       this.models = this.providers.claude.models;
