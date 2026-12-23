@@ -2404,7 +2404,10 @@ router.post('/api/local/:reviewId/analyses/council', async (req, res) => {
       runId,
       status: 'started',
       message: 'Council analysis started in background',
-      isCouncil: true
+      isCouncil: true,
+      // The progress window keys its rows on these model ids, so it needs the
+      // config that runs, not the dialog's copy with aliases resolved.
+      councilConfig
     });
   } catch (error) {
     logger.error('Error starting local council analysis:', error);
