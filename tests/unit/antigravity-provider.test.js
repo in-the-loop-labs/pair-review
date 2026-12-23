@@ -6,7 +6,8 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
  *
  * Key differences from the old Gemini adapter these tests lock in:
  *   - a fixed directive and the prompt go together on STDIN, with no `-p`;
- *   - output is PLAIN TEXT parsed via extractJSON (no stream-json / JSONL);
+ *   - analysis output is stream-json, whose `result` event carries the answer as
+ *     text parsed via extractJSON; extraction output is plain text;
  *   - execute() enables the agentic tool loop with
  *     `--dangerously-skip-permissions`; extraction does NOT.
  *
@@ -404,6 +405,7 @@ describe('AntigravityProvider', () => {
         agentic: true
       });
       expect(args).toContain('--dangerously-skip-permissions');
+      expect(args[args.indexOf('--output-format') + 1]).toBe('stream-json');
     });
 
     it('should NOT add --dangerously-skip-permissions when agentic:false (extraction)', () => {
@@ -414,6 +416,7 @@ describe('AntigravityProvider', () => {
         agentic: false
       });
       expect(args).not.toContain('--dangerously-skip-permissions');
+      expect(args).not.toContain('--output-format');
     });
 
     it('should default agentic to false when omitted', () => {
@@ -593,8 +596,75 @@ describe('AntigravityProvider', () => {
       child.emit('error', new Error('cleanup'));
     });
 
-    // agy emits PLAIN TEXT (no JSON mode), so extractJSON usually fails and the
-    // LLM-extraction fallback is the COMMON production path — its three
+    describe('stream-json output', () => {
+      const stepLine = (step_update) => `${JSON.stringify({ event: 'step_update', step_update })}\n`;
+      const resultLine = (result) => `${JSON.stringify({ event: 'result', result })}\n`;
+      const start = (options = {}) => {
+        const child = createMockChild();
+        mockSpawn.mockReturnValue(child);
+        return { child, promise: new AntigravityProvider().execute('prompt', options) };
+      };
+
+      it('reports progress during the run and resolves the answer of the result event', async () => {
+        const events = [];
+        const { child, promise } = start({ cwd: '/work', onStreamEvent: (event) => events.push(event) });
+        const [, args] = mockSpawn.mock.calls[0];
+        expect(args[args.indexOf('--output-format') + 1]).toBe('stream-json');
+
+        const toolLine = stepLine({
+          step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'view_file',
+          tool_info: { name: 'view_file', parameters: { AbsolutePath: '/work/src/a.js' } }
+        });
+        // A line can arrive in two chunks.
+        child.stdout.emit('data', Buffer.from(toolLine.slice(0, 40)));
+        expect(events).toEqual([]);
+        child.stdout.emit('data', Buffer.from(toolLine.slice(40)));
+        expect(events).toMatchObject([{ type: 'tool_use', text: 'view_file: src/a.js' }]);
+
+        const answer = '{"suggestions":[{"id":1,"description":"line\\nbreak"}]}';
+        child.stdout.emit('data', Buffer.from(stepLine({ step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: answer })));
+        child.stdout.emit('data', Buffer.from(resultLine({ status: 'SUCCESS', response: answer })));
+        child.emit('close', 0);
+
+        expect(await promise).toEqual({ suggestions: [{ id: 1, description: 'line\nbreak' }] });
+        expect(events.map((event) => event.type)).toEqual(['tool_use', 'assistant_text']);
+      });
+
+      it('joins the streamed fragments when no result event arrives', async () => {
+        const { child, promise } = start();
+        child.stdout.emit('data', Buffer.from(
+          stepLine({ step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: '{"sugges' }) +
+          stepLine({ step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: 'tions":[]}' })
+        ));
+        child.emit('close', 0);
+        expect(await promise).toEqual({ suggestions: [] });
+      });
+
+      it('gives the LLM fallback the answer text, not the event lines', async () => {
+        const spy = vi.spyOn(AntigravityProvider.prototype, 'extractJSONWithLLM')
+          .mockResolvedValue({ success: true, data: { suggestions: [] } });
+        try {
+          const { child, promise } = start();
+          child.stdout.emit('data', Buffer.from(resultLine({ status: 'SUCCESS', response: 'I found nothing.' })));
+          child.emit('close', 0);
+          await promise;
+          expect(spy.mock.calls[0][0]).toBe('I found nothing.');
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it('reports the error of the result event when a failed run leaves stderr empty', async () => {
+        const { child, promise } = start();
+        const assertion = expect(promise).rejects.toThrow(/exited with code 1: invalid model selection/);
+        child.stdout.emit('data', Buffer.from(resultLine({ status: 'ERROR', response: '', error: 'invalid model selection' })));
+        child.emit('close', 1);
+        await assertion;
+      });
+    });
+
+    // The answer is free text, so extractJSON can fail and the LLM-extraction
+    // fallback is a COMMON production path — its three
     // resolutions are the graceful-degradation contract analyzer.js relies on.
     describe('LLM-extraction fallback', () => {
       const PLAIN = 'agy says: I reviewed the code and found nothing. No JSON here at all.';
