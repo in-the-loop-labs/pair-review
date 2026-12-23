@@ -680,7 +680,9 @@ class LocalManager {
         window.councilProgressModal.setLocalMode(this.reviewId);
         window.councilProgressModal.show(
           result.analysisId,
-          config.isCouncil ? config.councilConfig : null,
+          // The config the server runs: the dialog resolves saved model aliases,
+          // and rows built from its copy would miss the server's updates.
+          config.isCouncil ? result.councilConfig : null,
           config.isCouncil ? config.councilName : null,
           {
             configType: config.isCouncil ? (config.configType || 'advanced') : 'single',

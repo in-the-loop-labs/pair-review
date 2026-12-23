@@ -275,6 +275,50 @@ describe('Repo default-council parity in plain Analyze routes', () => {
     });
   });
 
+  // ============ EXPLICIT COUNCIL ENDPOINT: CONFIG IN THE RESPONSE ============
+  // The progress window builds its rows from this config, so it must be the one
+  // the server runs, with a stored model alias left as is (#670).
+  describe('explicit council endpoint returns the config it runs', () => {
+    const voices = [{ provider: 'claude', model: 'opus', tier: 'thorough' }];
+    const stored = {
+      council: { voices, levels: { 1: true, 2: false, 3: false } },
+      advanced: { levels: { 1: { enabled: true, voices }, 2: { enabled: false, voices: [] }, 3: { enabled: false, voices: [] } } }
+    };
+
+    async function prUrl() {
+      await run(db, `INSERT INTO pr_metadata (pr_number, repository, title) VALUES (?, ?, ?)`,
+        [42, 'test-owner/test-repo', 'Test PR']);
+      return '/api/pr/test-owner/test-repo/42/analyses/council';
+    }
+
+    async function localUrl() {
+      const { lastID } = await run(db,
+        `INSERT INTO reviews (pr_number, repository, review_type, local_path, local_head_sha)
+         VALUES (NULL, 'local-repo', 'local', '/tmp/test-project', 'abc123')`);
+      return `/api/local/${lastID}/analyses/council`;
+    }
+
+    it.each([
+      ['PR', 'council', prUrl],
+      ['PR', 'advanced', prUrl],
+      ['Local', 'council', localUrl],
+      ['Local', 'advanced', localUrl]
+    ])('%s mode, %s council', async (_mode, configType, makeUrl) => {
+      await run(db, `INSERT INTO councils (id, name, type, config) VALUES (?, ?, ?, ?)`,
+        ['alias-council', 'Alias', configType, JSON.stringify(stored[configType])]);
+
+      const response = await request(server)
+        .post(await makeUrl())
+        .send({ councilId: 'alias-council', configType });
+
+      expect(response.status).toBe(200);
+      expect(launchSpy).toHaveBeenCalledTimes(1);
+      const launchedConfig = launchSpy.mock.calls[0][2];
+      expect(launchedConfig).toEqual(stored[configType]);
+      expect(response.body.councilConfig).toEqual(launchedConfig);
+    });
+  });
+
   // ============ CLI FLAG OVERRIDE vs IN-APP OVERRIDE (model field) ============
   // Two per-run channels reach the web Analyze routes through
   // resolveProviderModel(req): the --model CLI flag (threaded explicitly via
