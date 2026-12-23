@@ -225,6 +225,8 @@ const providerTestConfigs = {
         command,
         args,
         stdin: provider.getAnalysisInput(testPrompt),
+        // Judge the answer only: the event stream also holds tool output.
+        readOutput: (stdout) => provider.readAnalysisOutput(stdout).text,
         useShell: provider.useShell,
       };
     },
@@ -343,7 +345,7 @@ async function checkAvailability(providerId, testConfig) {
  */
 async function runTest(testConfig, timeout = 60000) {
   return new Promise((resolve, reject) => {
-    const { command, args, stdin, useShell, env: extraEnv } = testConfig;
+    const { command, args, stdin, useShell, env: extraEnv, readOutput } = testConfig;
 
     // Guard the provider contract: buildTestCommands must yield a spawnable
     // command string. Reject (do NOT resolve) — resolving a failure here would
@@ -403,7 +405,7 @@ async function runTest(testConfig, timeout = 60000) {
       resolve({
         success: code === 0,
         code,
-        stdout,
+        stdout: readOutput ? readOutput(stdout) : stdout,
         stderr,
       });
     });

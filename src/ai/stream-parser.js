@@ -689,42 +689,46 @@ const ANTIGRAVITY_DETAIL_KEYS = ['CommandLine', 'Query', 'AbsolutePath', 'Target
  */
 function createAntigravityLineParser() {
   let pendingText = '';
+  let textStep;
   const seenToolSteps = new Set();
 
   return function parseAntigravityLine(line, options = {}) {
-    let step;
     try {
       const event = JSON.parse(line);
       if (event?.event !== 'step_update') return null;
-      step = event.step_update;
+      const step = event.step_update;
+
+      if (step?.step_type === 'agent_response') {
+        if (step.step_index !== textStep) pendingText = '';
+        textStep = step.step_index;
+        if (typeof step.text_delta === 'string') pendingText += step.text_delta;
+        if (pendingText.length < 80 && step.state !== 'DONE') return null;
+        const text = truncateSnippet(pendingText);
+        pendingText = '';
+        return text ? { type: 'assistant_text', text, timestamp: Date.now() } : null;
+      }
+
+      if (step?.step_type === 'tool') {
+        if (step.step_index !== undefined) {
+          if (seenToolSteps.has(step.step_index)) return null;
+          seenToolSteps.add(step.step_index);
+        }
+        const toolName = step.tool_name || step.tool_info?.name || 'unknown';
+        const params = step.tool_info?.parameters || {};
+        const key = ANTIGRAVITY_DETAIL_KEYS.find(k => typeof params[k] === 'string' && params[k]);
+        const detail = key ? stripPathPrefix(params[key], options.cwd) : extractToolDetail(params, options.cwd);
+        return {
+          type: 'tool_use',
+          text: truncateSnippet(detail ? `${toolName}: ${detail}` : toolName),
+          timestamp: Date.now()
+        };
+      }
+
+      return null;
     } catch {
-      // Best-effort side channel: ignore non-JSON or malformed lines.
+      // Best-effort side channel: ignore malformed lines and unexpected field types.
       return null;
     }
-
-    if (step?.step_type === 'agent_response') {
-      if (typeof step.text_delta === 'string') pendingText += step.text_delta;
-      if (pendingText.length < 80 && step.state !== 'DONE') return null;
-      const text = truncateSnippet(pendingText);
-      pendingText = '';
-      return text ? { type: 'assistant_text', text, timestamp: Date.now() } : null;
-    }
-
-    if (step?.step_type === 'tool') {
-      if (seenToolSteps.has(step.step_index)) return null;
-      seenToolSteps.add(step.step_index);
-      const toolName = step.tool_name || step.tool_info?.name || 'unknown';
-      const params = step.tool_info?.parameters || {};
-      const key = ANTIGRAVITY_DETAIL_KEYS.find(k => typeof params[k] === 'string' && params[k]);
-      const detail = key ? stripPathPrefix(params[key], options.cwd) : extractToolDetail(params, options.cwd);
-      return {
-        type: 'tool_use',
-        text: truncateSnippet(detail ? `${toolName}: ${detail}` : toolName),
-        timestamp: Date.now()
-      };
-    }
-
-    return null;
   };
 }
 

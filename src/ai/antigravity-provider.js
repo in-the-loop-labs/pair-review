@@ -21,6 +21,10 @@
  *     1.1.8+): one JSON event per line, which feeds the live progress display.
  *     The closing `result` event carries the whole answer as text; we parse that
  *     with extractJSON() and fall back to the inherited LLM-extraction path.
+ *     Taken from https://antigravity.google/docs/cli/headless/, not from a run.
+ *     Known agy bug: events can stop while a backgrounded command still runs
+ *     (https://github.com/google-antigravity/antigravity-cli/issues/2541);
+ *     --print-timeout and the backstop in execute() end such a run.
  *   - PROMPT VIA STDIN, WITHOUT `-p`. `agy` ignores stdin when `-p` is given
  *     (verified on 1.6.2), so a directive on `-p` hides the real prompt. With
  *     piped stdin and no `-p` it runs in print mode on the stdin text. We
@@ -50,6 +54,7 @@
  */
 
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 const { spawn } = require('child_process');
 const { AIProvider, registerProvider, quoteShellArgs } = require('./provider');
 const logger = require('../utils/logger');
@@ -343,14 +348,17 @@ class AntigravityProvider extends AIProvider {
   /**
    * Read the answer out of an analysis run's stdout.
    * @param {string} stdout - stream-json events, one per line
-   * @returns {{text: string, error: string}} The `result` event's response and
-   *   error. Without a response, text is the streamed fragments joined; without
-   *   any events (`extra_args` can ask for another output format), stdout itself.
+   * @returns {{text: string, error: string}} `text` is the `result` event's
+   *   response. If a run that did not fail has none, it is the text of the last
+   *   response step (earlier steps are remarks between tool calls); without any
+   *   events (`extra_args` can ask for another output format), stdout itself.
+   *   `error` says why the run failed, and is empty when it did not.
    */
-  _readStreamOutput(stdout) {
+  readAnalysisOutput(stdout) {
     let sawEvent = false;
-    let streamed = '';
     let result = null;
+    let lastStep;
+    let lastText = '';
     for (const line of stdout.split('\n')) {
       let event;
       try {
@@ -360,15 +368,26 @@ class AntigravityProvider extends AIProvider {
       }
       if (typeof event?.event !== 'string') continue;
       sawEvent = true;
+      const step = event.step_update;
       if (event.event === 'result') {
         result = event.result;
-      } else if (event.step_update?.step_type === 'agent_response') {
-        streamed += event.step_update.text_delta || '';
+      } else if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') {
+        if (step.step_index === lastStep) {
+          lastText += step.text_delta;
+        } else if (step.text_delta.trim()) {
+          lastStep = step.step_index;
+          lastText = step.text_delta;
+        }
       }
     }
+    if (!sawEvent) return { text: stdout, error: '' };
+
+    const failed = Boolean(result?.error) || (typeof result?.status === 'string' && result.status !== 'SUCCESS');
+    const reason = typeof result?.error === 'string' ? result.error : JSON.stringify(result?.error);
+    const response = typeof result?.response === 'string' ? result.response : '';
     return {
-      text: sawEvent ? (result?.response || streamed) : stdout,
-      error: result?.error || ''
+      text: response || (failed ? '' : lastText),
+      error: failed ? (reason || `run ended with status ${result.status}`) : ''
     };
   }
 
@@ -457,8 +476,10 @@ class AntigravityProvider extends AIProvider {
         return onStreamEvent ? parseLine(line, parseOptions) : null;
       }, onStreamEvent, { cwd });
 
+      // A character can be split across chunks.
+      const decoder = new StringDecoder('utf8');
       agy.stdout.on('data', (data) => {
-        const chunk = data.toString();
+        const chunk = decoder.write(data);
         stdout += chunk;
         streamParser.feed(chunk);
       });
@@ -471,7 +492,7 @@ class AntigravityProvider extends AIProvider {
         if (settled) return;
 
         streamParser.flush();
-        const { text, error: runError } = this._readStreamOutput(stdout);
+        const { text, error: runError } = this.readAnalysisOutput(stdout);
 
         // BackgroundQueue-driven cancellation — see claude-provider for rationale.
         if (abortWiring.cancelled()) {
@@ -500,11 +521,18 @@ class AntigravityProvider extends AIProvider {
           // agy prints "Error: timeout waiting for response" here if the
           // agentic loop exceeded --print-timeout before producing an answer.
           logger.error(`${levelPrefix} Antigravity CLI exited with code ${code}`);
-          settle(reject, new Error(`${levelPrefix} Antigravity CLI exited with code ${code}: ${stderr.trim() || runError}`));
+          settle(reject, new Error(`${levelPrefix} Antigravity CLI exited with code ${code}: ${[stderr.trim(), runError].filter(Boolean).join('; ')}`));
           return;
         }
 
         logger.info(`${levelPrefix} Antigravity CLI completed: ${text.length} characters in the answer`);
+        if (runError) {
+          logger.warn(`${levelPrefix} Antigravity CLI reported an error: ${runError}`);
+        }
+        if (!text.trim()) {
+          settle(reject, new Error(`${levelPrefix} Antigravity CLI returned no answer${runError ? `: ${runError}` : ''}`));
+          return;
+        }
 
         const extracted = extractJSON(text, level, levelPrefix);
         if (extracted.success) {
@@ -516,6 +544,13 @@ class AntigravityProvider extends AIProvider {
             logger.info(`${levelPrefix} [response] ${count} suggestions in parsed response`);
           }
           settle(resolve, extracted.data);
+          return;
+        }
+
+        // An answer that parses is kept despite an error: before 1.5.13, agy could
+        // report ERROR for a run that succeeded on a retry. Anything else is a failure.
+        if (runError) {
+          settle(reject, new Error(`${levelPrefix} Antigravity CLI failed: ${runError}`));
           return;
         }
 

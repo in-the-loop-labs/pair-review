@@ -2510,6 +2510,11 @@ describe('createAntigravityLineParser', () => {
     expect(parse(tool(6, 'DONE', 'list_tasks', {}))).toMatchObject({ text: 'list_tasks' });
   });
 
+  it('never throws on a parameter of an unexpected type', () => {
+    const parse = createAntigravityLineParser();
+    expect(() => parse(tool(4, 'DONE', 'custom', { path: ['a'] }), { cwd: '/work' })).not.toThrow();
+  });
+
   it('ignores the other events and lines that are not events', () => {
     const parse = createAntigravityLineParser();
     for (const line of [
@@ -2518,6 +2523,7 @@ describe('createAntigravityLineParser', () => {
       step({ step_index: 9, state: 'DONE', step_type: 'checkpoint' }),
       '{"event":"result","result":{"status":"SUCCESS","response":"done"}}',
       '{"event":"step_update"}',
+      tool(7, 'DONE', { odd: true }, {}),
       'null',
       'not json'
     ]) {

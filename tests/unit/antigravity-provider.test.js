@@ -654,9 +654,56 @@ describe('AntigravityProvider', () => {
         }
       });
 
-      it('reports the error of the result event when a failed run leaves stderr empty', async () => {
+      it('uses only the last response step when no result event arrives', async () => {
         const { child, promise } = start();
-        const assertion = expect(promise).rejects.toThrow(/exited with code 1: invalid model selection/);
+        child.stdout.emit('data', Buffer.from(
+          stepLine({ step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: '```json\n{"example":true}\n```' }) +
+          stepLine({ step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '{"suggestions":[]}' })
+        ));
+        child.emit('close', 0);
+        expect(await promise).toEqual({ suggestions: [] });
+      });
+
+      it('keeps a character that is split across two chunks', async () => {
+        const { child, promise } = start();
+        const bytes = Buffer.from(resultLine({ status: 'SUCCESS', response: '{"summary":"é"}' }));
+        const cut = bytes.indexOf(Buffer.from('é')) + 1;
+        child.stdout.emit('data', bytes.subarray(0, cut));
+        child.stdout.emit('data', bytes.subarray(cut));
+        child.emit('close', 0);
+        expect(await promise).toEqual({ summary: 'é' });
+      });
+
+      it.each([
+        ['no answer', { status: 'ERROR', response: '', error: 'quota exceeded' }, /no answer: quota exceeded/],
+        ['an unparseable partial answer', { status: 'ERROR', response: 'I was about to', error: 'quota exceeded' }, /failed: quota exceeded/],
+        ['a status only', { status: 'INTERRUPTED', response: '' }, /no answer: run ended with status INTERRUPTED/],
+        ['a response that is not text', { status: 'SUCCESS', response: { odd: true } }, /returned no answer/]
+      ])('rejects with the reason, without LLM extraction, when a run exits 0 with %s', async (_name, result, message) => {
+        const spy = vi.spyOn(AntigravityProvider.prototype, 'extractJSONWithLLM');
+        try {
+          const { child, promise } = start();
+          const assertion = expect(promise).rejects.toThrow(message);
+          child.stdout.emit('data', Buffer.from(resultLine(result)));
+          child.emit('close', 0);
+          await assertion;
+          expect(spy).not.toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it('keeps a complete answer that agy reports with an error', async () => {
+        const { child, promise } = start();
+        child.stdout.emit('data', Buffer.from(resultLine({ status: 'ERROR', response: '{"suggestions":[]}', error: 'first attempt failed' })));
+        child.emit('close', 0);
+        expect(await promise).toEqual({ suggestions: [] });
+      });
+
+      it('reports stderr and the error of the result event when a run fails', async () => {
+        const { child, promise } = start();
+        const assertion = expect(promise).rejects.toThrow(/exited with code 1: a notice; invalid model selection/);
+        child.stderr.emit('data', Buffer.from('a notice\n'));
         child.stdout.emit('data', Buffer.from(resultLine({ status: 'ERROR', response: '', error: 'invalid model selection' })));
         child.emit('close', 1);
         await assertion;
@@ -905,7 +952,7 @@ describe('AntigravityProvider', () => {
 
     it('should return the merged env so the LLM fallback runs with the same environment as analysis', () => {
       // The base class spreads getExtractionConfig().env into the fallback
-      // spawn. Because agy emits plain text (no JSON mode), that fallback is the
+      // spawn. The answer is free text, so that fallback is a
       // COMMON path — dropping env here would silently run it unconfigured.
       const provider = new AntigravityProvider('gemini-3.8-flash-medium', {
         env: { PROVIDER_VAR: 'p' },
