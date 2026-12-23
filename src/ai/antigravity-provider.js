@@ -350,9 +350,9 @@ class AntigravityProvider extends AIProvider {
    * @param {string} stdout - stream-json events, one per line
    * @returns {{text: string, error: string}} `text` is the `result` event's
    *   response. If a run that did not fail has none, it is the text of the last
-   *   response step, even if blank (earlier steps are remarks between tool
-   *   calls, not an answer); without any events (`extra_args` can ask for
-   *   another output format), stdout itself.
+   *   response step, even if blank, and empty if a tool step follows it (text
+   *   before a tool call is a remark, not an answer); without any events
+   *   (`extra_args` can ask for another output format), stdout itself.
    *   `error` says why the run failed, and is empty when it did not.
    */
   readAnalysisOutput(stdout) {
@@ -376,6 +376,10 @@ class AntigravityProvider extends AIProvider {
         if (step.step_index !== lastStep) lastText = '';
         lastStep = step.step_index;
         if (typeof step.text_delta === 'string') lastText += step.text_delta;
+      } else if (step?.step_type === 'tool' && !(step.step_index < lastStep)) {
+        // Text written before a tool call is a remark, not the answer. A lower
+        // index is a late update of a tool step that started before the text.
+        lastText = '';
       }
     }
     if (!sawEvent) return { text: stdout, error: '' };

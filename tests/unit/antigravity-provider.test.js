@@ -676,6 +676,33 @@ describe('AntigravityProvider', () => {
         await assertion;
       });
 
+      it.each([
+        ['no result event', ''],
+        ['a SUCCESS result with an empty response', resultLine({ status: 'SUCCESS', response: '' })]
+      ])('rejects instead of using a remark made before a tool call, with %s', async (_name, ending) => {
+        const { child, promise } = start();
+        const assertion = expect(promise).rejects.toThrow(/returned no answer/);
+        child.stdout.emit('data', Buffer.from(
+          stepLine({ step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: '`handler() {}` is empty, next I will run the tests' }) +
+          stepLine({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command' }) +
+          ending
+        ));
+        child.emit('close', 0);
+        await assertion;
+      });
+
+      it('keeps the last answer when an earlier tool step or a checkpoint is reported after it', async () => {
+        const { child, promise } = start();
+        child.stdout.emit('data', Buffer.from(
+          stepLine({ step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command' }) +
+          stepLine({ step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '{"suggestions":[]}' }) +
+          stepLine({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command' }) +
+          stepLine({ step_index: 4, state: 'DONE', step_type: 'checkpoint' })
+        ));
+        child.emit('close', 0);
+        expect(await promise).toEqual({ suggestions: [] });
+      });
+
       it('keeps a character that is split across two chunks', async () => {
         const { child, promise } = start();
         const bytes = Buffer.from(resultLine({ status: 'SUCCESS', response: '{"summary":"é"}' }));
