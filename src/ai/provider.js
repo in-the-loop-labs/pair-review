@@ -788,6 +788,22 @@ function applyConfigOverrides(config) {
 
     const builtInModels = providerRegistry.get(providerId)?.getModels();
 
+    // Keep one entry per model. A config can name the same built-in by its id and
+    // by an alias (a catalog update can turn an id into an alias), which would list
+    // the model twice and run only the first entry. The canonical id wins, else the
+    // first entry.
+    if (processedModels && builtInModels) {
+      const canonicalId = id => builtInModels.find(bm => modelMatches(bm, id))?.id ?? id;
+      processedModels = processedModels.filter((cm, _index, all) => {
+        const id = canonicalId(cm.id);
+        const sameModel = all.filter(other => canonicalId(other.id) === id);
+        const kept = sameModel.find(other => other.id === id) || sameModel[0];
+        if (cm === kept) return true;
+        logger.warn(`Provider "${providerId}": ignoring models entry "${cm.id}", because entry "${kept.id}" also configures model "${id}". Remove one, or give it an id that is not an alias to define a separate model.`);
+        return false;
+      });
+    }
+
     // Canonicalize alias-keyed override ids to their built-in canonical id.
     // A config entry may key a model by a short alias (e.g. `opus` for the
     // canonical `opus-5.6-high`). mergeModels() already resolves aliases for the
@@ -1174,7 +1190,7 @@ async function testProviderAvailability(providerId, timeoutMs) {
  * model IDs (e.g. `gpt-5.4` before reasoning-effort variants were introduced)
  * still resolve their tier for historical analysis runs.
  * @param {string} providerId - Provider ID (e.g., 'claude', 'antigravity')
- * @param {string} modelId - Model ID (e.g., 'sonnet', 'gemini-3.8-flash-high')
+ * @param {string} modelId - Model ID (e.g., 'sonnet', 'gemini-4-hydrogen-high')
  * @returns {string|null} Tier name or null if provider or model not found
  */
 function getTierForModel(providerId, modelId) {

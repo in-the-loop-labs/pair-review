@@ -881,6 +881,35 @@ describe('Provider Configuration', () => {
       applyConfigOverrides({ providers: {} });
     });
 
+    it.each([
+      ['alias first', ['gemini-3.8-flash-high', 'gemini-4-hydrogen-high'], 'gemini-4-hydrogen-high', 'gemini-3.8-flash-high'],
+      ['canonical id first', ['gemini-4-hydrogen-high', 'gemini-3.8-flash-high'], 'gemini-4-hydrogen-high', 'gemini-3.8-flash-high'],
+      ['two aliases', ['gemini-3.5-flash-high', 'gemini-3.8-flash-high'], 'gemini-3.5-flash-high', 'gemini-3.8-flash-high']
+    ])('should keep one entry, with a warning, when two override the same built-in (%s)', (_name, ids, kept, dropped) => {
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        applyConfigOverrides({
+          providers: {
+            antigravity: { models: ids.map(id => ({ id, tier: 'thorough', cli_model: `cli-for-${id}` })) }
+          }
+        });
+        const { models } = getAllProvidersInfo().find(p => p.id === 'antigravity');
+        const cards = models.filter(m => m.id === 'gemini-4-hydrogen-high');
+        expect(cards.map(m => m.cli_model)).toEqual([`cli-for-${kept}`]);
+
+        // The runtime uses the same entry as the picker.
+        const { args } = createProvider('antigravity', 'gemini-4-hydrogen-high').getAnalysisSpawnConfig();
+        expect(args[args.indexOf('--model') + 1]).toBe(`cli-for-${kept}`);
+
+        const warnings = warnSpy.mock.calls.map(([msg]) => String(msg)).filter(msg => msg.includes('ignoring models entry'));
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain(`ignoring models entry "${dropped}", because entry "${kept}"`);
+      } finally {
+        warnSpy.mockRestore();
+        applyConfigOverrides({ providers: {} });
+      }
+    });
+
     it('should leave an override id with no built-in match unchanged (genuinely new model)', () => {
       applyConfigOverrides({
         providers: {
@@ -1039,6 +1068,24 @@ describe('Provider Configuration', () => {
       });
       expect(getProviderConfigOverrides('myalias').disabled_models).toEqual(['haiku']);
       expect(getProviderConfigOverrides('myalias').default_model).toBe('sonnet-5.5-high');
+    });
+
+    it('should run each listed model with its own settings when one id is an alias of the other', () => {
+      const ids = ['gemini-3.8-flash-high', 'gemini-4-hydrogen-high'];
+      applyConfigOverrides({
+        providers: {
+          'my-agy': {
+            type: 'antigravity',
+            models: ids.map(id => ({ id, tier: 'thorough', cli_model: `cli-for-${id}` }))
+          }
+        }
+      });
+      const { models } = getAllProvidersInfo().find(p => p.id === 'my-agy');
+      expect(models.map(m => m.id)).toEqual(ids);
+      for (const id of ids) {
+        const { args } = createProvider('my-agy', id).getAnalysisSpawnConfig();
+        expect(args[args.indexOf('--model') + 1]).toBe(`cli-for-${id}`);
+      }
     });
 
     it('should store config overrides for the aliased provider', () => {

@@ -6,24 +6,27 @@
  * the official successor to the Gemini CLI.
  *
  * ============================================================================
- * HOW THIS ADAPTER DRIVES `agy` (verified against agy 1.0.16; models re-verified against 1.5.12)
+ * HOW THIS ADAPTER DRIVES `agy` (verified against agy 1.6.3)
  * ============================================================================
- * The Antigravity CLI's non-interactive "print" mode (`agy -p`) IS a real
- * agentic loop — it reads files, searches the tree, and runs shell commands to
- * gather context, then prints a final answer. Verified empirically: given a
- * high-entropy random token written to a file (and NEVER shown in the prompt),
- * `agy -p` locates and reads that file and returns the exact token. So this is
- * a full agentic review harness, on par with what the Gemini adapter offered.
+ * The Antigravity CLI's non-interactive "print" mode (prompt piped on stdin, no
+ * `-p`) IS a real agentic loop — it reads files, searches the tree, and runs
+ * shell commands to gather context, then prints a final answer. Verified
+ * empirically: given a high-entropy random token written to a file (and NEVER
+ * shown in the prompt), it locates and reads that file and returns the exact
+ * token. So this is a full agentic review harness, on par with what the Gemini
+ * adapter offered.
  *
  * Practical consequences we design around:
- *   - PLAIN-TEXT OUTPUT. There is no JSON/stream output-format flag, so we
- *     parse the final text block with extractJSON() and fall back to the
- *     inherited LLM-extraction path.
- *   - PROMPT VIA STDIN. `agy` reads the prompt from BOTH the `-p` value and
- *     stdin. We put a small directive on `-p` and stream the (potentially
- *     large) analysis prompt over stdin. Delivering the whole prompt on argv
- *     would hit the per-argument length limit (E2BIG, ~128 KB on Linux) for
- *     large diffs, so stdin is the robust transport.
+ *   - PLAIN-TEXT OUTPUT. We use agy's default text output (not its newer
+ *     `--output-format`), so we parse the final text block with extractJSON()
+ *     and fall back to the inherited LLM-extraction path.
+ *   - PROMPT VIA STDIN, WITHOUT `-p`. `agy` ignores stdin when `-p` is given
+ *     (verified on 1.6.2), so a directive on `-p` hides the real prompt. With
+ *     piped stdin and no `-p` it runs in print mode on the stdin text. We
+ *     therefore send directive and prompt together over stdin. Argv is no
+ *     alternative: it hits the per-argument limit (E2BIG, ~128 KB on Linux).
+ *   - MESSAGE LIMIT. agy cuts the end off a message somewhere above 182 KB, on
+ *     stdin and on `-p` alike, and still exits 0. execute() logs a warning.
  *   - THE AGENTIC LOOP TAKES TIME. A single level commonly runs ~40-90s (tree
  *     search + file reads + reasoning). Short timeouts cut the loop off
  *     mid-flight and surface as "Error: timeout waiting for response"; we give
@@ -39,7 +42,7 @@
  *   - CHAT IS SEPARATE. Interactive chat runs `agy acp` (agy 1.5+) through the
  *     `antigravity-acp` chat provider (src/chat/chat-providers.js), which borrows
  *     this catalog for its model picker. ACP takes the kebab `id` as its session
- *     model id; `cliName` is only the print-mode `--model` display string.
+ *     model id, the same string print mode passes to `--model`.
  *
  * The JSON-extraction fallback (getExtractionConfig) does NOT enable tools or
  * skip permissions — it is a pure text->JSON reformat that needs no repo access.
@@ -57,12 +60,13 @@ const { wireAbortToChild, makeAbortError, killChildSafely } = require('./abort-s
 const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
 
 /**
- * Fixed directive passed via `-p`. The real work lives in the prompt streamed
- * over stdin; this frames the task, permits read-only agentic exploration of
- * the worktree, and constrains the output shape.
+ * Fixed directive sent ahead of the analysis prompt on stdin. It frames the
+ * task, permits read-only agentic exploration of the worktree, and constrains the
+ * output shape. Coming first, it also keeps agy from parsing a prompt that starts
+ * with `/` as a slash command.
  */
 const ANALYSIS_DIRECTIVE =
-  'Perform the code-review task described in the input provided on standard input. You are ' +
+  'Perform the code-review task described below. You are ' +
   'running non-interactively in the repository at the current working directory; you MAY use ' +
   'your tools (reading files, searching, and running git/shell commands) to gather the context ' +
   'the instructions call for. Follow the access and leave-no-trace rules stated in the task ' +
@@ -70,10 +74,9 @@ const ANALYSIS_DIRECTIVE =
   'example, a single JSON object when JSON is requested), with no extra commentary and no ' +
   'surrounding markdown code fences.';
 
-/** Directive for the LLM JSON-extraction fallback (base class supplies the text on stdin). */
-const EXTRACTION_DIRECTIVE =
-  'Read the input provided on standard input and return ONLY the raw JSON object it describes — ' +
-  'no explanation, no markdown, no code fences. Do not use any tools.';
+// Largest message seen to reach the model whole (agy 1.6.2: 182 KB does, 197 KB
+// loses its last 5.6 KB). The exact limit lies between, so warn from here.
+const MAX_MESSAGE_BYTES = 182000;
 
 // agy self-terminates print mode at --print-timeout; extraction is capped at
 // LLM_EXTRACTION_TIMEOUT_MS (300s) in the base class, so ask agy to give up
@@ -89,182 +92,115 @@ const TIMEOUT_BACKSTOP_GRACE_MS = 15000;
  * Antigravity model definitions with tier mappings.
  *
  * `id` is a clean, URL/attribute/config-safe slug used everywhere internally
- * (UI picker, config keys, disabled_models, query params). `cliName` is the
- * exact string the `agy --model` flag expects (as printed by `agy models`),
- * which contains spaces and parentheses and must never leak into ids.
+ * (UI picker, config keys, disabled_models, query params) and is also what
+ * built-ins pass to `agy --model`. Never pass a display label ("Neon (High)"):
+ * agy renames them ("Gemini 4 Neon" became "Gemini Neon") and then rejects the
+ * old string, while the ids stay. Each id carries its effort, because a bare
+ * slug runs at a server-chosen default.
  *
- * We curate the Gemini-family models here — Antigravity is the Gemini CLI's
- * successor and its native models are Gemini. Ordered thorough -> balanced ->
- * fast, matching the other providers' pickers. Every built-in passes an
- * effort-suffixed display name (`Gemini 4 Argon (High)`): as of agy 1.5.7 a
- * bare display name is "not recognized", and a bare slug resolves to the
- * server-default effort (Medium for Argon, High for Neon), so effort stays in
- * the `cliName`.
+ * Only Gemini models are built in, ordered thorough -> balanced -> fast.
+ * Provider-switch paths (AnalysisConfigModal.selectProvider, RepoSettingsPage)
+ * map the previous model's tier onto the first model of that tier here, and
+ * getFastTierModel() picks the first `tier: 'fast'` model for JSON extraction,
+ * so each tier must be LED by a model every plan can run. That is Gemini
+ * Hydrogen ($1.50/$7.50 per 1M tokens), with High as the default.
  *
- * Gemini 3.8 Flash at high effort stays the default: it is the strongest
- * Gemini every agy plan can run (DeepSWE v1.1 73.7, Terminal-Bench 2.1 89.4),
- * and its medium and low variants lead the balanced and fast tiers.
- * Provider-switch paths (AnalysisConfigModal.selectProvider,
- * RepoSettingsPage) map the previous model's tier onto the first model of
- * that tier here, and getFastTierModel() picks the first `tier: 'fast'` model
- * for JSON extraction, so each tier must be LED by a model every plan can run.
+ * Gemini Neon ($3/$15) needs a paid plan, so it is never the default or a tier
+ * leader. The bare `gemini-4-neon` id stays an alias of the High entry so saved
+ * selections do not change (agy 1.5.12 ran the bare slug at High; Google's docs
+ * now give Medium as its default).
  *
- * Gemini 4 Neon (GA 2026-11-18) is the mid-tier Gemini 4 model, adapted from
- * Carbon: "Carbon tackles your hardest, long-horizon projects and Hydrogen
- * handles fast everyday execution, Neon balances depth and efficiency."
- * Terminal-Bench 4.1 65.2 (Hydrogen 57.0, 3.8 Flash 18.2); default effort
- * High, with XHigh available. It is an explicit choice, not the default or a
- * tier leader: at $3/$15 per 1M tokens it costs four times 3.8 Flash and
- * twice Hydrogen, has no API free tier, and is rolling out to paid Google AI
- * Pro, Ultra, Gemini Enterprise, and `GEMINI_API_KEY` sign-ins only. agy
- * resolves the bare `gemini-4-neon` slug to High, so that id is an alias of
- * the High entry. Antigravity made Neon its own default for new conversations;
- * pair-review keeps 3.8 Flash because every plan can run it.
+ * Gemini Argon is Enterprise only. Its original id `gemini-4-argon` ran at High
+ * and stays an alias of that entry.
  *
- * Gemini 4 Hydrogen (GA 2026-11-12) is the everyday Gemini 4 model and 3.8
- * Flash's successor (Terminal-Bench 4.1 57.0 vs 18.2; xhigh is a new level).
- * It is an explicit choice, not the default: at $1.50/$7.50 per 1M tokens it
- * costs twice 3.8 Flash ($0.75/$3.75 through 2026-12-31), and Google is
- * rolling it out to paid Google AI Pro and Ultra subscribers first.
+ * Not built in: Gemini Helium, Gemini Carbon, and the Orchestrator
+ * entries (a planner plus implementer, built for editing code, not for a
+ * read-only review pass).
  *
- * Gemini 4 Argon (GA 2026-10-13, "efficient frontier") needs a paid Google AI
- * Pro, Ultra, or eligible Enterprise plan; it is never the default or a tier
- * leader. Its original id `gemini-4-argon` is kept as an alias of the High
- * entry: agy 1.3.5 accepted only the bare `Gemini 4 Argon` and ran it at
- * High, which is exactly what `gemini-4-argon-high` now runs.
+ * Gemini 3.8 Flash is now Enterprise only. Its ids, and the older 3.5 Flash
+ * ones, are aliases of Hydrogen at the same effort, so saved selections keep
+ * working. The 3.1 Pro ids are deliberately not aliased: the browser falls back
+ * to the provider default for them; headless, MCP, and saved-council runs pass
+ * the id through and agy fails with an unknown-model error.
  *
- * Gemini 4 Carbon (Ultra / Enterprise only) is not built in: agy offers it
- * only to Application Default Credentials (`AGY_ADC_AUTH`) and `GEMINI_API_KEY`
- * sign-ins, and a Google-account sign-in reports it as "not recognized". Reach
- * it via a `providers.antigravity.models` config override with `cli_model`.
- *
- * The Orchestrator entries (`gemini-pro-orchestrator-neon`, `-g1-pro` for
- * Argon, and Carbon) are not built in either: each pairs a planner with
- * Gemini 4 Hydrogen as the implementer at a fixed effort, a split built for
- * editing code, not for a read-only review pass.
- *
- * Deprecated: gemini-3.1-pro-high, gemini-3.1-pro-low (alias gemini-3.1-pro) —
- * agy no longer offers 3.1 Pro outside Enterprise ("not recognized as a known
- * model"). They are deliberately NOT aliased onto another model (3.8 Flash is
- * a different line; Argon is plan-gated). The browser resolvers fall back to
- * the provider default for a saved selection that is no longer in the catalog;
- * headless, MCP, and saved-council runs pass the id through and agy fails with
- * an unknown-model error. Retired 3.5 Flash ids are aliases of their 3.8 Flash
- * counterparts at the same effort, so saved selections keep working.
- *
- * `agy` also exposes Claude (Opus 5.5, Sonnet 5.5) and GPT-OSS models; those remain reachable via a
- * `providers.antigravity.models` config override but are intentionally left
- * out of the default picker to keep the cross-provider model-mismatch guard
- * and the UX unambiguous.
+ * `agy` also exposes Claude and GPT-OSS models. They, and any unlisted Gemini
+ * model, are reachable via a `providers.antigravity.models` config override
+ * with `cli_model`; they stay out of the picker to keep the cross-provider
+ * model-mismatch guard and the UX unambiguous.
  */
 const ANTIGRAVITY_MODELS = [
   {
-    id: 'gemini-3.8-flash-high',
-    cliName: 'Gemini 3.8 Flash (High)',
-    // Retired 3.5 Flash (High) id — see the note on gemini-3.8-flash-low.
-    aliases: ['gemini-3.5-flash-high'],
-    name: '3.8 Flash (High)',
+    id: 'gemini-4-hydrogen-high',
+    aliases: ['gemini-3.8-flash-high', 'gemini-3.5-flash-high'],
+    name: 'Hydrogen (High)',
     tier: 'thorough',
-    tagline: 'Frontier Review',
-    description: 'Gemini 3.8 Flash at high effort is the strongest Gemini available on every agy plan — DeepSWE v1.1 73.7, Terminal-Bench 2.1 89.4. "Flash" now means latency, not capability. Uses the thorough prompt set.',
+    tagline: 'Fast Deep Review',
+    description: 'Gemini Hydrogen at its default high effort, available on every agy plan. $1.50/$7.50 per 1M tokens. Uses the thorough prompt set.',
     badge: 'Recommended',
     badgeClass: 'badge-recommended',
     default: true
   },
   {
     id: 'gemini-4-neon-xhigh',
-    cliName: 'Gemini 4 Neon (XHigh)',
-    name: '4 Neon (XHigh)',
+    name: 'Neon (XHigh)',
     tier: 'thorough',
     tagline: 'Deepest Review — Paid Plan',
-    description: 'Gemini 4 Neon (Nov 2026), Google\'s mid-tier model adapted from Gemini 4 Carbon, at extra-high effort — Terminal-Bench 4.1 65.2 vs Hydrogen\'s 57.0. $3/$15 per 1M tokens, four times 3.8 Flash; rolling out to paid Google AI Pro, Ultra, and Gemini Enterprise plans and paid API keys. Uses the thorough prompt set.',
+    description: 'Gemini Neon (Nov 2026), Google\'s mid-tier model, at extra-high effort — Terminal-Bench 4.1 65.2 vs Hydrogen\'s 57.0. $3/$15 per 1M tokens, twice Hydrogen; needs a paid Google AI Pro, Ultra, or Enterprise plan, or a paid API key. Uses the thorough prompt set.',
     badge: 'Newest',
     badgeClass: 'badge-power'
   },
   {
     id: 'gemini-4-neon-high',
-    cliName: 'Gemini 4 Neon (High)',
-    // agy resolves the bare `gemini-4-neon` slug to High.
     aliases: ['gemini-4-neon'],
-    name: '4 Neon (High)',
+    name: 'Neon (High)',
     tier: 'thorough',
     tagline: 'Deep Review — Paid Plan',
-    description: 'Gemini 4 Neon at its default high effort, which balances depth and efficiency between Hydrogen and Carbon. $3/$15 per 1M tokens; rolling out to paid Google AI Pro, Ultra, and Gemini Enterprise plans and paid API keys. Uses the thorough prompt set.',
+    description: 'Gemini Neon at high effort, which balances depth and efficiency between Hydrogen and Carbon. $3/$15 per 1M tokens; needs a paid Google AI Pro, Ultra, or Enterprise plan, or a paid API key. Uses the thorough prompt set.',
     badge: 'Paid Plan',
     badgeClass: 'badge-power'
   },
   {
     id: 'gemini-4-hydrogen-xhigh',
-    cliName: 'Gemini 4 Hydrogen (XHigh)',
-    name: '4 Hydrogen (XHigh)',
+    name: 'Hydrogen (XHigh)',
     tier: 'thorough',
     tagline: 'Deepest Everyday Review',
-    description: 'Gemini 4 Hydrogen (Nov 2026), the 3.8 Flash successor, at its new extra-high effort — Terminal-Bench 4.1 57.0 vs 3.8 Flash\'s 18.2. $1.50/$7.50 per 1M tokens, twice 3.8 Flash; rolling out to paid Google AI Pro and Ultra plans first. Uses the thorough prompt set.',
+    description: 'Gemini Hydrogen (Nov 2026) at extra-high effort — Terminal-Bench 4.1 57.0. $1.50/$7.50 per 1M tokens; available on every agy plan. Uses the thorough prompt set.',
     badge: 'XHigh Effort',
     badgeClass: 'badge-power'
   },
   {
-    id: 'gemini-4-hydrogen-high',
-    cliName: 'Gemini 4 Hydrogen (High)',
-    name: '4 Hydrogen (High)',
-    tier: 'thorough',
-    tagline: 'Fast Deep Review',
-    description: 'Gemini 4 Hydrogen at its default high effort — Google reports it 2.5x faster than 3.8 Flash at high. $1.50/$7.50 per 1M tokens; rolling out to paid Google AI Pro and Ultra plans first. Uses the thorough prompt set.',
-    badge: 'High Effort',
-    badgeClass: 'badge-power'
-  },
-  {
     id: 'gemini-4-argon-high',
-    cliName: 'Gemini 4 Argon (High)',
-    // agy 1.3.5 accepted Argon only as the bare `Gemini 4 Argon`, which ran at
-    // High; agy 1.5.7 rejects that string, so the old id lands here.
     aliases: ['gemini-4-argon'],
-    name: '4 Argon (High)',
+    name: 'Argon (High)',
     tier: 'thorough',
-    tagline: 'Frontier — Paid Plan',
-    description: 'Gemini 4 Argon (Oct 2026), Google\'s efficient-frontier model, at high effort — DeepSWE v1.1 77.9. Requires a paid Google AI Pro, Ultra, or eligible Gemini Enterprise plan; on other plans agy refuses it. Uses the thorough prompt set.',
-    badge: 'Paid Plan',
+    tagline: 'Frontier — Enterprise',
+    description: 'Gemini Argon (Oct 2026), Google\'s efficient-frontier model, at high effort — DeepSWE v1.1 77.9. Available on Enterprise plans only; on other plans agy refuses it. Uses the thorough prompt set.',
+    badge: 'Enterprise Only',
     badgeClass: 'badge-power'
   },
   {
-    id: 'gemini-3.8-flash-medium',
-    cliName: 'Gemini 3.8 Flash (Medium)',
-    name: '3.8 Flash (Medium)',
+    id: 'gemini-4-hydrogen-medium',
+    aliases: ['gemini-3.8-flash-medium'],
+    name: 'Hydrogen (Medium)',
     tier: 'balanced',
     tagline: 'Standard Review',
-    description: 'Gemini 3.8 Flash at medium effort — a faster, cheaper middle ground for routine PRs',
+    description: 'Gemini Hydrogen at medium effort — a faster, lighter pass for routine PRs',
     badge: 'Balanced',
     badgeClass: 'badge-balanced'
   },
   {
-    id: 'gemini-4-hydrogen-medium',
-    cliName: 'Gemini 4 Hydrogen (Medium)',
-    name: '4 Hydrogen (Medium)',
-    tier: 'balanced',
-    tagline: 'Newer Standard Review',
-    description: 'Gemini 4 Hydrogen at medium effort — the newer model for routine PRs. $1.50/$7.50 per 1M tokens, twice 3.8 Flash; rolling out to paid Google AI Pro and Ultra plans first.',
-    badge: 'Medium Effort',
-    badgeClass: 'badge-balanced'
-  },
-  {
     id: 'gemini-4-neon-medium',
-    cliName: 'Gemini 4 Neon (Medium)',
-    name: '4 Neon (Medium)',
+    name: 'Neon (Medium)',
     tier: 'balanced',
     tagline: 'Deeper Standard Review',
-    description: 'Gemini 4 Neon at medium effort — more depth than Hydrogen for routine PRs. $3/$15 per 1M tokens, four times 3.8 Flash; rolling out to paid Google AI Pro, Ultra, and Gemini Enterprise plans and paid API keys.',
+    description: 'Gemini Neon at medium effort — more depth than Hydrogen for routine PRs. $3/$15 per 1M tokens, twice Hydrogen; needs a paid Google AI Pro, Ultra, or Enterprise plan, or a paid API key.',
     badge: 'Paid Plan',
     badgeClass: 'badge-balanced'
   },
   {
-    id: 'gemini-3.8-flash-low',
-    cliName: 'Gemini 3.8 Flash (Low)',
-    // The 3.5 Flash ids no longer exist on agy (`agy --model gemini-3.5-flash-low`
-    // exits 1 with an unknown-model listing). Saved councils/configs that still
-    // name them resolve to the same effort level on 3.8 Flash; without the
-    // aliases they would hit agy's exit-1 unknown-model failure.
-    aliases: ['gemini-3.8-flash', 'gemini-3.5-flash-low', 'gemini-3.5-flash'],
-    name: '3.8 Flash (Low)',
+    id: 'gemini-4-hydrogen-low',
+    aliases: ['gemini-3.8-flash-low', 'gemini-3.8-flash', 'gemini-3.5-flash-low', 'gemini-3.5-flash'],
+    name: 'Hydrogen (Low)',
     tier: 'fast',
     tagline: 'Rapid Sanity Check',
     description: 'Cheapest, fastest pass — quick scans and the JSON-extraction fallback model',
@@ -305,7 +241,7 @@ class AntigravityProvider extends AIProvider {
    * place. Consolidates the built-in and config-override lookups so the
    * constructor, _composeArgs(), and getExtractionConfig() resolve a model
    * identically. Mirrors claude-provider's _resolveModelConfig — the alternative
-   * is silent divergence where the same id picks up a cliName in one lookup but
+   * is silent divergence where the same id picks up a cli_model in one lookup but
    * drops its env/extra_args in another.
    *
    * @param {string} model - The requested model id or alias.
@@ -321,22 +257,24 @@ class AntigravityProvider extends AIProvider {
     );
 
     // A config override may target the built-in by any of its ids/aliases, or
-    // declare its own aliases; match on the union so no lookup diverges.
+    // declare its own aliases; match on the union so no lookup diverges. An exact
+    // id wins: a provider defined with `type` can list an id and its alias as two
+    // models, each with its own settings.
     const modelKeys = new Set([model, builtIn?.id, ...(builtIn?.aliases || [])].filter(Boolean));
-    const configModel = configOverrides.models?.find(
-      m => modelKeys.has(m.id) || (m.aliases || []).some(a => modelKeys.has(a))
-    );
+    const configModel = configOverrides.models?.find(m => m.id === model) ||
+      configOverrides.models?.find(
+        m => modelKeys.has(m.id) || (m.aliases || []).some(a => modelKeys.has(a))
+      );
 
     // Exact `agy --model` string. Config overrides honor the shared `cli_model`
     // contract used across providers (documented in config.example.json) and
-    // fall back to `cliName`; built-ins carry `cliName`. Raw id is the last
-    // resort. Note: agy no longer falls back to its default for an unknown
-    // name — as of agy 1.0.16 it exits 1 and prints the model listing, and
-    // the provider's clean ids (`gemini-3.8-flash-low`) are accepted verbatim.
+    // fall back to `cliName`. Built-ins pass their canonical id (never the
+    // requested alias), which agy accepts verbatim; an unknown id passes
+    // through, and agy exits 1 with its model listing.
     const cliModel =
       configModel?.cli_model ||
       configModel?.cliName ||
-      builtIn?.cliName ||
+      builtIn?.id ||
       model;
 
     // Merge order (lowest -> highest precedence): built-in, provider, per-model.
@@ -366,17 +304,15 @@ class AntigravityProvider extends AIProvider {
 
   /**
    * Build the argument list (before any shell wrapping) for a single agy print
-   * invocation. The heavy prompt travels over stdin; `directive` is the small
-   * fixed `-p` value.
+   * invocation. There is no `-p`: agy would then ignore the prompt on stdin.
    * @param {Object} opts
    * @param {string} opts.model - Model id
-   * @param {string} opts.directive - The `-p` directive
    * @param {number} opts.printTimeoutSecs - Value for --print-timeout
    * @param {boolean} [opts.agentic=false] - If true, pass --dangerously-skip-permissions
    *   so the tool loop runs unattended (analysis path). Extraction leaves it off.
    * @returns {string[]}
    */
-  _composeArgs({ model, directive, printTimeoutSecs, agentic = false }) {
+  _composeArgs({ model, printTimeoutSecs, agentic = false }) {
     const { cliModel, extraArgs } = this._resolveModelConfig(model);
     const baseArgs = ['--print-timeout', `${printTimeoutSecs}s`, '--model', cliModel];
     if (agentic) {
@@ -385,7 +321,6 @@ class AntigravityProvider extends AIProvider {
       // not block non-interactively. Blast radius is bounded by the worktree.
       baseArgs.push('--dangerously-skip-permissions');
     }
-    baseArgs.push('-p', directive);
     return [...baseArgs, ...extraArgs];
   }
 
@@ -426,11 +361,16 @@ class AntigravityProvider extends AIProvider {
       // timer below is only a backstop for a process that ignores its own timeout.
       const budgetMs = timeout || 600000;
       const printTimeoutSecs = Math.max(1, Math.ceil(budgetMs / 1000));
-      const composed = this._composeArgs({ model: this.model, directive: ANALYSIS_DIRECTIVE, printTimeoutSecs, agentic: true });
+      const composed = this._composeArgs({ model: this.model, printTimeoutSecs, agentic: true });
       const { command, args } = this._wrapCommand(composed);
 
       logger.info(`${levelPrefix} Executing Antigravity CLI...`);
-      logger.info(`${levelPrefix} Writing prompt: ${prompt.length} bytes`);
+      const input = this.getAnalysisInput(prompt);
+      const inputBytes = Buffer.byteLength(input);
+      logger.info(`${levelPrefix} Writing prompt: ${inputBytes} bytes`);
+      if (inputBytes > MAX_MESSAGE_BYTES) {
+        logger.warn(`${levelPrefix} Prompt is ${inputBytes} bytes; Antigravity CLI can cut off messages over ${MAX_MESSAGE_BYTES} bytes, so the end may not reach the model`);
+      }
 
       const agy = spawn(command, args, {
         cwd,
@@ -601,8 +541,8 @@ class AntigravityProvider extends AIProvider {
         logger.error(`${levelPrefix} stdin error: ${err.message}`);
       });
 
-      // Deliver the full prompt via stdin (avoids argv length limits on large diffs)
-      agy.stdin.write(prompt, (err) => {
+      // Deliver directive and prompt via stdin (avoids argv length limits)
+      agy.stdin.write(input, (err) => {
         if (err) {
           logger.error(`${levelPrefix} Failed to write prompt to stdin: ${err}`);
           // A failed spawn (ENOENT) EPIPEs stdin and lands here with a pidless
@@ -620,14 +560,13 @@ class AntigravityProvider extends AIProvider {
    * Exposed so out-of-band callers (e.g. the security verifier) can reproduce
    * the real analysis invocation — including the shell-wrapping branch and the
    * --dangerously-skip-permissions flag — without reaching into `_`-internals.
-   * The heavy prompt still travels over stdin; this covers argv only.
+   * This covers argv only; pass getAnalysisInput(prompt) on stdin.
    * @param {number} [printTimeoutSecs=60] - Value for --print-timeout.
    * @returns {{command: string, args: string[]}}
    */
   getAnalysisSpawnConfig(printTimeoutSecs = 60) {
     const composed = this._composeArgs({
       model: this.model,
-      directive: ANALYSIS_DIRECTIVE,
       printTimeoutSecs,
       agentic: true
     });
@@ -635,15 +574,23 @@ class AntigravityProvider extends AIProvider {
   }
 
   /**
+   * Build the text execute() sends on stdin for an analysis prompt.
+   * @param {string} prompt - The full analysis prompt
+   * @returns {string}
+   */
+  getAnalysisInput(prompt) {
+    return `${ANALYSIS_DIRECTIVE}\n\n${prompt}`;
+  }
+
+  /**
    * Get CLI configuration for LLM extraction. The base class writes the
-   * extraction prompt to stdin; we bake the extraction directive into `-p`.
+   * extraction prompt, which carries its own output instructions, to stdin.
    * @param {string} model - The model to use for extraction
    * @returns {Object} Configuration for spawning the extraction process
    */
   getExtractionConfig(model) {
     const args = this._composeArgs({
       model,
-      directive: EXTRACTION_DIRECTIVE,
       printTimeoutSecs: EXTRACTION_PRINT_TIMEOUT_SECS
     });
     const { command, args: wrappedArgs } = this._wrapCommand(args);

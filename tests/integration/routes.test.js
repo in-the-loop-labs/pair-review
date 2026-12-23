@@ -3887,7 +3887,7 @@ describe('Config Endpoints', () => {
 
       expect(response.body.default_provider).toBe('antigravity');
       expect(response.body.default_model).not.toBe('opus');
-      // antigravity's default model (gemini-3.8-flash-high) belongs to the provider
+      // antigravity's default model (gemini-4-hydrogen-high) belongs to the provider
       expect(response.body.default_model).toMatch(/^gemini-/);
     });
 

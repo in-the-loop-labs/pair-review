@@ -120,12 +120,12 @@ describe('LLM-based JSON extraction fallback', () => {
         expect(config.args).not.toContain('--dangerously-skip-permissions');
       });
 
-      it('should include the resolved cliName in args', () => {
+      it('should include the resolved model id in args', () => {
         const provider = new AntigravityProvider();
         const config = provider.getExtractionConfig('gemini-3.8-flash-low');
 
-        // The clean id resolves to the exact `agy --model` display string.
-        expect(config.args).toContain('Gemini 3.8 Flash (Low)');
+        // A retired alias resolves to the built-in's canonical id.
+        expect(config.args).toContain('gemini-4-hydrogen-low');
       });
     });
 
@@ -196,7 +196,7 @@ describe('LLM-based JSON extraction fallback', () => {
     it('all providers should define and resolve their fast-tier model', () => {
       const providers = [
         { Class: ClaudeProvider, expectedFast: 'haiku-5.5-medium' },
-        { Class: AntigravityProvider, expectedFast: 'gemini-3.8-flash-low' },
+        { Class: AntigravityProvider, expectedFast: 'gemini-4-hydrogen-low' },
         { Class: CodexProvider, expectedFast: 'gpt-5.6-luna-low' },
         { Class: CopilotProvider, expectedFast: 'claude-haiku-5.5' },
       ];

@@ -123,7 +123,7 @@ describe('AnalysisConfigModal.selectProvider tier mapping', () => {
     const thoroughClaude = ClaudeProvider.getModels().find(m => m.tier === 'thorough');
     const ctx = makeSwitchContext(catalogs(), thoroughClaude.id);
     AnalysisConfigModal.prototype.selectProvider.call(ctx, 'antigravity');
-    expect(ctx.selectedModel).toBe('gemini-3.8-flash-high');
+    expect(ctx.selectedModel).toBe('gemini-4-hydrogen-high');
   });
 
   it('prefers the default within the tier even when a non-default leads that tier', () => {
