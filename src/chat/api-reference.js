@@ -303,7 +303,7 @@ curl -s -X POST http://localhost:{{PORT}}/api/local/{{REVIEW_ID}}/analyses/counc
   }'
 \`\`\`
 
-**Response (both modes):** \`{ "analysisId": "uuid", "runId": "uuid", "status": "started", "message": "Council analysis started in background", "isCouncil": true }\`
+**Response (both modes):** \`{ "analysisId": "uuid", "runId": "uuid", "status": "started", "message": "Council analysis started in background", "isCouncil": true, "councilConfig": {...} }\`
 
 Required: either \`councilId\` (UUID of a saved council config) or \`councilConfig\` (inline config object).
 Optional: \`customInstructions\`, \`configType\` ("advanced" or "council").
