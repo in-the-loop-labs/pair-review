@@ -1070,6 +1070,24 @@ describe('Provider Configuration', () => {
       expect(getProviderConfigOverrides('myalias').default_model).toBe('sonnet-5.5-high');
     });
 
+    it('should run each listed model with its own settings when one id is an alias of the other', () => {
+      const ids = ['gemini-3.8-flash-high', 'gemini-4-hydrogen-high'];
+      applyConfigOverrides({
+        providers: {
+          'my-agy': {
+            type: 'antigravity',
+            models: ids.map(id => ({ id, tier: 'thorough', cli_model: `cli-for-${id}` }))
+          }
+        }
+      });
+      const { models } = getAllProvidersInfo().find(p => p.id === 'my-agy');
+      expect(models.map(m => m.id)).toEqual(ids);
+      for (const id of ids) {
+        const { args } = createProvider('my-agy', id).getAnalysisSpawnConfig();
+        expect(args[args.indexOf('--model') + 1]).toBe(`cli-for-${id}`);
+      }
+    });
+
     it('should store config overrides for the aliased provider', () => {
       applyConfigOverrides({
         providers: {

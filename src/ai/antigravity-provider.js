@@ -257,11 +257,14 @@ class AntigravityProvider extends AIProvider {
     );
 
     // A config override may target the built-in by any of its ids/aliases, or
-    // declare its own aliases; match on the union so no lookup diverges.
+    // declare its own aliases; match on the union so no lookup diverges. An exact
+    // id wins: a provider defined with `type` can list an id and its alias as two
+    // models, each with its own settings.
     const modelKeys = new Set([model, builtIn?.id, ...(builtIn?.aliases || [])].filter(Boolean));
-    const configModel = configOverrides.models?.find(
-      m => modelKeys.has(m.id) || (m.aliases || []).some(a => modelKeys.has(a))
-    );
+    const configModel = configOverrides.models?.find(m => m.id === model) ||
+      configOverrides.models?.find(
+        m => modelKeys.has(m.id) || (m.aliases || []).some(a => modelKeys.has(a))
+      );
 
     // Exact `agy --model` string. Config overrides honor the shared `cli_model`
     // contract used across providers (documented in config.example.json) and

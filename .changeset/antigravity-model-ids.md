@@ -14,7 +14,7 @@ Gemini 3.8 Flash is now Enterprise only, so it leaves the picker. The Antigravit
 
 If you pay per token, Hydrogen costs $1.50/$7.50 per 1M input/output tokens. 3.8 Flash costs $0.75/$3.75 through December 31, 2026, and the same as Hydrogen after that.
 
-A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.antigravity.models` entry keyed by one of them now overrides the Hydrogen model it points to. If your config also has an entry for that Hydrogen model, the Hydrogen entry is used, and the other is ignored with a warning. This applies to every provider: two `models` entries for the same model no longer list it twice.
+A `disabled_models` entry naming one of these ids no longer hides anything and logs a warning. A `providers.antigravity.models` entry keyed by one of them now overrides the Hydrogen model it points to. If your config also has an entry for that Hydrogen model, the Hydrogen entry is used, and the other is ignored with a warning. This applies to every built-in provider: two `models` entries for the same model no longer list it twice. Providers you define with `type` keep every entry they list.
 
 Enterprise users who want 3.8 Flash itself can define a custom model under `providers.antigravity.models`, with an `id` that is not one of the ids above. `tier` is required:
 
