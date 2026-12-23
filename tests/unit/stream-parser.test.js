@@ -2510,9 +2510,22 @@ describe('createAntigravityLineParser', () => {
     expect(parse(tool(6, 'DONE', 'list_tasks', {}))).toMatchObject({ text: 'list_tasks' });
   });
 
-  it('never throws on a parameter of an unexpected type', () => {
+  it('shows only the tool name when a parameter has an unexpected type', () => {
     const parse = createAntigravityLineParser();
-    expect(() => parse(tool(4, 'DONE', 'custom', { path: ['a'] }), { cwd: '/work' })).not.toThrow();
+    expect(parse(tool(4, 'DONE', 'custom', { path: ['a'] }), { cwd: '/work' })).toMatchObject({ text: 'custom' });
+  });
+
+  it('does not carry unfinished text into the next step', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(response('ACTIVE', 'unfinished'))).toBeNull();
+    expect(parse(step({ step_index: 5, state: 'DONE', step_type: 'agent_response', text_delta: 'next' })))
+      .toMatchObject({ text: 'next' });
+  });
+
+  it('shows every tool step that has no index', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(tool(undefined, 'DONE', 'first', {}))).toMatchObject({ text: 'first' });
+    expect(parse(tool(undefined, 'DONE', 'second', {}))).toMatchObject({ text: 'second' });
   });
 
   it('ignores the other events and lines that are not events', () => {

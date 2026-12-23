@@ -664,6 +664,18 @@ describe('AntigravityProvider', () => {
         expect(await promise).toEqual({ suggestions: [] });
       });
 
+      it('rejects instead of using an earlier remark when the last response step is blank', async () => {
+        const { child, promise } = start();
+        const assertion = expect(promise).rejects.toThrow(/returned no answer/);
+        child.stdout.emit('data', Buffer.from(
+          stepLine({ step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: '{"example":true}' }) +
+          stepLine({ step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '\n' }) +
+          resultLine({ status: 'SUCCESS', response: '' })
+        ));
+        child.emit('close', 0);
+        await assertion;
+      });
+
       it('keeps a character that is split across two chunks', async () => {
         const { child, promise } = start();
         const bytes = Buffer.from(resultLine({ status: 'SUCCESS', response: '{"summary":"é"}' }));
@@ -677,6 +689,8 @@ describe('AntigravityProvider', () => {
       it.each([
         ['no answer', { status: 'ERROR', response: '', error: 'quota exceeded' }, /no answer: quota exceeded/],
         ['an unparseable partial answer', { status: 'ERROR', response: 'I was about to', error: 'quota exceeded' }, /failed: quota exceeded/],
+        ['a partial answer with braces in it', { status: 'ERROR', response: 'handler() {} is empty, next I will', error: 'quota exceeded' }, /failed: quota exceeded/],
+        ['a bare JSON value', { status: 'ERROR', response: '42', error: 'quota exceeded' }, /failed: quota exceeded/],
         ['a status only', { status: 'INTERRUPTED', response: '' }, /no answer: run ended with status INTERRUPTED/],
         ['a response that is not text', { status: 'SUCCESS', response: { odd: true } }, /returned no answer/]
       ])('rejects with the reason, without LLM extraction, when a run exits 0 with %s', async (_name, result, message) => {
@@ -693,9 +707,9 @@ describe('AntigravityProvider', () => {
         }
       });
 
-      it('keeps a complete answer that agy reports with an error', async () => {
+      it.each(['{"suggestions":[]}', '```json\n{"suggestions":[]}\n```\n'])('keeps a complete answer that agy reports with an error: %j', async (response) => {
         const { child, promise } = start();
-        child.stdout.emit('data', Buffer.from(resultLine({ status: 'ERROR', response: '{"suggestions":[]}', error: 'first attempt failed' })));
+        child.stdout.emit('data', Buffer.from(resultLine({ status: 'ERROR', response, error: 'first attempt failed' })));
         child.emit('close', 0);
         expect(await promise).toEqual({ suggestions: [] });
       });

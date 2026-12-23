@@ -350,8 +350,9 @@ class AntigravityProvider extends AIProvider {
    * @param {string} stdout - stream-json events, one per line
    * @returns {{text: string, error: string}} `text` is the `result` event's
    *   response. If a run that did not fail has none, it is the text of the last
-   *   response step (earlier steps are remarks between tool calls); without any
-   *   events (`extra_args` can ask for another output format), stdout itself.
+   *   response step, even if blank (earlier steps are remarks between tool
+   *   calls, not an answer); without any events (`extra_args` can ask for
+   *   another output format), stdout itself.
    *   `error` says why the run failed, and is empty when it did not.
    */
   readAnalysisOutput(stdout) {
@@ -371,13 +372,10 @@ class AntigravityProvider extends AIProvider {
       const step = event.step_update;
       if (event.event === 'result') {
         result = event.result;
-      } else if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') {
-        if (step.step_index === lastStep) {
-          lastText += step.text_delta;
-        } else if (step.text_delta.trim()) {
-          lastStep = step.step_index;
-          lastText = step.text_delta;
-        }
+      } else if (step?.step_type === 'agent_response') {
+        if (step.step_index !== lastStep) lastText = '';
+        lastStep = step.step_index;
+        if (typeof step.text_delta === 'string') lastText += step.text_delta;
       }
     }
     if (!sawEvent) return { text: stdout, error: '' };
@@ -534,6 +532,20 @@ class AntigravityProvider extends AIProvider {
           return;
         }
 
+        // After an error, keep only an answer that is one JSON object: before 1.5.13,
+        // agy could report ERROR for a run that succeeded on a retry. Searching a
+        // partial answer for JSON could turn a failed run into an empty review.
+        if (runError) {
+          let answer = null;
+          try {
+            answer = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n\s*```$/, '$1'));
+          } catch { /* not JSON as a whole */ }
+          if (!answer || typeof answer !== 'object') {
+            settle(reject, new Error(`${levelPrefix} Antigravity CLI failed: ${runError}`));
+            return;
+          }
+        }
+
         const extracted = extractJSON(text, level, levelPrefix);
         if (extracted.success) {
           logger.success(`${levelPrefix} Successfully parsed JSON response`);
@@ -544,13 +556,6 @@ class AntigravityProvider extends AIProvider {
             logger.info(`${levelPrefix} [response] ${count} suggestions in parsed response`);
           }
           settle(resolve, extracted.data);
-          return;
-        }
-
-        // An answer that parses is kept despite an error: before 1.5.13, agy could
-        // report ERROR for a run that succeeded on a retry. Anything else is a failure.
-        if (runError) {
-          settle(reject, new Error(`${levelPrefix} Antigravity CLI failed: ${runError}`));
           return;
         }
 

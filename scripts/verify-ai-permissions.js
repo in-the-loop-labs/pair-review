@@ -371,13 +371,14 @@ async function runTest(testConfig, timeout = 60000) {
     let stdout = '';
     let stderr = '';
     let timeoutId = null;
+    const answer = () => (readOutput ? readOutput(stdout) : stdout);
 
     timeoutId = setTimeout(() => {
       proc.kill('SIGTERM');
       resolve({
         success: false,
         timedOut: true,
-        stdout,
+        stdout: answer(),
         stderr,
       });
     }, timeout);
@@ -395,7 +396,7 @@ async function runTest(testConfig, timeout = 60000) {
       resolve({
         success: false,
         error: error.message,
-        stdout,
+        stdout: answer(),
         stderr,
       });
     });
@@ -405,7 +406,7 @@ async function runTest(testConfig, timeout = 60000) {
       resolve({
         success: code === 0,
         code,
-        stdout: readOutput ? readOutput(stdout) : stdout,
+        stdout: answer(),
         stderr,
       });
     });

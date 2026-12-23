@@ -716,7 +716,8 @@ function createAntigravityLineParser() {
         const toolName = step.tool_name || step.tool_info?.name || 'unknown';
         const params = step.tool_info?.parameters || {};
         const key = ANTIGRAVITY_DETAIL_KEYS.find(k => typeof params[k] === 'string' && params[k]);
-        const detail = key ? stripPathPrefix(params[key], options.cwd) : extractToolDetail(params, options.cwd);
+        const value = key ? params[key] : extractToolDetail(params);
+        const detail = typeof value === 'string' ? stripPathPrefix(value, options.cwd) : '';
         return {
           type: 'tool_use',
           text: truncateSnippet(detail ? `${toolName}: ${detail}` : toolName),
