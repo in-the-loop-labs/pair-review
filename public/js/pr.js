@@ -984,14 +984,10 @@ class PRManager {
   async _rerenderAllOverlays({ analysisRunId, syncExternal = false } = {}) {
     await this.loadUserComments();
     await this.loadAISuggestions(null, analysisRunId);
-    // External sources require a real pull request: nothing to re-anchor in
-    // local mode, whose re-render paths (whitespace, refresh, scope) share
-    // this helper. Same guard as _loadExternalComments.
-    if (typeof window !== 'undefined' && window.PAIR_REVIEW_LOCAL_MODE) return;
-    // Skip external-comment re-rendering entirely when the feature is off.
-    // The manager is never populated with rows in that case, so there's
-    // nothing to re-anchor.
-    if (!this._externalCommentsEnabled()) return;
+    // Skip external-comment re-rendering entirely when the feature is off or
+    // a local review has no PR. The manager is never populated with rows in
+    // that case, so there's nothing to re-anchor.
+    if (!this._hasExternalComments()) return;
     try {
       if (typeof window !== 'undefined' && window.externalCommentManager) {
         if (this.currentPR && this.currentPR.id) {
@@ -1005,7 +1001,11 @@ class PRManager {
         } else {
           // GET-only path: the local mirror is current; just re-anchor
           // rows on the freshly-rebuilt diff DOM.
+          // A load that was already running may have placed its rows on the
+          // diff before this one.
+          const running = window.externalCommentManager._inflight;
           await window.externalCommentManager.loadAndRender();
+          if (running) await window.externalCommentManager.rerender();
         }
       }
     } catch (err) {
@@ -1060,9 +1060,18 @@ class PRManager {
     return window.PAIR_REVIEW_RUNTIME_CONFIG?.external_comments_enabled !== false;
   }
 
+  /**
+   * Whether this review has external comments to show. A local review has
+   * them while a PR is linked to it (`linkedPR`, set by LocalManager).
+   * @returns {boolean}
+   */
+  _hasExternalComments() {
+    if (!this._externalCommentsEnabled()) return false;
+    return !window.PAIR_REVIEW_LOCAL_MODE || Boolean(this.linkedPR);
+  }
+
   async _loadExternalComments() {
-    if (typeof window !== 'undefined' && window.PAIR_REVIEW_LOCAL_MODE) return;
-    if (!this._externalCommentsEnabled()) return;
+    if (!this._hasExternalComments()) return;
     if (!this.currentPR || !this.currentPR.id) return;
     if (typeof window === 'undefined' || !window.externalCommentManager) return;
 
@@ -4424,6 +4433,7 @@ class PRManager {
       // Comments on lines of a file that has just become an item.
       if (created.length > 0) {
         await this.loadUserComments();
+        if (this._hasExternalComments()) await window.externalCommentManager?.rerender?.();
       }
     } catch (error) {
       ended();

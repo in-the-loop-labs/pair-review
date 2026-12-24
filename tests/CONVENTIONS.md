@@ -238,7 +238,7 @@ because violating it produced a real, observed flake or measurable waste.
   asserted through a named constant in `diff-dom.js`** (`CONTEXT_FILE_PLACEMENT`,
   `LAYOUT_TOGGLE_KEEPS`, `UPGRADE_WAITS_FOR_FOCUS`,
   `DELETED_COMMENT_RETURNS_ON_RERENDER`, `CHAT_LINK_REACHES_UNRENDERED_FILE`,
-  `REVEALED_LINE_KEEPS_FLASH`, `BASE_CHANGE_KEEPS_CARDS`,
+  `REVEALED_LINE_KEEPS_FLASH`,
   `THREAD_ADDED_WHILE_DIFF_AWAITS_DISPLAY`,
   `GUTTER_BUTTON_STAYS_WITH_ANALYSIS_SUGGESTIONS`), with both outcomes
   written in the spec. The phase that changes the behaviour flips the
@@ -340,7 +340,7 @@ because violating it produced a real, observed flake or measurable waste.
   application has a behaviour a spec should not spell out (a defect kept as
   it is, the wording of a vendor label), the spec asks a named expectation
   of `diff-dom.js` (`contextGapLabel`, `expectedContextRanges`,
-  `BASE_CHANGE_KEEPS_CARDS`, `SUGGESTION_BLOCK_HAS_EMPTY_LINE`, ...).
+  `SUGGESTION_BLOCK_HAS_EMPTY_LINE`, ...).
 - **"The file has an element" is not "the file is in the pane".** The
   virtualized viewer has an element only for files near the viewport: two
   files down in a four-file pane there may be none. Never assert a file's

@@ -7,9 +7,11 @@ class LocalPRPill {
   /**
    * @param {HTMLElement} container - The header item; hidden while there is nothing to show
    * @param {number|string} reviewId
+   * @param {(answer: Object) => void} [onAnswer] - Told what the server says about the PR
    */
-  constructor(container, reviewId) {
+  constructor(container, reviewId, onAnswer = () => {}) {
     this.container = container;
+    this.onAnswer = onAnswer;
     this.url = `/api/local/${reviewId}/associated-pr`;
     this.answer = null;
     this.latest = 0;
@@ -20,7 +22,7 @@ class LocalPRPill {
 
   /** Show what the review already stores, until the first lookup answers. */
   showStored(associatedPR) {
-    if (associatedPR) this._render({ associatedPR, candidates: [] });
+    if (associatedPR) this._render({ associatedPR, candidates: [], stored: true });
   }
 
   /** Ask GitHub again. A lookup never overtakes something the user is doing. */
@@ -81,6 +83,7 @@ class LocalPRPill {
   _render(answer) {
     const hadFocus = [this.container, this.menu].some((element) => element?.contains(document.activeElement));
     this.answer = answer;
+    this.onAnswer(answer);
     this.closeMenu?.();
     this.container.replaceChildren();
     const { associatedPR: pr, candidates = [], reason } = answer;
@@ -136,7 +139,28 @@ class LocalPRPill {
       label.textContent = state;
       link.append(label);
     }
+    const drift = state === 'open' && this._drift(pr.drift);
+    if (drift) {
+      const label = document.createElement('span');
+      label.className = 'local-pr-state';
+      label.textContent = drift.text;
+      link.append(label);
+      link.title += `. ${drift.title}`;
+      link.setAttribute('aria-label', `PR #${pr.number}: ${link.title}`);
+    }
     return link;
+  }
+
+  /** How the checkout and the PR differ, or null when they are on the same commit. */
+  _drift(drift) {
+    if (!drift) return null;
+    const { ahead, behind } = drift;
+    if (behind === null) return { text: 'behind', title: 'The PR has commits that are not in this checkout' };
+    const commits = (n) => `${n} ${n === 1 ? 'commit' : 'commits'}`;
+    const text = [ahead && `${ahead} ahead`, behind && `${behind} behind`].filter(Boolean).join(', ');
+    const title = [ahead && `This checkout has ${commits(ahead)} the PR does not`,
+      behind && `The PR has ${commits(behind)} this checkout does not`].filter(Boolean).join('. ');
+    return text ? { text, title } : null;
   }
 
   /** The header clips what overflows it, so the menu hangs on the page. */
