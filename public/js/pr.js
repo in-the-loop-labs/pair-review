@@ -641,8 +641,9 @@ class PRManager {
    * @returns {Promise<Object>} Config object suitable for startAnalysis / startLocalAnalysis
    */
   async _buildDefaultAnalysisConfig(repoSettings, reviewSettings, appConfig = {}, providersInfo = null, urlOverride = null) {
-    const defaultTab = repoSettings?.default_tab || 'single';
-    const councilId = repoSettings?.default_council_id || reviewSettings?.last_council_id || null;
+    const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig, urlOverride);
+    const defaultTab = defaultCouncil.tab;
+    const councilId = defaultCouncil.councilId || reviewSettings?.last_council_id || null;
 
     // A `?council=<id>` URL param (set by the CLI when opening the browser) takes
     // highest priority for council selection. When present we force the council
@@ -3216,7 +3217,8 @@ class PRManager {
       );
       const tabStorageKey = PRManager.getRepoStorageKey('pair-review-tab', owner, repo);
       const rememberedTab = localStorage.getItem(tabStorageKey);
-      const defaultTab = rememberedTab || repoSettings?.default_tab || 'single';
+      const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
+      const defaultTab = rememberedTab || defaultCouncil.tab;
       const instructionsStorageKey = PRManager.getRepoStorageKey('pair-review-instructions', owner, repo);
       const lastInstructions = reviewSettings.custom_instructions
         ?? localStorage.getItem(instructionsStorageKey)
@@ -3234,7 +3236,7 @@ class PRManager {
         repoInstructions: repoSettings?.default_instructions || '',
         lastInstructions,
         lastCouncilId,
-        defaultCouncilId: repoSettings?.default_council_id || null
+        defaultCouncilId: defaultCouncil.councilId
       });
 
       if (!config) return; // User cancelled
@@ -8235,7 +8237,8 @@ class PRManager {
       // Determine default tab (priority: localStorage > repo settings > 'single')
       const tabStorageKey = PRManager.getRepoStorageKey('pair-review-tab', owner, repo);
       const rememberedTab = localStorage.getItem(tabStorageKey);
-      const defaultTab = rememberedTab || repoSettings?.default_tab || 'single';
+      const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
+      const defaultTab = rememberedTab || defaultCouncil.tab;
 
       // Restore custom instructions (priority: database > localStorage)
       const instructionsStorageKey = PRManager.getRepoStorageKey('pair-review-instructions', owner, repo);
@@ -8256,7 +8259,7 @@ class PRManager {
         repoInstructions: repoSettings?.default_instructions || '',
         lastInstructions: lastInstructions,
         lastCouncilId,
-        defaultCouncilId: repoSettings?.default_council_id || null,
+        defaultCouncilId: defaultCouncil.councilId,
         hasPr: true,
         // Use the repo-aware field (we passed owner+repo to /api/config).
         // Fall back to the global field only if the response was malformed

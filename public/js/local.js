@@ -367,7 +367,8 @@ class LocalManager {
         // Determine default tab (priority: localStorage > repo settings > 'single')
         const tabStorageKey = `pair-review-tab:local-${reviewId}`;
         const rememberedTab = localStorage.getItem(tabStorageKey);
-        const defaultTab = rememberedTab || repoSettings?.default_tab || 'single';
+        const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
+        const defaultTab = rememberedTab || defaultCouncil.tab;
 
         // Restore custom instructions (priority: database > localStorage)
         const instructionsStorageKey = `pair-review-instructions:local-${reviewId}`;
@@ -388,7 +389,7 @@ class LocalManager {
           repoInstructions: repoSettings?.default_instructions || '',
           lastInstructions: lastInstructions,
           lastCouncilId,
-          defaultCouncilId: repoSettings?.default_council_id || null,
+          defaultCouncilId: defaultCouncil.councilId,
           hasPr: false,
           // Prefer the repo-aware field when present (we passed owner+repo
           // to /api/config). For local sessions without a remote origin

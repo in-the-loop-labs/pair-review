@@ -167,13 +167,33 @@ function hasProviderModelOverride(appConfig = {}, extraOverride = null) {
   );
 }
 
+/**
+ * The council to analyze with by default, and the tab to open the analysis
+ * dialog on. The global default council applies where the repository has no
+ * council of its own, also over the repository's default model, as in
+ * resolveReviewConfig on the server. An override of provider or model rules it out.
+ *
+ * @param {Object|null} repoSettings
+ * @param {Object} [appConfig] - /api/config response
+ * @param {Object|null} [extraOverride] - `{ provider, model }` from the URL
+ * @returns {{ councilId: string|null, tab: string }}
+ */
+function resolveDefaultCouncil(repoSettings, appConfig = {}, extraOverride = null) {
+  const shared = appConfig?.default_council;
+  if (shared && !repoSettings?.default_council_id && !hasProviderModelOverride(appConfig, extraOverride)) {
+    return { councilId: shared.id, tab: shared.type };
+  }
+  return { councilId: repoSettings?.default_council_id || null, tab: repoSettings?.default_tab || 'single' };
+}
+
 if (typeof window !== 'undefined') {
   window.resolveProviderModelPair = resolveProviderModelPair;
   window.buildProviderModelScopes = buildProviderModelScopes;
   window.hasProviderModelOverride = hasProviderModelOverride;
+  window.resolveDefaultCouncil = resolveDefaultCouncil;
   window.canonicalModelId = canonicalModelId;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride, canonicalModelId };
+  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride, resolveDefaultCouncil, canonicalModelId };
 }

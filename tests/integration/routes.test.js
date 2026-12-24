@@ -3818,6 +3818,23 @@ describe('Config Endpoints', () => {
   });
 
   describe('GET /api/config', () => {
+    describe('default_council', () => {
+      const withDefault = async (id) => {
+        app.set('config', { ...app.get('config'), default_council_id: id });
+        return (await request(server).get('/api/config')).body.default_council;
+      };
+
+      it('names the global default council and its type', async () => {
+        db.prepare("INSERT INTO councils (id, name, type, config) VALUES ('shared-1', 'Shared', 'council', '{}')").run();
+        expect(await withDefault('shared-1')).toEqual({ id: 'shared-1', type: 'council' });
+      });
+
+      it('is null when none is set, or the council is gone', async () => {
+        expect(await withDefault('')).toBeNull();
+        expect(await withDefault('deleted')).toBeNull();
+      });
+    });
+
     it('should return config without sensitive data', async () => {
       const response = await request(server)
         .get('/api/config');

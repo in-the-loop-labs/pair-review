@@ -15,7 +15,8 @@ const { PRManager } = require('../../public/js/pr.js');
 const {
   resolveProviderModelPair,
   buildProviderModelScopes,
-  hasProviderModelOverride
+  hasProviderModelOverride,
+  resolveDefaultCouncil
 } = require('../../public/js/utils/provider-model.js');
 const {
   carryAnalyzeParams,
@@ -53,6 +54,7 @@ beforeEach(() => {
   globalThis.resolveProviderModelPair = resolveProviderModelPair;
   globalThis.buildProviderModelScopes = buildProviderModelScopes;
   globalThis.hasProviderModelOverride = hasProviderModelOverride;
+  globalThis.resolveDefaultCouncil = resolveDefaultCouncil;
   globalThis.carryAnalyzeParams = carryAnalyzeParams;
   globalThis.stripAnalyzeParams = stripAnalyzeParams;
   globalThis.document = {
@@ -96,6 +98,7 @@ afterEach(() => {
   delete globalThis.resolveProviderModelPair;
   delete globalThis.buildProviderModelScopes;
   delete globalThis.hasProviderModelOverride;
+  delete globalThis.resolveDefaultCouncil;
   delete globalThis.carryAnalyzeParams;
   delete globalThis.stripAnalyzeParams;
 
@@ -262,6 +265,39 @@ describe('PRManager._buildDefaultAnalysisConfig', () => {
     expect(config.provider).toBe('claude');
     // Should NOT fetch council config when tab is 'single'
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  describe('with a global default council', () => {
+    const appConfig = { default_provider: 'claude', default_model: 'opus', default_council: { id: 'shared-1', type: 'advanced' } };
+    const councils = ids => { globalThis.fetch = vi.fn(async url => {
+      const id = url.split('/').pop();
+      return ids.includes(id)
+        ? { ok: true, json: async () => ({ council: { id, name: id, config: { levels: {} } } }) }
+        : { ok: false, status: 404, json: async () => ({}) };
+    }); };
+
+    it.each([
+      ['no settings', null],
+      ['only a default model', { default_provider: 'claude', default_model: 'haiku', default_tab: 'single' }],
+      ['a council tab but no council', { default_tab: 'council' }]
+    ])('uses it when the repository has %s', async (_name, repoSettings) => {
+      councils(['shared-1', 'last-1']);
+      const config = await manager._buildDefaultAnalysisConfig(repoSettings, { last_council_id: 'last-1' }, appConfig);
+      expect(config).toMatchObject({ isCouncil: true, councilId: 'shared-1', configType: 'advanced' });
+    });
+
+    it("lets the repository's own council win", async () => {
+      councils(['shared-1', 'repo-1']);
+      const config = await manager._buildDefaultAnalysisConfig({ default_tab: 'council', default_council_id: 'repo-1' }, {}, appConfig);
+      expect(config).toMatchObject({ councilId: 'repo-1', configType: 'council' });
+    });
+
+    it('lets --provider win', async () => {
+      councils(['shared-1']);
+      const config = await manager._buildDefaultAnalysisConfig(null, {}, { ...appConfig, provider_override: 'pi' });
+      expect(config).toMatchObject({ provider: 'pi', model: 'multi-model' });
+      expect(config.isCouncil).toBeUndefined();
+    });
   });
 
   it('handles undefined reviewSettings gracefully', async () => {

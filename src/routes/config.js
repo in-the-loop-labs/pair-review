@@ -10,7 +10,8 @@
  */
 
 const express = require('express');
-const { RepoSettingsRepository, ReviewRepository, PRMetadataRepository, queryOne } = require('../database');
+const { RepoSettingsRepository, ReviewRepository, PRMetadataRepository, CouncilRepository, queryOne } = require('../database');
+const { getGlobalDefaultCouncilId } = require('../review-config');
 const {
   getAllProvidersInfo,
   testProviderAvailability,
@@ -131,10 +132,24 @@ function resolveDefaultProviderModel(config) {
   return { provider, model: providerInfo?.defaultModel || getDefaultModel(config) };
 }
 
-router.get('/api/config', (req, res) => {
+/** The global default council as `{ id, type }`, or null when none is set or it is gone. */
+async function getDefaultCouncil(db, config) {
+  const id = getGlobalDefaultCouncilId(config);
+  if (!id) return null;
+  try {
+    const council = await new CouncilRepository(db).getById(id);
+    return council && { id, type: council.type || 'advanced' };
+  } catch (error) {
+    logger.error('Error reading the default council:', error);
+    return null;
+  }
+}
+
+router.get('/api/config', async (req, res) => {
   const config = req.app.get('config') || {};
   const cliOverrides = req.app.get('cliOverrides') || {};
   const defaultPair = resolveDefaultProviderModel(config);
+  const defaultCouncil = await getDefaultCouncil(req.app.get('db'), config);
 
   // Build chat_providers array with availability
   const chatAvailability = getAllCachedChatAvailability();
@@ -176,6 +191,7 @@ router.get('/api/config', (req, res) => {
     comment_format: config.comment_format || 'legacy',
     default_provider: defaultPair.provider,
     default_model: defaultPair.model,
+    default_council: defaultCouncil,
     // Per-run CLI override from `--provider` / `--model`, threaded explicitly
     // from the CLI entry point via app.get('cliOverrides'). Surfaced as a
     // DEDICATED signal — not folded into default_provider/default_model above —
