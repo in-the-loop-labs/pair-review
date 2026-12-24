@@ -21,7 +21,7 @@ vi.mock('../../src/utils/logger', () => {
   };
 });
 
-const { StreamParser, truncateSnippet, stripPathPrefix, extractToolDetail, parseClaudeLine, parseCodexLine, parseMuseLine, parseOpenCodeLine, parseCursorAgentLine, parsePiLine, createPiLineParser } = require('../../src/ai/stream-parser');
+const { StreamParser, truncateSnippet, stripPathPrefix, extractToolDetail, parseClaudeLine, parseCodexLine, parseMuseLine, parseOpenCodeLine, parseCursorAgentLine, parsePiLine, createPiLineParser, createAntigravityLineParser } = require('../../src/ai/stream-parser');
 
 // ---------------------------------------------------------------------------
 // truncateSnippet
@@ -2479,5 +2479,68 @@ describe('createPiLineParser', () => {
     const result = parser(line, { cwd: '/tmp/worktree-abc' });
     expect(result.text).toContain('src/index.js');
     expect(result.text).not.toContain('/tmp/worktree-abc');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// createAntigravityLineParser (agy --output-format stream-json)
+// ---------------------------------------------------------------------------
+describe('createAntigravityLineParser', () => {
+  const step = (fields) => JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c1', ...fields } });
+  const response = (state, text_delta) => step({ step_index: 3, state, step_type: 'agent_response', text_delta });
+  const tool = (step_index, state, tool_name, parameters) =>
+    step({ step_index, state, step_type: 'tool', tool_name, tool_info: { name: tool_name, parameters } });
+
+  it('collects text fragments until 80 characters or the end of the step', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(response('ACTIVE', 'x'.repeat(50)))).toBeNull();
+    expect(parse(response('ACTIVE', 'x'.repeat(30)))).toMatchObject({ type: 'assistant_text', text: 'x'.repeat(80) });
+    expect(parse(response('ACTIVE', 'Reading '))).toBeNull();
+    expect(parse(response('DONE', 'the diff.\n'))).toMatchObject({ type: 'assistant_text', text: 'Reading the diff.' });
+    expect(parse(response('DONE', '\n'))).toBeNull();
+  });
+
+  it('emits a tool step once, whether it is reported as ACTIVE and DONE or only as DONE', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(tool(4, 'ACTIVE', 'run_command', { CommandLine: 'git diff' })))
+      .toMatchObject({ type: 'tool_use', text: 'run_command: git diff' });
+    expect(parse(tool(4, 'DONE', 'run_command', { CommandLine: 'git diff' }))).toBeNull();
+    expect(parse(tool(5, 'DONE', 'view_file', { AbsolutePath: '/work/src/a.js' }), { cwd: '/work' }))
+      .toMatchObject({ type: 'tool_use', text: 'view_file: src/a.js' });
+    expect(parse(tool(6, 'DONE', 'list_tasks', {}))).toMatchObject({ text: 'list_tasks' });
+  });
+
+  it('shows only the tool name when a parameter has an unexpected type', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(tool(4, 'DONE', 'custom', { path: ['a'] }), { cwd: '/work' })).toMatchObject({ text: 'custom' });
+  });
+
+  it('does not carry unfinished text into the next step', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(response('ACTIVE', 'unfinished'))).toBeNull();
+    expect(parse(step({ step_index: 5, state: 'DONE', step_type: 'agent_response', text_delta: 'next' })))
+      .toMatchObject({ text: 'next' });
+  });
+
+  it('shows every tool step that has no index', () => {
+    const parse = createAntigravityLineParser();
+    expect(parse(tool(undefined, 'DONE', 'first', {}))).toMatchObject({ text: 'first' });
+    expect(parse(tool(undefined, 'DONE', 'second', {}))).toMatchObject({ text: 'second' });
+  });
+
+  it('ignores the other events and lines that are not events', () => {
+    const parse = createAntigravityLineParser();
+    for (const line of [
+      '{"event":"init","conversation_id":"c1","init":{"cwd":"/work","tools":["run_command"]}}',
+      step({ step_index: 0, state: 'DONE', step_type: 'user_input' }),
+      step({ step_index: 9, state: 'DONE', step_type: 'checkpoint' }),
+      '{"event":"result","result":{"status":"SUCCESS","response":"done"}}',
+      '{"event":"step_update"}',
+      tool(7, 'DONE', { odd: true }, {}),
+      'null',
+      'not json'
+    ]) {
+      expect(parse(line)).toBeNull();
+    }
   });
 });

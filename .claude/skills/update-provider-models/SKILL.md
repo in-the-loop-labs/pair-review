@@ -343,8 +343,8 @@ Opus 5, Sonnet 5, Fable 5 and Sonnet 4.6 entries were trimmed the same way
   Neon ($3/$15) stays an explicit choice. Helium, Carbon, and the Orchestrator rows
   (a planner plus implementer, an editing workflow, not a review model) are not
   built in.
-  agy 1.5.x also added `acp`, `--output-format json|stream-json`, and `--effort`.
-  The review provider still drives agy as plain-text print mode; `agy acp` backs the
+  agy 1.5.x also added `acp` and `--effort`; `--output-format json|stream-json` is from 1.1.8.
+  The review provider drives agy in print mode with `--output-format stream-json`; `agy acp` backs the
   `antigravity-acp` chat provider, which borrows this catalog and sends the kebab `id`
   as the ACP session model id (agy 1.5.19 lists the same kebab ids in
   `newSession().models.availableModels`). When adding a model, check it appears there too
