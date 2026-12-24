@@ -174,6 +174,52 @@ describe.each(TYPES)('the analysis dialog on the $type tab', ({ type, tabName, s
       expect(window.toast.showWarning).toHaveBeenCalledOnce();
     });
 
+    it.each([
+      ['deleted', () => db.shift()],
+      ['changed', () => { db[0].config = config([voice('gemini', 'flash')]); }]
+    ])('asks nothing once it is closed, when the council was %s elsewhere', async (_name, change) => {
+      await openLoaded({ defaultCouncilId: 'A' });
+      edit('mine');
+      const release = block((method, url) => method === 'GET' && url.endsWith('/A'));
+      const saving = tab()._saveCouncil();
+      await requested('GET /api/councils/A');
+      change();
+      modal.hide();
+      release();
+      await vi.waitFor(() => expect(window.toast.showWarning).toHaveBeenCalledOnce());
+      await saving;
+      expect(window.textInputDialog.isVisible).toBe(false);
+      expect(window.confirmDialog.isVisible).toBe(false);
+      await openLoaded({ defaultCouncilId: 'B' });
+      expect(tab().selectedCouncilId).toBe('B');
+      expect(tab()._panel().inert).toBe(false);
+    });
+
+    it('a Save As accepted after it was closed does not enter the next form', async () => {
+      await openLoaded({ defaultCouncilId: 'A' });
+      edit('mine');
+      const saving = tab()._saveCouncilAs();
+      modal.hide();
+      await open();
+      window.textInputDialog.modal.querySelector('#text-input-dialog-input').value = 'Copy';
+      window.textInputDialog.handleConfirm();
+      await saving;
+      await vi.waitFor(() => expect(tab()._councilsLoaded).toBe(true));
+      expect(db.map(c => c.name)).toContain('Copy');
+      expect(tab().selectedCouncilId).toBeNull();
+    });
+
+    it('a discard confirmed after it was closed does not change the next form', async () => {
+      await openLoaded({ defaultCouncilId: 'A' });
+      edit('mine');
+      const picking = tab()._onCouncilPicked('B');
+      modal.hide();
+      await openLoaded({ defaultCouncilId: 'A' });
+      window.confirmDialog.handleConfirm();
+      await picking;
+      expect(tab().selectedCouncilId).toBe('A');
+    });
+
     it('never submits the next dialog for a cancelled Analyze', async () => {
       const first = await openLoaded({ defaultCouncilId: 'A' });
       edit('mine');
@@ -214,6 +260,28 @@ describe.each(TYPES)('the analysis dialog on the $type tab', ({ type, tabName, s
     expect(tab()._panel().inert).toBe(false);
     expect(tab().isDirty).toBe(true);
     expect(window.toast.showError).toHaveBeenCalledOnce();
+  });
+
+  it('starts a single-model analysis after switching away from a slow auto-save', async () => {
+    const opened = await openLoaded({ defaultCouncilId: 'A' });
+    edit('mine');
+    const release = block(method => method === 'POST');
+    const abandoned = modal.handleSubmit();
+    await requested('POST');
+    modal._switchTab('single');
+    await modal.handleSubmit();
+    expect(opened.result).toMatchObject({ provider: 'gemini', model: 'flash' });
+    release();
+    await abandoned;
+  });
+
+  it('does not ask again when a save that timed out had reached the server', async () => {
+    await openLoaded({ defaultCouncilId: 'A' });
+    edit('mine');
+    db[0].config = clone(tab()._readConfigFromUI());
+    await tab()._saveCouncil();
+    expect(window.confirmDialog.isVisible).toBe(false);
+    expect(tab().isDirty).toBe(false);
   });
 
   it('starts one analysis for a double click', async () => {

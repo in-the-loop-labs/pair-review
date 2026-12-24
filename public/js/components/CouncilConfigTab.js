@@ -71,7 +71,7 @@ class CouncilConfigTab {
     this._savedConfig = null; // config of the saved council on screen
     this._shown = '';         // the form as it was filled, to detect edits
     this._pending = null;     // the running request; the panel is locked meanwhile
-    this._resets = 0;         // tells a request that the dialog was opened again
+    this._resets = 0;         // tells a request that the dialog was closed or opened again
 
     // Character limit constants for custom instructions
     this.CHAR_LIMIT = 5000;
@@ -146,6 +146,11 @@ class CouncilConfigTab {
   /** fetch() that gives up after REQUEST_TIMEOUT, so that the panel always unlocks. */
   _fetch(url, options) {
     return fetch(url, { ...options, signal: AbortSignal.timeout(this.constructor.REQUEST_TIMEOUT) });
+  }
+
+  /** The dialog closed: what still runs may finish, but not prompt or change the form. */
+  detach() {
+    this._resets++;
   }
 
   /** Resolves once no request is running. */
@@ -658,12 +663,13 @@ class CouncilConfigTab {
     if (this._pending) return this._syncSelector();
     if (this._hasEdits()) {
       this._syncSelector();
+      const resets = this._resets;
       const discard = await this._confirm({
         title: 'Discard changes?',
         message: 'The changes to this council have not been saved.',
         confirmText: 'Discard'
       });
-      if (!discard) return;
+      if (!discard || resets !== this._resets) return;
     }
     this._selectCouncil(councilId);
   }
@@ -779,7 +785,8 @@ class CouncilConfigTab {
       const deleted = response.status === 404;
       if (!response.ok && !deleted) throw new Error(`GET ${url} failed: ${response.status}`);
       const current = deleted ? null : (await response.json()).council;
-      const changed = deleted || JSON.stringify(current.config) !== JSON.stringify(council.config);
+      // The same config as ours is an earlier save of it whose answer got lost.
+      const changed = deleted || ![council.config, config].some(c => JSON.stringify(c) === JSON.stringify(current.config));
 
       if (changed && resets !== this._resets) {
         // The dialog was closed meanwhile: too late to ask.
@@ -790,7 +797,7 @@ class CouncilConfigTab {
         if (window.toast) window.toast.showWarning('This council was deleted. Save it as a new one to keep it.');
         this.councils = this.councils.filter(c => c.id !== council.id);
         this._renderCouncilSelector();
-        return await this._saveAs(council.name);
+        return await this._saveAs(council.name, resets);
       }
       if (changed && !await this._confirm({
         title: 'Overwrite newer changes?',
@@ -804,7 +811,7 @@ class CouncilConfigTab {
     }
   }
 
-  async _saveAs(name = this._selectedCouncil()?.name || '') {
+  async _saveAs(name = this._selectedCouncil()?.name || '', resets = this._resets) {
     const config = this._validConfig();
     if (!config) return;
 
@@ -824,7 +831,7 @@ class CouncilConfigTab {
       if (window.toast) window.toast.showWarning('A council with that name already exists.');
     }
     try {
-      await this._postCouncil(name, config);
+      await this._postCouncil(name, config, resets);
     } catch (error) {
       console.error('Error saving council:', error);
       if (window.toast) window.toast.showError('Failed to save council');
@@ -842,8 +849,7 @@ class CouncilConfigTab {
     this._showSaved((await response.json()).council, resets);
   }
 
-  async _postCouncil(name, config) {
-    const resets = this._resets;
+  async _postCouncil(name, config, resets = this._resets) {
     const response = await this._fetch('/api/councils', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -853,7 +859,7 @@ class CouncilConfigTab {
     this._showSaved((await response.json()).council, resets);
   }
 
-  /** The council on screen is now saved as this one, unless the dialog was reset meanwhile. */
+  /** The council on screen is now saved as this one, unless the dialog was closed meanwhile. */
   _showSaved(council, resets) {
     this.councils = [council, ...this.councils.filter(c => c.id !== council.id)];
     if (resets !== this._resets) return;
