@@ -175,6 +175,39 @@ describe('the comments of the PR of a local review', () => {
     expect(untracked.context_blob).toBe(git('hash-object', 'untracked.txt'));
   });
 
+  it('cannot tell the version of an outdated comment on the left side', async () => {
+    comments[1] = [apiRow(1, { side: 'LEFT', position: null, line: null })];
+    await call(chooseLocalPR, { number: 1 });
+    await sync();
+    expect((await threads())[0].anchor.blob).toBeNull();
+  });
+
+  it('does not read through a folder that leads out of the checkout', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'local-pr-outside-'));
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret\n');
+    fs.symlinkSync(outside, path.join(checkout, 'linked'));
+    comments[1] = [apiRow(1, { path: 'linked/secret.txt' }), apiRow(2, { path: '../a.txt' })];
+    await call(chooseLocalPR, { number: 1 });
+    await sync();
+    expect((await threads()).map((t) => t.anchor.working_blob)).toEqual([null, null]);
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('gives the contents of a file with the versions its diff names', async () => {
+    app.use(require('../../src/routes/reviews'));
+    await new ReviewRepository(db).updateLocalScope(id, 'branch', 'untracked', 'main', 'feature');
+    git('branch', 'older', base);
+    const contents = async (query = '') => (await request(server).get(`/api/reviews/${id}/file-contents/a.txt?status=modified${query}`)).body;
+    const before = await shown();
+    expect(await contents()).toMatchObject({ oldBlob: before.left, newBlob: before.right });
+    write('a.txt', 'edited\n');
+    expect((await contents()).newBlob).toBe((await shown()).right);
+    git('checkout', '-q', '--', 'a.txt');
+    git('branch', '-f', 'main', head);
+    expect((await contents()).oldBlob).toBe(before.right);
+    expect((await contents('&base=older')).oldBlob).toBe(before.left);
+  });
+
   it('takes the left side of the PR from the merge base when the base branch moved on', async () => {
     const before = await shown();
     git('checkout', '-q', 'main');

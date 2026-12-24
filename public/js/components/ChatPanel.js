@@ -3764,6 +3764,7 @@ class ChatPanel {
       if (ctx.isOutdated) {
         lines.push('- Status: outdated (the diff position no longer exists in the current PR head)');
       }
+      if (ctx.note) lines.push(`- Position: ${ctx.note}`);
       if (ctx.externalUrl) {
         lines.push(`- Link: ${ctx.externalUrl}`);
       }

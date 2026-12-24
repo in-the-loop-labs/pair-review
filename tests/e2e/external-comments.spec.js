@@ -800,7 +800,7 @@ test.describe('External comments: file-level rendering', () => {
 // ---------------------------------------------------------------------
 // 8. Local-mode: External segment button is hidden
 //
-// Local reviews never have an external source — the button should be
+// A local review without a PR has no external source — the button should be
 // absent from the visible UI. Asserted at the visibility layer (not just
 // the `[hidden]` attribute) so the assertion stays accurate if a future
 // rule swaps the gate to display:none.
