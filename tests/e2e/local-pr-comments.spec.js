@@ -126,25 +126,29 @@ test.describe('The PR comments of a local review', () => {
     await expect(page.locator('.toast-warning')).toHaveCount(0);
   });
 
-  test('give way to a file chosen while theirs is loading', async ({ page }) => {
+  for (const chosen of ['a file', 'a chat link to a file that has to load too']) test(`give way to ${chosen} chosen while theirs is loading`, async ({ page }) => {
     await routeLocalReview(page, { POST: linked });
     await mockExternalComments(page, [thread({ file: 'docs/notes.md' })]);
     await page.goto('/local/2');
     await page.waitForFunction(() => window.aiPanel?.externalThreads?.length === 1);
-    const revealed = await page.evaluate(async () => {
+    const revealed = await page.evaluate(async (chatLink) => {
       const manager = window.prManager;
-      let open;
-      manager.ensureContextFile = () => new Promise((resolve) => { open = () => resolve(null); });
+      const opens = [];
+      manager.ensureContextFile = () => new Promise((resolve) => { opens.push(() => resolve(null)); });
       let reveals = 0;
       manager.revealInDiff = async () => { reveals++; return {}; };
       let warnings = 0;
       window.toast.showWarning = () => { warnings++; };
       const click = window.aiPanel.scrollToExternalThread(100, 'github', 'docs/notes.md', 3, { openFile: true });
-      await manager.scrollToFile('src/main.js');
-      open();
+      const link = document.createElement('a');
+      link.dataset.file = 'docs/other.md';
+      const later = chatLink ? window.ChatPanel.prototype._handleFileLinkClick.call({ _showToast() {} }, link) : manager.scrollToFile('src/main.js');
+      opens[0]();
       await click;
+      opens[1]?.();
+      await later;
       return reveals + warnings;
-    });
+    }, chosen !== 'a file');
     expect(revealed).toBe(0);
   });
 

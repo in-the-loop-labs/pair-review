@@ -186,10 +186,19 @@ describe('the comments of the PR of a local review', () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'local-pr-outside-'));
     fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret\n');
     fs.symlinkSync(outside, path.join(checkout, 'linked'));
-    comments[1] = [apiRow(1, { path: 'linked/secret.txt' }), apiRow(2, { path: '../a.txt' })];
+    // A path that is one file when joined to the checkout, and another for git.
+    const nested = path.join(outside, 'nested');
+    fs.mkdirSync(nested);
+    fs.symlinkSync(nested, path.join(checkout, 'deep'));
+    write('secret.txt', 'inside\n');
+    const absolute = path.join(outside, 'secret.txt');
+    fs.mkdirSync(path.join(checkout, outside), { recursive: true });
+    write(absolute, 'inside\n');
+    const paths = ['linked/secret.txt', '../a.txt', 'deep/../secret.txt', absolute];
+    comments[1] = paths.map((file, i) => apiRow(i + 1, { path: file }));
     await call(chooseLocalPR, { number: 1 });
     await sync();
-    expect((await threads()).map((t) => t.anchor.working_blob)).toEqual([null, null]);
+    expect(Object.fromEntries((await threads()).map((t) => [t.file, t.anchor.working_blob]))).toEqual(Object.fromEntries(paths.map((file) => [file, null])));
     fs.rmSync(outside, { recursive: true, force: true });
   });
 
