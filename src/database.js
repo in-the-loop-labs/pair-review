@@ -50,7 +50,7 @@ const SCHEMA_SQL = {
       local_head_branch TEXT,
       local_scope_start TEXT DEFAULT 'unstaged',
       local_scope_end TEXT DEFAULT 'untracked',
-      associated_pr TEXT
+      associated_prs TEXT
     )
   `,
 
@@ -2546,11 +2546,11 @@ const MIGRATIONS = {
     console.log('Migration to schema version 60 complete');
   },
 
-  // Migration to version 61: a local review's own record of its GitHub PR (JSON).
+  // Migration to version 61: a local review's own records of its GitHub PRs, by branch (JSON).
   61: (db) => {
     console.log('Running migration to schema version 61: the PR of a local review...');
-    if (tableExists(db, 'reviews') && !columnExists(db, 'reviews', 'associated_pr')) {
-      db.prepare('ALTER TABLE reviews ADD COLUMN associated_pr TEXT').run();
+    if (tableExists(db, 'reviews') && !columnExists(db, 'reviews', 'associated_prs')) {
+      db.prepare('ALTER TABLE reviews ADD COLUMN associated_prs TEXT').run();
     }
     console.log('Migration to schema version 61 complete');
   }
@@ -5427,31 +5427,37 @@ class ReviewRepository {
   }
 
   /**
-   * A local review's record of its GitHub PR (see src/providers/local-pr.js).
+   * A local review's record of the GitHub PR of one branch (see
+   * src/providers/local-pr.js).
    * @param {number} id - Review ID
+   * @param {string} branch
    * @returns {Promise<Object|null>}
    */
-  async getAssociatedPR(id) {
-    const row = await queryOne(this.db, "SELECT associated_pr FROM reviews WHERE id = ? AND review_type = 'local'", [id]);
-    return row?.associated_pr ? JSON.parse(row.associated_pr) : null;
-  }
-
-  /** @returns {Promise<boolean>} True if the review exists */
-  async setAssociatedPR(id, record) {
-    const result = await run(this.db, "UPDATE reviews SET associated_pr = ? WHERE id = ? AND review_type = 'local'",
-      [record ? JSON.stringify(record) : null, id]);
-    return result.changes > 0;
+  async getAssociatedPR(id, branch) {
+    return this._readAssociatedPRs(id)[branch] || null;
   }
 
   /**
-   * Replace the PR record only if it is still `expected`.
-   * @returns {Promise<boolean>} False when it changed meanwhile
+   * Replace that record by what `update` makes of the current one, in one step.
+   * @param {number} id - Review ID
+   * @param {string} branch
+   * @param {(current: Object|null) => Object|null} update
+   * @returns {Promise<Object|null>} The record now stored
    */
-  async replaceAssociatedPR(id, expected, record) {
-    const json = (value) => (value ? JSON.stringify(value) : null);
-    const result = await run(this.db, "UPDATE reviews SET associated_pr = ? WHERE id = ? AND review_type = 'local' AND associated_pr IS ?",
-      [json(record), id, json(expected)]);
-    return result.changes > 0;
+  async updateAssociatedPR(id, branch, update) {
+    return this.db.transaction(() => {
+      const records = this._readAssociatedPRs(id);
+      const next = update(records[branch] || null);
+      if (next) records[branch] = next;
+      else delete records[branch];
+      this.db.prepare("UPDATE reviews SET associated_prs = ? WHERE id = ? AND review_type = 'local'").run(JSON.stringify(records), id);
+      return next;
+    }).immediate();
+  }
+
+  _readAssociatedPRs(id) {
+    const json = this.db.prepare('SELECT associated_prs FROM reviews WHERE id = ?').pluck().get(id);
+    return json ? JSON.parse(json) : {};
   }
 
   /**

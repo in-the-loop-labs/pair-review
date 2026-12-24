@@ -56,6 +56,14 @@ describe('Toast', () => {
       expect(content.lastElementChild).toBe(button);
     });
 
+    it('shows messages as text and links only to web pages', () => {
+      const text = '<img src=x onerror=alert(1)> & more';
+      for (const show of ['showSuccess', 'showError', 'showWarning', 'showInfo']) toast[show](text, { link: 'javascript:alert(1)' });
+      const messages = [...document.querySelectorAll('.toast-message')];
+      expect(messages.map((message) => message.textContent)).toEqual([text, text, text, text]);
+      expect(document.querySelector('.toast img, .toast-link')).toBeNull();
+    });
+
     it('puts the close button after the success link', () => {
       toast.showSuccess('Review submitted successfully!', { link: 'https://example.com/review' });
 

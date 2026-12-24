@@ -320,30 +320,30 @@ function isGitHubHostname(hostname) {
   return /^(.+\.)?github\.com(-.+)?$/.test(hostname || '');
 }
 
-/**
- * Hostname of a checkout's `origin` remote, from `scheme://host/path` or
- * `[user@]host:path`.
- *
- * @param {string} repoPath
- * @param {Object} [_deps] - { execFileSync }
- * @returns {string|null} Lowercased, without port; null when there is none
- */
+/** Lowercased hostname of a git URL (`scheme://host/path` or `[user@]host:path`), or null. */
+function gitUrlHostname(url) {
+  if (typeof url !== 'string') return null;
+  if (url.includes('://')) {
+    try { return new URL(url).hostname.toLowerCase() || null; } catch { return null; }
+  }
+  return url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)/)?.[1].toLowerCase() || null;
+}
+
+/** Hostname of a checkout's `origin` remote; may be an SSH alias. Null when there is none. */
 function getRemoteHostname(repoPath, _deps = {}) {
-  let url;
   try {
-    url = (_deps.execFileSync || execFileSync)('git', ['config', '--get', 'remote.origin.url'], {
+    return gitUrlHostname((_deps.execFileSync || execFileSync)('git', ['config', '--get', 'remote.origin.url'], {
       cwd: repoPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
-    }).trim();
-    if (url.includes('://')) return new URL(url).hostname.toLowerCase() || null;
+    }).trim());
   } catch {
     return null;
   }
-  return url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)/)?.[1].toLowerCase() || null;
 }
 
 module.exports = {
   hostnameMatchesApiHost,
   isGitHubHostname,
+  gitUrlHostname,
   getRemoteHostname,
   storedHostToOption,
   explicitHostForBinding,
