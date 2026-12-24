@@ -5,7 +5,7 @@ import {
   mockExternalComments, mockContextFilesApi, externalThread, expandReviewPanel,
   seedComment, seedSuggestions, reloadComments, cleanupAllComments
 } from './helpers.js';
-import { inlineComment, inlineSuggestion } from './diff-dom.js';
+import { inlineComment, inlineSuggestion, loadContextFilesWhileListHeld } from './diff-dom.js';
 
 const PR = {
   number: 7, repository: 'test-owner/test-repo', chosen: false, title: 'Add the widget', author: 'octocat',
@@ -146,11 +146,7 @@ test.describe('The PR comments of a local review', () => {
 
     // Pushed by the server while the pane may not change its list.
     api.add({ review_id: 2, file: 'docs/notes.md', line_start: 1, line_end: 40 });
-    await page.evaluate(async () => {
-      const release = window.prManager.pierreBridge.holdListWrites();
-      await window.prManager.loadContextFiles({ whenIdle: true });
-      release();
-    });
+    await loadContextFilesWhileListHeld(page);
     await expect(card).toHaveCount(1);
 
     await page.route(/\/api\/local\/2\/diff(\?.*)?$/, (route) => route.fulfill({ json: { diff: '', stats: {} } }));

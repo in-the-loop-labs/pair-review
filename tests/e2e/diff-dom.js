@@ -833,6 +833,15 @@ async function ensureContentUpgrade(page, file) {
   return page.evaluate((f) => window.prManager._ensurePierreContentUpgrade(f), file);
 }
 
+/** Load the context files while the pane may not change its list of files, then let it. */
+async function loadContextFilesWhileListHeld(page) {
+  await page.evaluate(async () => {
+    const release = window.prManager.pierreBridge.holdListWrites();
+    await window.prManager.loadContextFiles({ whenIdle: true });
+    release();
+  });
+}
+
 /**
  * Wait until `file` shows, highlighted, the diff the engine was last given
  * for it, whether or not its contents have arrived. With the file-contents
@@ -2437,6 +2446,7 @@ module.exports = {
   waitForFileSettled,
   ensureContentUpgrade,
   ensureContentUpgrades,
+  loadContextFilesWhileListHeld,
   setViewedBox,
   waitForHighlightedDisplay,
   waitForHighlightedContextDisplay,
