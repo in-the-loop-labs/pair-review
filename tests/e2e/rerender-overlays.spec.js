@@ -9,8 +9,7 @@
  * card is there once, on its line. The same for what else is drawn on the
  * diff: external review threads (PR mode) and hunk summaries, including a
  * file whose hunks no longer line up with the hashes its summaries are keyed
- * by. The Local base-branch change is the one re-render that does not put
- * cards back on main; it is characterized as it is.
+ * by. The Local base-branch change does the same.
  *
  * The diff endpoints are routed (the default fixture, with and without
  * `?w=1`): Local mode regenerates its diff with git on these paths and the
@@ -290,7 +289,7 @@ test.describe('Re-rendering the whole diff: Local base-branch change', () => {
 });
 
 // ---------------------------------------------------------------------------
-// External review threads (PR mode only: Local mode has no external source)
+// External review threads (PR mode; Local mode: local-pr-comments.spec.js)
 // ---------------------------------------------------------------------------
 
 test.describe('Re-rendering the whole diff: external threads (PR mode)', () => {

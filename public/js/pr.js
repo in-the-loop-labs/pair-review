@@ -953,21 +953,13 @@ class PRManager {
   }
 
   /**
-   * Sync external review comments against the source system and render the
-   * results. Non-blocking from the user's perspective: a sync failure does
-   * not prevent rendering of any cached rows from a previous run.
-   *
-   * No-op in local mode (external sources require a real GitHub PR).
-   */
-  /**
    * Re-render every overlay (AI suggestions, user comments, external comments)
    * after the underlying diff DOM has been rebuilt.
    *
    * Used by anything that destroys and re-mounts the diff: refreshPR, the
    * whitespace toggle and the pre-analysis refresh in PR mode, and in local
-   * mode (local.js) the whitespace toggle, the refresh and the scope change.
-   * The local base-branch change does not call it (main's behaviour, kept
-   * and characterized). Centralizing keeps the three
+   * mode (local.js) the whitespace toggle, the refresh and the scope and
+   * base-branch changes. Centralizing keeps the three
    * renderers from drifting: each one has its own clear()/append cycle and
    * forgetting any of them produces hard-to-spot bugs like "comments
    * disappeared after refresh".
@@ -1001,11 +993,19 @@ class PRManager {
         } else {
           // GET-only path: the local mirror is current; just re-anchor
           // rows on the freshly-rebuilt diff DOM.
-          // A load that was already running may have placed its rows on the
-          // diff before this one.
-          const running = window.externalCommentManager._inflight;
-          await window.externalCommentManager.loadAndRender();
-          if (running) await window.externalCommentManager.rerender();
+          const external = window.externalCommentManager;
+          const running = external._inflight;
+          if (!running) {
+            await external.loadAndRender();
+          } else {
+            // A sync can wait long for GitHub: draw what is there now. What it
+            // brings may have been placed for the diff before this one; in
+            // local mode the versions of the files are read again too.
+            await external.rerender();
+            running.catch(() => {})
+              .then(() => (window.PAIR_REVIEW_LOCAL_MODE ? external.loadAndRender() : external.rerender()))
+              .catch((err) => console.warn('[external-comments] re-render after a running load failed', err));
+          }
         }
       }
     } catch (err) {
@@ -1070,6 +1070,11 @@ class PRManager {
     return !window.PAIR_REVIEW_LOCAL_MODE || Boolean(this.linkedPR);
   }
 
+  /**
+   * Sync external review comments against the source system and render the
+   * results. Non-blocking from the user's perspective: a sync failure does
+   * not prevent rendering of any cached rows from a previous run.
+   */
   async _loadExternalComments() {
     if (!this._hasExternalComments()) return;
     if (!this.currentPR || !this.currentPR.id) return;
@@ -3578,6 +3583,7 @@ class PRManager {
     if (file.renamedFrom) {
       url += `&oldPath=${encodeURIComponent(file.renamedFrom)}`;
     }
+    if (this.currentBaseOverride) url += `&base=${encodeURIComponent(this.currentBaseOverride)}`;
 
     try {
       const fetchOptions = signal ? { signal } : undefined;
@@ -3595,6 +3601,10 @@ class PRManager {
         : null;
 
       if (!oldFile && !newFile) return false;
+      // Local mode: files that changed since the diff was made would replace
+      // it, under comments placed on its lines. It stays as it is until a refresh.
+      const shown = 'newBlob' in data ? window.HunkParser.blobIds(file.patch) : null;
+      if (shown && ((oldFile && !data.oldBlob?.startsWith(shown.left)) || (newFile && !data.newBlob?.startsWith(shown.right)))) return false;
       await this._yieldForDiffWork(signal);
       if (signal?.aborted) return false;
       if (options.waitForPointerIdle !== false) {
@@ -4296,7 +4306,7 @@ class PRManager {
       if (deferred) {
         // Applied later than asked for: nobody is waiting for the outcome.
         queueMicrotask(() => {
-          if (this._noteContextItems().created.length > 0) this.loadUserComments();
+          if (this._noteContextItems().created.length > 0) this._drawCommentsOfNewContextFiles();
         });
       }
       return entries;
@@ -4431,15 +4441,18 @@ class PRManager {
       ended();
       this.rebuildFileListWithContext();
       // Comments on lines of a file that has just become an item.
-      if (created.length > 0) {
-        await this.loadUserComments();
-        if (this._hasExternalComments()) await window.externalCommentManager?.rerender?.();
-      }
+      if (created.length > 0) await this._drawCommentsOfNewContextFiles();
     } catch (error) {
       ended();
       console.error('Error loading context files:', error);
     }
     return undefined;
+  }
+
+  /** @private */
+  async _drawCommentsOfNewContextFiles() {
+    await this.loadUserComments();
+    if (this._hasExternalComments()) await window.externalCommentManager?.rerender?.();
   }
 
   /**
@@ -7857,6 +7870,8 @@ class PRManager {
     const path = this._canonicalFilePath(filePath);
     if (!path || !this.pierreBridge?.files.has(path)) return;
     if (this.isFileCollapsed(path) === false) this._prioritizePierreContentUpgrade(path);
+    // A navigation like revealInDiff's: one that is still waiting gives way.
+    this._revealGen = (this._revealGen || 0) + 1;
     this.pierreBridge.scrollToItem(path, { align: 'start', behavior: 'smooth' });
   }
 
@@ -8800,6 +8815,8 @@ class PRManager {
     const bridge = this.pierreBridge;
     const path = this._canonicalFilePath(file);
     if (!bridge || !path || !bridge.files.has(path)) return;
+    // A navigation like revealInDiff's: one that is still waiting gives way.
+    this._revealGen = (this._revealGen || 0) + 1;
 
     const cached = this._contextContents.get(path);
     const totalLines = cached ? PRManager.countTextLines(cached.text) : 0;
@@ -8872,6 +8889,10 @@ class PRManager {
     }
 
     // 4. Check existing context files — expand range if needed
+    // An empty diff takes them out of the pane, but not out of the review.
+    if (this.contextFiles?.some(cf => cf.file === file) && this.pierreBridge?.files?.has?.(file) === false) {
+      await this.loadContextFiles();
+    }
     const existingEntries = this.contextFiles?.filter(cf => cf.file === file) || [];
     // A context file that is an item of the viewer: lines the reader has
     // revealed by hand are shown without a stored range, and need none. A
