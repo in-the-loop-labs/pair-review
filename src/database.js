@@ -6328,6 +6328,20 @@ class CouncilRepository {
   }
 
   /**
+   * The council a review last ran with
+   * @param {number} reviewId - Review ID
+   * @returns {Promise<Object|null>} Council record, or null when there was none or it is gone
+   */
+  async getLastUsedForReview(reviewId) {
+    const run = await queryOne(this.db, `
+      SELECT model FROM analysis_runs
+      WHERE review_id = ? AND provider = 'council' AND model != 'inline-config'
+      ORDER BY started_at DESC LIMIT 1
+    `, [reviewId]);
+    return run ? this.getById(run.model) : null;
+  }
+
+  /**
    * Update the last_used_at timestamp for a council (for MRU tracking)
    * @param {string} id - Council ID
    * @returns {Promise<boolean>} True if record was updated (council exists)

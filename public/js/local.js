@@ -351,8 +351,6 @@ class LocalManager {
           }
         }
 
-        const lastCouncilId = reviewSettings.last_council_id;
-
         // Resolve provider and model as a MATCHED pair so the council/advanced tabs
         // are never seeded with a cross-provider model (e.g. antigravity + opus), which
         // would blank the model <select> and be rejected by the backend.
@@ -364,11 +362,9 @@ class LocalManager {
           providersInfo
         );
 
-        // Determine default tab (priority: localStorage > repo settings > 'single')
+        // The tab the user chose here before
         const tabStorageKey = `pair-review-tab:local-${reviewId}`;
         const rememberedTab = localStorage.getItem(tabStorageKey);
-        const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
-        const defaultTab = rememberedTab || defaultCouncil.tab;
 
         // Restore custom instructions (priority: database > localStorage)
         const instructionsStorageKey = `pair-review-instructions:local-${reviewId}`;
@@ -385,11 +381,9 @@ class LocalManager {
         const config = await manager.analysisConfigModal.show({
           currentModel,
           currentProvider,
-          defaultTab,
           repoInstructions: repoSettings?.default_instructions || '',
           lastInstructions: lastInstructions,
-          lastCouncilId,
-          defaultCouncilId: defaultCouncil.councilId,
+          ...window.resolveDialogDefaults({ rememberedTab, repoSettings, reviewSettings, appConfig }),
           hasPr: false,
           // Prefer the repo-aware field when present (we passed owner+repo
           // to /api/config). For local sessions without a remote origin
@@ -501,7 +495,8 @@ class LocalManager {
         const data = await response.json();
         return {
           custom_instructions: data.custom_instructions || '',
-          last_council_id: data.last_council_id || null
+          last_council_id: data.last_council_id || null,
+          last_council_type: data.last_council_type || null
         };
       } catch (error) {
         console.warn('Error fetching last custom instructions:', error);

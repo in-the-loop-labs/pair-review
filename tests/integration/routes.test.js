@@ -3833,6 +3833,22 @@ describe('Config Endpoints', () => {
         expect(await withDefault('')).toBeNull();
         expect(await withDefault('deleted')).toBeNull();
       });
+
+      it('prefers the default from the settings page', async () => {
+        db.prepare("INSERT INTO councils (id, name, type, config) VALUES ('in-app', 'In-app', 'advanced', '{}')").run();
+        app.set('config', { ...app.get('config'), _globalOverrides: { default_council_id: 'in-app' } });
+        expect(await withDefault('deleted')).toEqual({ id: 'in-app', type: 'advanced' });
+      });
+
+      it('is null when the council cannot be read', async () => {
+        app.set('db', null);
+        expect(await withDefault('shared-1')).toBeNull();
+      });
+
+      it('answers 500 instead of hanging when the config cannot be served', async () => {
+        app.set('config', { get theme() { throw new Error('broken config'); } });
+        expect((await request(server).get('/api/config')).status).toBe(500);
+      });
     });
 
     it('should return config without sensitive data', async () => {
@@ -5407,6 +5423,27 @@ describe('Local Review Settings Endpoints', () => {
     if (db) {
       await closeTestDatabase(db);
     }
+  });
+
+  describe('last council in review-settings', () => {
+    it.each(['pr', 'local'])('names the last council of a %s review and its type, unless it is gone', async (mode) => {
+      const insert = mode === 'pr'
+        ? "INSERT INTO reviews (pr_number, repository, status) VALUES (4242, 'owner/repo', 'draft')"
+        : "INSERT INTO reviews (repository, status, review_type, local_path, local_head_sha) VALUES ('owner/repo', 'draft', 'local', '/tmp/last-council', 'abc')";
+      const id = db.prepare(insert).run().lastInsertRowid;
+      const url = mode === 'pr' ? '/api/pr/owner/repo/4242/review-settings' : `/api/local/${id}/review-settings`;
+      const last = async () => {
+        const { last_council_id, last_council_type } = (await request(server).get(url)).body;
+        return { last_council_id, last_council_type };
+      };
+
+      expect(await last()).toEqual({ last_council_id: null, last_council_type: null });
+      db.prepare("INSERT INTO councils (id, name, type, config) VALUES ('last-1', 'Last', 'council', '{}')").run();
+      db.prepare("INSERT INTO analysis_runs (id, review_id, provider, model, status) VALUES ('run-1', ?, 'council', 'last-1', 'completed')").run(id);
+      expect(await last()).toEqual({ last_council_id: 'last-1', last_council_type: 'council' });
+      db.prepare("DELETE FROM councils WHERE id = 'last-1'").run();
+      expect(await last()).toEqual({ last_council_id: null, last_council_type: null });
+    });
   });
 
   describe('GET /api/local/:reviewId/review-settings', () => {

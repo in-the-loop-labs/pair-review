@@ -633,7 +633,8 @@ class PRManager {
 
   /**
    * Build analysis config from repo defaults (no modal interaction).
-   * Used by auto-analyze (--ai) to honour the repository's default provider/council.
+   * Used by auto-analyze (--ai) to honour the repository's default provider/council,
+   * and the global default council where the repository has none.
    * When the default is a council, fetches the council config from the server so the
    * progress modal can render the voice/level layout.
    * @param {Object|null} repoSettings - Repo settings from fetchRepoSettings()
@@ -685,14 +686,8 @@ class PRManager {
       }
     }
 
-    // A CLI/env or delegation-URL provider/model override names a single
-    // provider, which is incompatible with a multi-voice council. When an
-    // override is active we bypass the repo's *default* council and force the
-    // single-provider path so `--provider` is always honored. (An explicit
-    // `?council=` above still wins, matching the backend precedence.)
-    const overrideActive = window.hasProviderModelOverride(appConfig, urlOverride);
-
-    if (!overrideActive && (defaultTab === 'council' || defaultTab === 'advanced') && councilId) {
+    // With a provider/model override the tab is 'single'.
+    if ((defaultTab === 'council' || defaultTab === 'advanced') && councilId) {
       // Fetch the full council config so the progress modal can render correctly
       let councilConfig = null;
       let councilName = null;
@@ -3217,13 +3212,10 @@ class PRManager {
       );
       const tabStorageKey = PRManager.getRepoStorageKey('pair-review-tab', owner, repo);
       const rememberedTab = localStorage.getItem(tabStorageKey);
-      const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
-      const defaultTab = rememberedTab || defaultCouncil.tab;
       const instructionsStorageKey = PRManager.getRepoStorageKey('pair-review-instructions', owner, repo);
       const lastInstructions = reviewSettings.custom_instructions
         ?? localStorage.getItem(instructionsStorageKey)
         ?? '';
-      const lastCouncilId = reviewSettings.last_council_id;
 
       this.analysisConfigModal.onTabChange = (tabId) => {
         localStorage.setItem(tabStorageKey, tabId);
@@ -3232,11 +3224,9 @@ class PRManager {
       const config = await this.analysisConfigModal.show({
         currentModel,
         currentProvider,
-        defaultTab,
         repoInstructions: repoSettings?.default_instructions || '',
         lastInstructions,
-        lastCouncilId,
-        defaultCouncilId: defaultCouncil.councilId
+        ...window.resolveDialogDefaults({ rememberedTab, repoSettings, reviewSettings, appConfig })
       });
 
       if (!config) return; // User cancelled
@@ -8121,7 +8111,8 @@ class PRManager {
       const data = await response.json();
       return {
         custom_instructions: data.custom_instructions || '',
-        last_council_id: data.last_council_id || null
+        last_council_id: data.last_council_id || null,
+        last_council_type: data.last_council_type || null
       };
     } catch (error) {
       console.warn('Error fetching last custom instructions:', error);
@@ -8221,8 +8212,6 @@ class PRManager {
         }
       }
 
-      const lastCouncilId = reviewSettings.last_council_id;
-
       // Resolve provider and model as a MATCHED pair so the council/advanced tabs
       // are never seeded with a cross-provider model (e.g. antigravity + opus), which
       // would blank the model <select> and be rejected by the backend.
@@ -8234,11 +8223,9 @@ class PRManager {
         providersInfo
       );
 
-      // Determine default tab (priority: localStorage > repo settings > 'single')
+      // The tab the user chose here before
       const tabStorageKey = PRManager.getRepoStorageKey('pair-review-tab', owner, repo);
       const rememberedTab = localStorage.getItem(tabStorageKey);
-      const defaultCouncil = window.resolveDefaultCouncil(repoSettings, appConfig);
-      const defaultTab = rememberedTab || defaultCouncil.tab;
 
       // Restore custom instructions (priority: database > localStorage)
       const instructionsStorageKey = PRManager.getRepoStorageKey('pair-review-instructions', owner, repo);
@@ -8255,11 +8242,9 @@ class PRManager {
       const config = await this.analysisConfigModal.show({
         currentModel,
         currentProvider,
-        defaultTab,
         repoInstructions: repoSettings?.default_instructions || '',
         lastInstructions: lastInstructions,
-        lastCouncilId,
-        defaultCouncilId: defaultCouncil.councilId,
+        ...window.resolveDialogDefaults({ rememberedTab, repoSettings, reviewSettings, appConfig }),
         hasPr: true,
         // Use the repo-aware field (we passed owner+repo to /api/config).
         // Fall back to the global field only if the response was malformed
