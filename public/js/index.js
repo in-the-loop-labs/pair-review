@@ -2217,7 +2217,7 @@
     var bulkAppConfig = {
       default_provider: window.__pairReview?.defaultProvider,
       default_model: window.__pairReview?.defaultModel,
-      default_council: window.__pairReview?.defaultCouncil || null,
+      default_council: window.__pairReview?.defaultCouncil,
       provider_override: window.__pairReview?.providerOverride || null,
       model_override: window.__pairReview?.modelOverride || null
     };
@@ -2226,15 +2226,12 @@
       providersInfo
     );
 
-    var defaultCouncil = window.resolveDefaultCouncil(commonRepo ? repoSettings : null, bulkAppConfig);
-
     var config = await bulkAnalysisConfigModal.show({
       currentModel: resolvedPair.model,
       currentProvider: resolvedPair.provider,
-      defaultTab: rememberedTab || defaultCouncil.tab,
+      ...window.resolveDialogDefaults({ rememberedTab, repoSettings, appConfig: bulkAppConfig }),
       repoInstructions: commonRepo ? (repoSettings?.default_instructions || '') : '',
       lastInstructions: lastInstructions,
-      defaultCouncilId: defaultCouncil.councilId,
       hasPr: true,
       hasGithubToken: window.__pairReview?.hasGithubToken !== false
     });

@@ -204,3 +204,22 @@ describe('hasProviderModelOverride', () => {
     expect(hasProviderModelOverride({}, { provider: null, model: null })).toBe(false);
   });
 });
+
+describe('resolveDialogDefaults', () => {
+  const { resolveDialogDefaults } = require('../../public/js/utils/provider-model.js');
+  const appConfig = { default_council: { id: 'shared', type: 'advanced' } };
+  const last = { last_council_id: 'last', last_council_type: 'council' };
+
+  it.each([
+    ['the global default council', {}, 'advanced', null, 'shared'],
+    ['the last council over the global default', { reviewSettings: last }, 'council', 'last', 'shared'],
+    ['the global default when the last council is gone', { reviewSettings: { last_council_id: null, last_council_type: null } }, 'advanced', null, 'shared'],
+    ["the repository's council over the global default", { repoSettings: { default_council_id: 'repo', default_tab: 'council' } }, 'council', null, 'repo'],
+    ['the tab the user chose before', { rememberedTab: 'single', reviewSettings: last }, 'single', 'last', 'shared'],
+    ['a single model for --provider', { appConfig: { ...appConfig, provider_override: 'pi' } }, 'single', null, null],
+    ["a single model for --provider, over the repository's council", { appConfig: { provider_override: 'pi' }, repoSettings: { default_council_id: 'repo', default_tab: 'council' } }, 'single', null, 'repo'],
+    ['a single model when nothing is set, also after a council run', { appConfig: {}, reviewSettings: last }, 'single', 'last', null]
+  ])('opens on %s', (_name, options, defaultTab, lastCouncilId, defaultCouncilId) => {
+    expect(resolveDialogDefaults({ appConfig, ...options })).toEqual({ defaultTab, lastCouncilId, defaultCouncilId });
+  });
+});

@@ -168,10 +168,10 @@ function hasProviderModelOverride(appConfig = {}, extraOverride = null) {
 }
 
 /**
- * The council to analyze with by default, and the tab to open the analysis
- * dialog on. The global default council applies where the repository has no
- * council of its own, also over the repository's default model, as in
- * resolveReviewConfig on the server. An override of provider or model rules it out.
+ * The council to analyze with by default, and its tab. The global default council
+ * applies where the repository has no council of its own, also over the
+ * repository's default model, as in resolveReviewConfig on the server. An override
+ * of provider or model asks for a single model.
  *
  * @param {Object|null} repoSettings
  * @param {Object} [appConfig] - /api/config response
@@ -179,11 +179,33 @@ function hasProviderModelOverride(appConfig = {}, extraOverride = null) {
  * @returns {{ councilId: string|null, tab: string }}
  */
 function resolveDefaultCouncil(repoSettings, appConfig = {}, extraOverride = null) {
+  const councilId = repoSettings?.default_council_id || null;
+  if (hasProviderModelOverride(appConfig, extraOverride)) return { councilId, tab: 'single' };
   const shared = appConfig?.default_council;
-  if (shared && !repoSettings?.default_council_id && !hasProviderModelOverride(appConfig, extraOverride)) {
-    return { councilId: shared.id, tab: shared.type };
-  }
-  return { councilId: repoSettings?.default_council_id || null, tab: repoSettings?.default_tab || 'single' };
+  if (shared && !councilId) return { councilId: shared.id, tab: shared.type };
+  return { councilId, tab: repoSettings?.default_tab || 'single' };
+}
+
+/**
+ * The tab the analysis dialog opens on, and the councils it preselects. The
+ * dialog prefers the review's last council over the default one, and each tab
+ * lists only its own type, so the tab has to follow the council.
+ *
+ * @param {Object} options
+ * @param {string|null} [options.rememberedTab] - Tab the user chose before; wins
+ * @param {Object|null} [options.repoSettings]
+ * @param {Object|null} [options.reviewSettings] - review-settings response
+ * @param {Object} [options.appConfig] - /api/config response
+ * @returns {{ defaultTab: string, lastCouncilId: string|null, defaultCouncilId: string|null }}
+ */
+function resolveDialogDefaults({ rememberedTab, repoSettings, reviewSettings, appConfig }) {
+  const { councilId, tab } = resolveDefaultCouncil(repoSettings, appConfig);
+  const councilTab = tab !== 'single' && reviewSettings?.last_council_type;
+  return {
+    defaultTab: rememberedTab || councilTab || tab,
+    lastCouncilId: reviewSettings?.last_council_id || null,
+    defaultCouncilId: councilId
+  };
 }
 
 if (typeof window !== 'undefined') {
@@ -191,9 +213,10 @@ if (typeof window !== 'undefined') {
   window.buildProviderModelScopes = buildProviderModelScopes;
   window.hasProviderModelOverride = hasProviderModelOverride;
   window.resolveDefaultCouncil = resolveDefaultCouncil;
+  window.resolveDialogDefaults = resolveDialogDefaults;
   window.canonicalModelId = canonicalModelId;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride, resolveDefaultCouncil, canonicalModelId };
+  module.exports = { resolveProviderModelPair, buildProviderModelScopes, hasProviderModelOverride, resolveDefaultCouncil, resolveDialogDefaults, canonicalModelId };
 }

@@ -10,7 +10,7 @@
  */
 
 const express = require('express');
-const { RepoSettingsRepository, ReviewRepository, PRMetadataRepository, CouncilRepository, queryOne } = require('../database');
+const { RepoSettingsRepository, ReviewRepository, PRMetadataRepository, CouncilRepository } = require('../database');
 const { getGlobalDefaultCouncilId } = require('../review-config');
 const {
   getAllProvidersInfo,
@@ -132,24 +132,27 @@ function resolveDefaultProviderModel(config) {
   return { provider, model: providerInfo?.defaultModel || getDefaultModel(config) };
 }
 
-/** The global default council as `{ id, type }`, or null when none is set or it is gone. */
-async function getDefaultCouncil(db, config) {
-  const id = getGlobalDefaultCouncilId(config);
-  if (!id) return null;
+/**
+ * Put the global default council in `res.locals` as `{ id, type }`, or null when
+ * none is set or it cannot be read. Apart from the handler, because Express does
+ * not catch what an async handler throws.
+ */
+async function loadDefaultCouncil(req, res, next) {
+  res.locals.defaultCouncil = null;
   try {
-    const council = await new CouncilRepository(db).getById(id);
-    return council && { id, type: council.type || 'advanced' };
+    const id = getGlobalDefaultCouncilId(req.app.get('config'));
+    const council = id && await new CouncilRepository(req.app.get('db')).getById(id);
+    if (council) res.locals.defaultCouncil = { id, type: council.type || 'advanced' };
   } catch (error) {
     logger.error('Error reading the default council:', error);
-    return null;
   }
+  next();
 }
 
-router.get('/api/config', async (req, res) => {
+router.get('/api/config', loadDefaultCouncil, (req, res) => {
   const config = req.app.get('config') || {};
   const cliOverrides = req.app.get('cliOverrides') || {};
   const defaultPair = resolveDefaultProviderModel(config);
-  const defaultCouncil = await getDefaultCouncil(req.app.get('db'), config);
 
   // Build chat_providers array with availability
   const chatAvailability = getAllCachedChatAvailability();
@@ -191,7 +194,7 @@ router.get('/api/config', async (req, res) => {
     comment_format: config.comment_format || 'legacy',
     default_provider: defaultPair.provider,
     default_model: defaultPair.model,
-    default_council: defaultCouncil,
+    default_council: res.locals.defaultCouncil,
     // Per-run CLI override from `--provider` / `--model`, threaded explicitly
     // from the CLI entry point via app.get('cliOverrides'). Surfaced as a
     // DEDICATED signal — not folded into default_provider/default_model above —
@@ -486,24 +489,18 @@ router.get('/api/pr/:owner/:repo/:number/review-settings', async (req, res) => {
     if (!review) {
       return res.json({
         custom_instructions: null,
-        last_council_id: null
+        last_council_id: null,
+        last_council_type: null
       });
     }
 
     // Find the last council used for this review
-    let last_council_id = null;
-    const lastCouncilRun = await queryOne(db, `
-      SELECT model FROM analysis_runs
-      WHERE review_id = ? AND provider = 'council' AND model != 'inline-config'
-      ORDER BY started_at DESC LIMIT 1
-    `, [review.id]);
-    if (lastCouncilRun) {
-      last_council_id = lastCouncilRun.model;
-    }
+    const lastCouncil = await new CouncilRepository(db).getLastUsedForReview(review.id);
 
     res.json({
       custom_instructions: review.custom_instructions || null,
-      last_council_id
+      last_council_id: lastCouncil?.id || null,
+      last_council_type: lastCouncil?.type || null
     });
 
   } catch (error) {
