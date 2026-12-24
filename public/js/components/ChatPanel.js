@@ -3876,6 +3876,7 @@ class ChatPanel {
     }
     lines.push(`- Source: ${sourceLabel}`);
     lines.push(`- Comment count: ${comments.length}`);
+    if (threadContext.note) lines.push(`- Position: ${threadContext.note}`);
 
     comments.forEach((c, idx) => {
       const author = c.author || 'unknown';

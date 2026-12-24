@@ -29,7 +29,7 @@ import { allCorpora, routeDiff, hunkHashes, prDiffResponse, localDiffResponse } 
 import {
   fileWrapper, filesInPane, inlineComment, inlineSuggestion, lineCards, fileSelector, rowCount,
   waitForContentUpgrade, waitForDiffSettled, waitForHighlightedDisplay, upgradeAwaitingDisplay, holdWorkerResults, isLineVisible,
-  assertNoOrphanHosts, BASE_CHANGE_KEEPS_CARDS
+  assertNoOrphanHosts
 } from './diff-dom.js';
 
 const { default: DEFAULT } = allCorpora();
@@ -273,15 +273,6 @@ test.describe('Re-rendering the whole diff: Local base-branch change', () => {
     // The counts come from data and never dropped.
     await expect(page.locator('.segment-btn[data-segment="comments"] .segment-count')).toHaveText(/^\(?2\)?$/);
 
-    if (!BASE_CHANGE_KEEPS_CARDS) {
-      // Characterization of main: this path renders the new diff and does not
-      // put anything back on it. The cards return with the next reload.
-      await waitForContentUpgrade(page, UTILS);
-      await expect(inlineComment(page, line)).toHaveCount(0);
-      await expect(inlineSuggestion(page, suggestion)).toHaveCount(0);
-      await expect(fileCard).toHaveCount(0);
-      await page.evaluate(() => Promise.all([window.prManager.loadUserComments(), window.prManager.loadAISuggestions()]));
-    }
     await expect(inlineComment(page, line)).toHaveCount(1);
     await expect(inlineComment(page, line)).toBeVisible();
     await expect(inlineComment(page, line)).toHaveAttribute('data-line-start', '6');

@@ -294,6 +294,7 @@ describe('ExternalCommentManager chat buttons', async () => {
         author: 'octocat',
         externalUrl: 'https://example.com/c/42',
         isOutdated: false,
+        isFileLevel: false,
       },
     });
   });
@@ -1629,5 +1630,86 @@ describe('ExternalCommentManager._fetchAllAndRender → panel handoff', () => {
     // Only the successful source contributed threads
     expect(arg).toHaveLength(1);
     expect(arg[0].id).toBe(99);
+  });
+});
+
+describe('ExternalCommentManager in a local review', () => {
+  const PR_HEAD = 'a'.repeat(40);
+  const EDITED = 'b'.repeat(40);
+  const BASE = 'c'.repeat(40);
+  const patch = (left, right) => `diff --git a/src/app.js b/src/app.js\nindex ${left}..${right} 100644\n--- a/src/app.js\n+++ b/src/app.js\n@@ -10 +10 @@\n-x\n+index ${PR_HEAD}..${PR_HEAD}\n`;
+
+  beforeEach(() => { document.body.innerHTML = ''; });
+  afterEach(() => { document.body.innerHTML = ''; delete window.aiPanel; vi.restoreAllMocks(); });
+
+  async function show(thread, patches) {
+    const { annotationOf } = buildDiffPane();
+    window.prManager.filePatches = new Map(patches ? [['src/app.js', patches]] : []);
+    window.aiPanel = { setExternalThreads: vi.fn() };
+    const chatPanel = { open: vi.fn() };
+    const mgr = makeManager({ chatPanel });
+    mgr.threadsBySource.set('github', [makeComment(thread)]);
+    await mgr.rerender();
+    document.querySelector('.external-comment-chat-btn').click();
+    return {
+      onLine: Boolean(annotationOf(1)),
+      note: document.querySelector('.external-comment-anchor-note')?.textContent,
+      panel: window.aiPanel.setExternalThreads.mock.calls[0][0][0],
+      chat: chatPanel.open.mock.calls[0][0].threadContext
+    };
+  }
+
+  it.each([
+    ['the diff shows that version', { blob: PR_HEAD }, {}, patch(BASE, PR_HEAD)],
+    ['the stored diff has short ids', { blob: PR_HEAD }, {}, patch('ccccccc', 'aaaaaaa')],
+    ['a left side is the same', { blob: BASE }, { side: 'LEFT' }, patch(BASE, EDITED)],
+    ['the file is only shown as context', { blob: PR_HEAD, working_blob: EDITED, context_blob: PR_HEAD }, {}, null]
+  ])('keeps a comment on its line when %s', async (_what, anchor, over, patches) => {
+    const shown = await show({ anchor, ...over }, patches);
+    expect(shown).toMatchObject({ onLine: true, note: undefined, panel: { line_start: 10 }, chat: { line_start: 10 } });
+  });
+
+  it.each([
+    ['the file was edited', { blob: PR_HEAD, working_blob: PR_HEAD }, {}, patch(BASE, EDITED), 'another version of this file'],
+    ['the left side is another base', { blob: BASE }, { side: 'LEFT' }, patch(PR_HEAD, PR_HEAD), 'another version of this file'],
+    ['the context file is another version', { blob: PR_HEAD, working_blob: PR_HEAD, context_blob: EDITED }, {}, null, 'another version of this file'],
+    ['its commit is not in the checkout', { blob: null, working_blob: EDITED }, {}, patch(BASE, EDITED), 'a version of this file that is not in this checkout']
+  ])('moves a comment to the file, everywhere, when %s', async (_what, anchor, over, patches, note) => {
+    const shown = await show({ anchor, ...over }, patches);
+    expect(shown).toMatchObject({
+      onLine: false, note: `Written on line 10 of ${note}`,
+      panel: { is_file_level: 1, line_start: null }, chat: { line_start: null, note: `Written on line 10 of ${note}` }
+    });
+  });
+
+  it('posts a sync that is asked for while a plain load runs', async () => {
+    buildDiffPane();
+    let answer;
+    global.fetch = vi.fn(() => new Promise((resolve) => { answer = () => resolve({ ok: true, json: async () => ({ threads: [] }) }); }));
+    const mgr = makeManager();
+    const load = mgr.loadAndRender();
+    const syncFn = vi.fn(async () => ({ count: 0 }));
+    const sync = mgr.syncAndRender({ syncFn });
+    answer();
+    await load;
+    await vi.waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    answer();
+    expect((await sync).syncResult).toEqual({ count: 0 });
+    expect(syncFn).toHaveBeenCalledTimes(1);
+    delete global.fetch;
+  });
+
+  it('drops the comments of the earlier PR, also those still on their way', async () => {
+    buildDiffPane();
+    let answer;
+    global.fetch = vi.fn(() => new Promise((resolve) => { answer = () => resolve({ ok: true, json: async () => ({ threads: [makeComment()] }) }); }));
+    const mgr = makeManager();
+    const load = mgr.loadAndRender();
+    await mgr.reset();
+    answer();
+    await load;
+    expect(mgr.getAllThreads()).toEqual([]);
+    expect(document.querySelector('.external-comment-row')).toBeNull();
+    delete global.fetch;
   });
 });

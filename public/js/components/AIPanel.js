@@ -80,7 +80,7 @@ class AIPanel {
         this.setupKeyboardNavigation();
         this.setupSegmentOverflow();
         // Hide the External segment when:
-        //   1. Local mode — no external source exists for local reviews.
+        //   1. Local mode — until the review has a PR (setExternalSegmentVisible).
         //   2. The `external_comments` feature toggle is off in config.
         // Both are synchronous flags (set before this constructor runs) so
         // the segment never flashes into view when it shouldn't.
@@ -856,6 +856,17 @@ class AIPanel {
         this.renderFindings();
     }
 
+    /** Local mode: the External segment is there while the review has a PR. */
+    setExternalSegmentVisible(visible) {
+        this.segmentExternalBtn?.toggleAttribute('hidden', !visible);
+        if (!visible && this.selectedSegment === 'external') {
+            this.selectedSegment = 'ai';
+            this.segmentBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.segment === 'ai'));
+            this.renderFindings();
+        }
+        this.updateSegmentScrollChevrons();
+    }
+
     /**
      * Handle segment button selection
      */
@@ -1465,6 +1476,7 @@ class AIPanel {
                         side: thread.side || 'RIGHT',
                         line_start: outdated ? thread.original_line_start : thread.line_start,
                         line_end: outdated ? thread.original_line_end : thread.line_end,
+                        note: thread.anchor_note,
                         comments: [
                             {
                                 author: thread.author,
@@ -1555,7 +1567,7 @@ class AIPanel {
         if (itemType === 'external') {
             const source = item.dataset.source || '';
             const threadId = item.dataset.threadId || itemId;
-            this.scrollToExternalThread(threadId, source, file, line);
+            this.scrollToExternalThread(threadId, source, file, line, { openFile: true });
             return;
         }
 
@@ -1665,12 +1677,26 @@ class AIPanel {
      * @param {string} source - External source key (e.g. 'github')
      * @param {string} file - File path for collapse-expand fallback
      * @param {string|number} line - Anchor line; used for file/line fallback
+     * @param {boolean} [options.openFile=false] - In a local review, open a
+     *   file outside the diff as a context file, so that its thread has a place
      */
-    async scrollToExternalThread(threadId, source, file, line) {
+    async scrollToExternalThread(threadId, source, file, line, { openFile = false } = {}) {
         const myGen = ++this._navGen;
         const manager = window.prManager;
         if (!manager?.revealInDiff) return;
         const external = window.externalCommentManager;
+
+        const thread = this.externalThreads?.find(t => String(t.id) === String(threadId));
+        if (openFile && thread?.anchor && file && !manager.pierreBridge?.files?.has(file)) {
+            // Counts as a navigation of the page, so a newer one wins.
+            const navigation = manager._revealGen = (manager._revealGen || 0) + 1;
+            const opened = await manager.ensureContextFile(file, line ? parseInt(line, 10) : null);
+            if (navigation !== manager._revealGen || myGen !== this._navGen) return;
+            if (!opened || !manager.pierreBridge?.files?.has(file)) {
+                window.toast?.showWarning(`${file} is not in this checkout, so its comment has no place here.`);
+                return;
+            }
+        }
 
         const findInDocument = () => {
             const card = threadId ? external?.findThreadCard?.(threadId, source) : null;

@@ -1033,6 +1033,10 @@ open for the branch, choose one from the menu there; it also links a PR by numbe
 The PR must be in the repository that the checkout's `origin` remote points to. If it was opened from a fork, it is
 not found by itself: link it by number. In a checkout of your fork, a PR in the upstream repository cannot be linked.
 
+With [`external_comments`](#configuration) on, the PR's review comments appear in the local review, read-only. A comment
+is shown on its line only if the diff shows the version of the file it was written on; otherwise it is at the top of the
+file, with a note. The header also says how many commits the checkout is ahead of or behind the PR.
+
 ## Claude Code Plugins
 
 pair-review provides three [Claude Code plugins](https://code.claude.com/docs/en/plugins) that bring AI-powered code review directly into Claude Code.
