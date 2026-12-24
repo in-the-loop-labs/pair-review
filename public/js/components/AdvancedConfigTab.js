@@ -182,22 +182,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
 
   _setupListeners(panel) {
     // Council selector
-    panel.querySelector('#council-selector')?.addEventListener('change', (e) => {
-      this.selectedCouncilId = e.target.value || null;
-      e.target.classList.toggle('new-council-selected', !this.selectedCouncilId);
-      if (this.selectedCouncilId) {
-        const council = this.councils.find(c => c.id === this.selectedCouncilId);
-        if (council) {
-          this._applyConfigToUI(council.config);
-          this._markClean();
-        }
-      } else {
-        // "New Council" selected — reset UI to blank defaults
-        this._applyConfigToUI(this._defaultConfig());
-        this._markDirty();
-      }
-      this._updateSaveButtonStates();
-    });
+    panel.querySelector('#council-selector')?.addEventListener('change', (e) => this._onCouncilPicked(e.target.value || null));
 
     // Save button
     panel.querySelector('#council-save-btn')?.addEventListener('click', () => this._saveCouncil());
@@ -492,60 +477,24 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
   // --- Dirty state tracking ---
 
   _readConfigFromUI() {
-    const panel = this.modal.querySelector('#tab-panel-advanced');
-    if (!panel) return this._defaultConfig();
+    const defaults = this._defaultConfig();
+    const panel = this._panel();
+    if (!panel) return defaults;
 
-    const config = { levels: {}, consolidation: {} };
-
+    const { orchestration, ...saved } = this._savedConfig || {};
+    const levels = { ...saved.levels };
     for (const level of [1, 2, 3]) {
-      const checkbox = panel.querySelector(`.level-checkbox[data-level="${level}"]`);
-      const enabled = checkbox?.checked || false;
-      const voices = [];
-
-      if (enabled) {
-        const wrappers = panel.querySelectorAll(`.participant-wrapper[data-level="${level}"]`);
-        wrappers.forEach(wrapper => {
-          const row = wrapper.querySelector('.voice-row');
-          const provider = row?.querySelector('.voice-provider')?.value;
-          const model = row?.querySelector('.voice-model')?.value;
-          const tier = row?.querySelector('.voice-tier')?.value;
-          const timeoutSelect = row?.querySelector('.adv-timeout');
-          const timeout = timeoutSelect ? parseInt(timeoutSelect.value, 10) : AdvancedConfigTab.DEFAULT_TIMEOUT;
-          const idx = wrapper.dataset.index;
-          const instructionsArea = wrapper.querySelector(`.voice-instructions-input[data-level="${level}"][data-index="${idx}"]`);
-          const customInstructions = instructionsArea?.value?.trim() || undefined;
-
-          if (provider && model) {
-            const voice = { provider, model, tier, timeout };
-            if (customInstructions) voice.customInstructions = customInstructions;
-            voices.push(voice);
-          }
-        });
-      }
-
-      config.levels[String(level)] = { enabled, voices };
-    }
-
-    // Orchestration
-    const orchRow = panel.querySelector('#orchestration-voice');
-    const orchTimeoutSelect = panel.querySelector('#adv-orchestration-timeout');
-    const orchInstrInput = panel.querySelector('#adv-orchestration-instructions');
-    const orchTimeout = orchTimeoutSelect ? parseInt(orchTimeoutSelect.value, 10) : AdvancedConfigTab.DEFAULT_TIMEOUT;
-    const orchCustomInstructions = orchInstrInput?.value?.trim() || undefined;
-    if (orchRow) {
-      config.consolidation = {
-        provider: orchRow.querySelector('.voice-provider')?.value || 'claude',
-        model: orchRow.querySelector('.voice-model')?.value || 'sonnet',
-        tier: orchRow.querySelector('.voice-tier')?.value || 'balanced',
-        timeout: orchTimeout,
-        ...(orchCustomInstructions ? { customInstructions: orchCustomInstructions } : {})
+      // A level that is off keeps its reviewers.
+      levels[level] = {
+        ...levels[level],
+        enabled: !!panel.querySelector(`.level-checkbox[data-level="${level}"]`)?.checked,
+        voices: this._readVoices(panel.querySelectorAll(`.participant-wrapper[data-level="${level}"] .voice-row`))
       };
     }
-
-    return config;
+    return { ...saved, levels, consolidation: this._readConsolidation(defaults.consolidation) };
   }
 
-  _applyConfigToUI(config) {
+  _applyConfigToUI(config, saved = false) {
     const panel = this.modal.querySelector('#tab-panel-advanced');
     if (!panel) return;
 
@@ -570,17 +519,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
           // Set values after adding to DOM
           const participantWrapper = voiceList.querySelector(`.participant-wrapper[data-level="${level}"][data-index="${i}"]`);
           const row = participantWrapper?.querySelector('.voice-row');
-          const providerSelect = row?.querySelector('.voice-provider');
-          if (providerSelect) {
-            this._populateProviderDropdown(providerSelect);
-            providerSelect.value = voice.provider;
-            providerSelect.dataset.previousProvider = voice.provider;
-            this._updateModelDropdown(providerSelect);
-            const modelSelect = row.querySelector('.voice-model');
-            if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, voice.model);
-            const tierSelect = row.querySelector('.voice-tier');
-            if (tierSelect) tierSelect.value = voice.tier || 'balanced';
-          }
+          if (row) this._fillVoice(row, voice, saved);
 
           // Mount and restore timeout value
           const mount = row?.querySelector(`.adv-timeout-mount[data-level="${level}"][data-index="${i}"]`);
@@ -607,39 +546,26 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
       }
     }
 
-    // Consolidation (read from 'consolidation' key, fall back to legacy 'orchestration')
-    const consolSection = config.consolidation || config.orchestration;
-    if (consolSection) {
-      const orchRow = panel.querySelector('#orchestration-voice');
-      if (orchRow) {
-        const providerSelect = orchRow.querySelector('.voice-provider');
-        if (providerSelect) {
-          this._populateProviderDropdown(providerSelect);
-          providerSelect.value = consolSection.provider;
-          providerSelect.dataset.previousProvider = consolSection.provider;
-          this._updateModelDropdown(providerSelect);
-          const modelSelect = orchRow.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, consolSection.model);
-          const tierSelect = orchRow.querySelector('.voice-tier');
-          if (tierSelect) tierSelect.value = consolSection.tier || 'balanced';
-        }
-      }
+    // Consolidation, also under its older key; a saved council without one gets the default
+    const savedConsolidation = config.consolidation || config.orchestration;
+    const consolSection = savedConsolidation || this._defaultConfig().consolidation;
+    const orchRow = panel.querySelector('#orchestration-voice');
+    if (orchRow) this._fillVoice(orchRow, consolSection, saved && !!savedConsolidation);
 
-      // Restore consolidation timeout
-      this._restoreOrchestrationTimeout(panel, consolSection);
+    // Restore consolidation timeout
+    this._restoreOrchestrationTimeout(panel, consolSection);
 
-      // Restore consolidation custom instructions
-      const orchInstrInput = panel.querySelector('#adv-orchestration-instructions');
-      const orchInstrArea = panel.querySelector('#adv-orchestration-instructions-area');
-      if (consolSection.customInstructions) {
-        if (orchInstrInput) orchInstrInput.value = consolSection.customInstructions;
-        if (orchInstrArea) orchInstrArea.style.display = '';
-        this._updateOrchestrationInstructionsIcon(panel, consolSection.customInstructions);
-      } else {
-        if (orchInstrInput) orchInstrInput.value = '';
-        if (orchInstrArea) orchInstrArea.style.display = 'none';
-        this._updateOrchestrationInstructionsIcon(panel, '');
-      }
+    // Restore consolidation custom instructions
+    const orchInstrInput = panel.querySelector('#adv-orchestration-instructions');
+    const orchInstrArea = panel.querySelector('#adv-orchestration-instructions-area');
+    if (consolSection.customInstructions) {
+      if (orchInstrInput) orchInstrInput.value = consolSection.customInstructions;
+      if (orchInstrArea) orchInstrArea.style.display = '';
+      this._updateOrchestrationInstructionsIcon(panel, consolSection.customInstructions);
+    } else {
+      if (orchInstrInput) orchInstrInput.value = '';
+      if (orchInstrArea) orchInstrArea.style.display = 'none';
+      this._updateOrchestrationInstructionsIcon(panel, '');
     }
   }
 

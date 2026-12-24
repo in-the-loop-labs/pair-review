@@ -6,13 +6,18 @@
  *
  * A subclass renders its own config shape through _buildHTML(),
  * _setupListeners(panel), _defaultConfig(), _readConfigFromUI(),
- * _applyConfigToUI(config) and _validateConfig(config), and defines:
+ * _applyConfigToUI(config, saved) and _validateConfig(config), and defines:
  *   static COUNCIL_TYPE     - 'council' or 'advanced', the saved type
  *   static AUTO_SAVE_PREFIX - name prefix of a council saved automatically
  *   static ID_PREFIX        - element id prefixes: { actions, text, orchestration }
  *   static INFO_TIP_PREFIX  - prefix that keeps info-tip ids unique on the page
  *   static TIMEOUT_DOM      - see utils/council-timeout.js
  *   static ownsCouncil(c)   - whether this tab can edit a saved council
+ *
+ * The form cannot show everything a council may hold: a provider can be
+ * unavailable, a model gone, a key unknown. So a row filled from a saved council
+ * keeps its saved voice, and reading the form changes only the fields the user
+ * changed (see _fillVoice and _readVoice).
  */
 class CouncilConfigTab {
   /** Info circle SVG icon for section tooltips */
@@ -59,6 +64,10 @@ class CouncilConfigTab {
 
     // Dirty state tracking
     this._isDirty = false;
+
+    this._savedConfig = null; // config of the saved council on screen
+    this._shown = '';         // the form as it was filled, to detect edits
+    this._pending = null;     // the running request; the panel is locked meanwhile
 
     // Character limit constants for custom instructions
     this.CHAR_LIMIT = 5000;
@@ -107,31 +116,63 @@ class CouncilConfigTab {
   }
 
   /**
-   * Load saved councils from the API, keeping those this tab can edit
+   * Load saved councils from the API, keeping those this tab can edit. A failed
+   * load keeps the councils known so far.
    */
   async loadCouncils() {
-    try {
-      const response = await fetch('/api/councils');
-      if (!response.ok) throw new Error('Failed to fetch councils');
-      const data = await response.json();
-      this.councils = (data.councils || []).filter(c => this.constructor.ownsCouncil(c));
-      this._councilsLoaded = true;
-      this._renderCouncilSelector();
-    } catch (error) {
-      console.error('Error loading councils:', error);
-      this.councils = [];
-      if (window.toast) {
-        window.toast.showError('Failed to load saved councils');
+    await this.whenIdle();
+    return this._locked(async () => {
+      try {
+        const response = await fetch('/api/councils');
+        if (!response.ok) throw new Error('Failed to fetch councils');
+        const data = await response.json();
+        this.councils = (data.councils || []).filter(c => this.constructor.ownsCouncil(c));
+        this._councilsLoaded = true;
+      } catch (error) {
+        console.error('Error loading councils:', error);
+        if (window.toast) window.toast.showError('Failed to load saved councils');
       }
-    }
+      this._renderCouncilSelector();
+    });
+  }
+
+  /** Resolves once no request is running. */
+  async whenIdle() {
+    while (this._pending) await this._pending;
   }
 
   /**
-   * Get the current council config for submission, in the tab's API format.
+   * Run a request with the panel locked, so nothing can be edited or selected
+   * that the request's result would then overwrite. Does nothing while another
+   * request runs.
+   * @param {function(): Promise} work
+   */
+  async _locked(work) {
+    if (this._pending) return;
+    const panel = this._panel();
+    if (panel) panel.inert = true;
+    const running = work();
+    this._pending = running.catch(() => {});
+    try {
+      await running;
+    } finally {
+      this._pending = null;
+      if (panel) panel.inert = false;
+    }
+  }
+
+  _selectedCouncil() {
+    return this.councils.find(c => c.id === this.selectedCouncilId);
+  }
+
+  /**
+   * Get the current council config for submission: a saved council without edits
+   * as it is stored, otherwise what the form says.
    * @returns {Object}
    */
   getCouncilConfig() {
-    return this._readConfigFromUI();
+    const council = this._isDirty ? null : this._selectedCouncil();
+    return council ? council.config : this._readConfigFromUI();
   }
 
   /**
@@ -156,32 +197,26 @@ class CouncilConfigTab {
   }
 
   /**
-   * Auto-save council if dirty before analysis starts.
+   * Save the council on screen as a new one before an analysis, unless it is
+   * already saved as it is.
    */
   async autoSaveIfDirty() {
+    await this.whenIdle();
     if (!this._isDirty && this.selectedCouncilId) return;
 
     const config = this._readConfigFromUI();
-    const { valid } = this._validateConfig(config);
-    if (!valid) return;
+    if (!this._validateConfig(config).valid) return;
 
-    try {
-      const timestamp = this._formatTimestamp(new Date());
-      let name;
-      if (this.selectedCouncilId) {
-        const existing = this.councils.find(c => c.id === this.selectedCouncilId);
-        const baseName = (existing?.name || this.constructor.AUTO_SAVE_PREFIX).replace(/\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/, '').trim();
-        name = `${baseName} ${timestamp}`;
-      } else {
-        name = `${this.constructor.AUTO_SAVE_PREFIX} ${timestamp}`;
+    const prefix = this.constructor.AUTO_SAVE_PREFIX;
+    const baseName = (this._selectedCouncil()?.name || prefix).replace(/\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/, '').trim();
+    await this._locked(async () => {
+      try {
+        await this._postCouncil(`${baseName} ${this._formatTimestamp(new Date())}`, config);
+      } catch (error) {
+        console.error('Auto-save council failed (non-blocking):', error);
+        if (window.toast) window.toast.showWarning('Council auto-save failed');
       }
-      await this._postCouncil(name, config);
-    } catch (error) {
-      console.error('Auto-save council failed (non-blocking):', error);
-      if (window.toast) {
-        window.toast.showWarning('Council auto-save failed');
-      }
-    }
+    });
   }
 
   /**
@@ -225,16 +260,10 @@ class CouncilConfigTab {
   }
 
   /**
-   * Set the default council ID to pre-select
+   * Set the council to pre-select once the councils are loaded.
    */
   setDefaultCouncilId(councilId) {
     this._pendingDefaultCouncilId = councilId;
-    // On a cached reopen the councils are already loaded, so loadCouncils() —
-    // and the _renderCouncilSelector() call that applies the pending default —
-    // will not run again (the modal instance is reused; see AnalysisConfigModal
-    // caching on window.analysisConfigModal). Apply it now so the saved/default
-    // council is restored instead of being silently dropped onto a blank
-    // "+ New Council" selection.
     if (this._councilsLoaded && this._injected) {
       this._renderCouncilSelector();
     }
@@ -247,10 +276,12 @@ class CouncilConfigTab {
    * in the index/bulk flow, across different repositories. Without this reset a
    * council selected in a previous run (or its pending default / dirty edits)
    * would carry over and could be displayed or submitted for the next batch.
+   * The councils are loaded again too: they may have been changed elsewhere.
    */
   reset() {
     this.selectedCouncilId = null;
     this._pendingDefaultCouncilId = null;
+    this._councilsLoaded = false;
     this._isDirty = false;
     if (!this._injected) return;
     const selector = this.modal.querySelector(this._id('actions', 'selector'));
@@ -258,7 +289,7 @@ class CouncilConfigTab {
       selector.value = '';
       selector.classList.add('new-council-selected');
     }
-    this._applyConfigToUI(this._defaultConfig());
+    this._show(this._defaultConfig());
     this._markClean();
   }
 
@@ -377,8 +408,94 @@ class CouncilConfigTab {
     });
   }
 
-  _populateProviderDropdown(select) {
-    const currentValue = select.value;
+  /**
+   * Fill the form from a config.
+   * @param {Object} config
+   * @param {boolean} [saved] - Whether it is a saved council's config, which the
+   *   form must not lose anything of
+   */
+  _show(config, saved = false) {
+    this._savedConfig = saved ? config : null;
+    this._applyConfigToUI(config, saved);
+    this._panel()?.querySelectorAll('.voice-row').forEach(row => {
+      if (row._saved) row._saved.form = this._formVoice(row);
+    });
+    this._shown = JSON.stringify(this._readConfigFromUI());
+  }
+
+  /** Whether the user changed the form since it was filled or saved. */
+  _hasEdits() {
+    return this._isDirty && JSON.stringify(this._readConfigFromUI()) !== this._shown;
+  }
+
+  /**
+   * Fill a row's provider, model and tier. A saved voice is remembered on the
+   * row, and shown even if its provider or model can no longer be chosen.
+   */
+  _fillVoice(row, voice, saved) {
+    const providerSelect = row.querySelector('.voice-provider');
+    const modelSelect = row.querySelector('.voice-model');
+    const tierSelect = row.querySelector('.voice-tier');
+    row._saved = saved ? { voice } : null;
+    if (modelSelect) modelSelect.innerHTML = '';
+    this._populateProviderDropdown(providerSelect, voice.provider);
+    providerSelect.dataset.previousProvider = providerSelect.value;
+    const modelId = this._savedModelId(providerSelect, voice.model);
+    if (modelSelect && [...modelSelect.options].some(o => o.value === modelId)) modelSelect.value = modelId;
+    if (tierSelect) tierSelect.value = voice.tier || 'balanced';
+  }
+
+  /** What a row's controls say, whether or not it was filled from a saved voice. */
+  _formVoice(row) {
+    const { orchestrationRowId, orchestrationTimeoutId, timeoutClass, voiceWrapperClass } = this.constructor.TIMEOUT_DOM;
+    const panel = this._panel();
+    const isOrchestration = row.id === orchestrationRowId;
+    const wrapper = isOrchestration ? panel : row.closest(`.${voiceWrapperClass}`);
+    const timeoutEl = wrapper.querySelector(isOrchestration ? `#${orchestrationTimeoutId}` : `.${timeoutClass}`);
+    const instructions = wrapper.querySelector(isOrchestration
+      ? this._id('orchestration', 'orchestration-instructions')
+      : '.voice-instructions-input');
+    const provider = row.querySelector('.voice-provider')?.value;
+    return {
+      provider,
+      model: row.querySelector('.voice-model')?.value,
+      tier: row.querySelector('.voice-tier')?.value,
+      timeout: timeoutEl ? parseInt(timeoutEl.value, 10) : this.constructor.DEFAULT_TIMEOUT,
+      customInstructions: (isOrchestration || this._takesInstructions(provider)) && instructions?.value?.trim() || undefined
+    };
+  }
+
+  /** Whether a reviewer on this provider can have its own instructions. */
+  _takesInstructions(_providerId) {
+    return true;
+  }
+
+  /** The voice a row stands for: its saved voice with the fields the user changed. */
+  _readVoice(row) {
+    const form = this._formVoice(row);
+    const saved = row._saved;
+    const voice = { ...saved?.voice };
+    const newProvider = form.provider !== saved?.form?.provider;
+    for (const [key, value] of Object.entries(form)) {
+      if (!newProvider && value === saved.form[key]) continue;
+      if (value === undefined) delete voice[key];
+      else voice[key] = value;
+    }
+    return voice;
+  }
+
+  /** The voices of the given rows, without rows that have nothing to choose. */
+  _readVoices(rows) {
+    return [...rows].map(row => this._readVoice(row)).filter(v => v.provider && v.model);
+  }
+
+  /** The consolidation row's voice, or the default when it has nothing to choose. */
+  _readConsolidation(fallback) {
+    const row = this._panel().querySelector(`#${this.constructor.TIMEOUT_DOM.orchestrationRowId}`);
+    return (row && this._readVoices([row])[0]) || fallback;
+  }
+
+  _populateProviderDropdown(select, wanted = select.value) {
     const isConsolidation = select.dataset.target === 'orchestration';
     select.innerHTML = '';
     const providerIds = Object.keys(this.providers).filter(id => {
@@ -395,13 +512,27 @@ class CouncilConfigTab {
       select.appendChild(opt);
     }
 
-    if (currentValue && providerIds.includes(currentValue)) {
-      select.value = currentValue;
+    const savedId = select.closest('.voice-row')?._saved?.voice.provider;
+    if (savedId && !providerIds.includes(savedId)) {
+      this._addUnavailable(select, savedId, this.providers[savedId]?.name);
+      providerIds.push(savedId);
+    }
+
+    if (wanted && providerIds.includes(wanted)) {
+      select.value = wanted;
     } else if (providerIds.length > 0) {
       select.value = providerIds[0];
     }
 
     this._updateModelDropdown(select);
+  }
+
+  /** Offer a saved choice that cannot be chosen anew. */
+  _addUnavailable(select, id, name) {
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = `${name || id} (unavailable)`;
+    select.appendChild(opt);
   }
 
   /**
@@ -416,38 +547,35 @@ class CouncilConfigTab {
   }
 
   _updateModelDropdown(providerSelect) {
-    const providerId = providerSelect.value;
-    const provider = this.providers[providerId];
-    if (!provider) return;
-
-    const container = providerSelect.closest('.voice-row');
-    const modelSelect = container?.querySelector('.voice-model');
+    const row = providerSelect.closest('.voice-row');
+    const modelSelect = row?.querySelector('.voice-model');
     if (!modelSelect) return;
 
     const currentModel = modelSelect.value;
-    const models = [...(provider.models || [])].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
+    const models = [...(this.providers[providerSelect.value]?.models || [])].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
     modelSelect.innerHTML = '';
     for (const model of models) {
       const opt = document.createElement('option');
       opt.value = model.id;
       opt.textContent = model.name;
-      opt.dataset.tier = model.tier;
+      opt.dataset.tier = model.tier || 'balanced';
       modelSelect.appendChild(opt);
     }
 
-    if (currentModel && models.some(m => m.id === currentModel)) {
-      modelSelect.value = currentModel;
-    } else {
-      const defaultModel = models.find(m => m.default) || models[0];
-      if (defaultModel) modelSelect.value = defaultModel.id;
+    const ids = models.map(m => m.id);
+    let fallback = (models.find(m => m.default) || models[0])?.id;
+    const saved = row._saved?.voice;
+    if (saved?.model && saved.provider === providerSelect.value) {
+      fallback = this._savedModelId(providerSelect, saved.model);
+      if (!ids.includes(fallback)) {
+        this._addUnavailable(modelSelect, fallback);
+        ids.push(fallback);
+      }
     }
+    modelSelect.value = ids.includes(currentModel) ? currentModel : (fallback ?? '');
 
-    // Auto-set tier
-    const tierSelect = container?.querySelector('.voice-tier');
-    if (tierSelect) {
-      const selectedModel = models.find(m => m.id === modelSelect.value);
-      if (selectedModel) tierSelect.value = selectedModel.tier || 'balanced';
-    }
+    // A new model brings its own tier; refilling the list must not reset a chosen one.
+    if (modelSelect.value !== currentModel) this._syncTierToModel(modelSelect);
   }
 
   /**
@@ -471,7 +599,6 @@ class CouncilConfigTab {
     const selector = this.modal.querySelector(this._id('actions', 'selector'));
     if (!selector) return;
 
-    const currentValue = selector.value;
     selector.innerHTML = '<option value="" class="council-option-new">+ New Council</option>';
     for (const council of this.councils) {
       const opt = document.createElement('option');
@@ -480,24 +607,59 @@ class CouncilConfigTab {
       selector.appendChild(opt);
     }
 
-    // Apply pending default
-    if (this._pendingDefaultCouncilId) {
-      const pendingId = this._pendingDefaultCouncilId;
-      this._pendingDefaultCouncilId = null;
-
-      const council = this.councils.find(c => c.id === pendingId);
-      if (council) {
-        selector.value = pendingId;
-        this.selectedCouncilId = pendingId;
-        selector.classList.remove('new-council-selected');
-        this._applyConfigToUI(council.config);
-        this._markClean();
-        return;
-      }
+    const pendingId = this._pendingDefaultCouncilId;
+    this._pendingDefaultCouncilId = null;
+    if (pendingId && this.councils.some(c => c.id === pendingId) && !this._hasEdits()) {
+      this._selectCouncil(pendingId);
+      return;
     }
 
-    if (currentValue) selector.value = currentValue;
-    selector.classList.toggle('new-council-selected', !selector.value);
+    if (this.selectedCouncilId && !this._selectedCouncil()) {
+      this.selectedCouncilId = null;
+      this._markDirty();
+    }
+    this._syncSelector();
+  }
+
+  _syncSelector() {
+    const selector = this.modal.querySelector(this._id('actions', 'selector'));
+    if (!selector) return;
+    selector.value = this.selectedCouncilId || '';
+    selector.classList.toggle('new-council-selected', !this.selectedCouncilId);
+  }
+
+  /** Show a saved council, or a blank one for null. */
+  _selectCouncil(councilId) {
+    this.selectedCouncilId = councilId;
+    const council = this._selectedCouncil();
+    if (council) {
+      this._show(council.config, true);
+      this._markClean();
+    } else {
+      this._show(this._defaultConfig());
+      this._markDirty();
+    }
+    this._syncSelector();
+  }
+
+  /** The user picked another council: ask before dropping unsaved edits. */
+  async _onCouncilPicked(councilId) {
+    if (this._pending) return this._syncSelector();
+    if (this._hasEdits()) {
+      this._syncSelector();
+      const discard = await this._confirm({
+        title: 'Discard changes?',
+        message: 'The changes to this council have not been saved.',
+        confirmText: 'Discard'
+      });
+      if (!discard) return;
+    }
+    this._selectCouncil(councilId);
+  }
+
+  async _confirm(options) {
+    if (!window.confirmDialog) return false;
+    return await window.confirmDialog.show({ confirmClass: 'btn-danger', ...options }) === 'confirm';
   }
 
   _markDirty() {
@@ -577,50 +739,67 @@ class CouncilConfigTab {
   }
 
   async _saveCouncil() {
-    const config = this._readConfigFromUI();
-    const { valid } = this._validateConfig(config);
-    if (!valid) {
-      if (window.toast) window.toast.showWarning('At least one review level must be enabled.');
-      return;
-    }
-    if (this.selectedCouncilId) {
-      try {
-        await this._putCouncil(this.selectedCouncilId, config);
-      } catch (error) {
-        console.error('Error saving council:', error);
-        if (window.toast) window.toast.showError('Failed to save council');
-      }
-    } else {
-      this._saveCouncilAs();
-    }
+    return this._locked(() => this._save());
   }
 
   async _saveCouncilAs() {
+    return this._locked(() => this._saveAs());
+  }
+
+  /** The form's config, or null after telling the user why it cannot be saved. */
+  _validConfig() {
     const config = this._readConfigFromUI();
-    const { valid } = this._validateConfig(config);
-    if (!valid) {
-      if (window.toast) window.toast.showWarning('At least one review level must be enabled.');
-      return;
+    const { valid, error } = this._validateConfig(config);
+    if (valid) return config;
+    if (window.toast) window.toast.showWarning(error);
+    return null;
+  }
+
+  async _save() {
+    const council = this._selectedCouncil();
+    if (!council) return this._saveAs();
+    const config = this._validConfig();
+    if (!config) return;
+
+    try {
+      const url = `/api/councils/${encodeURIComponent(council.id)}`;
+      const response = await fetch(url);
+      if (response.status === 404) {
+        if (window.toast) window.toast.showWarning('This council was deleted. Save it as a new one to keep it.');
+        return await this._saveAs();
+      }
+      if (!response.ok) throw new Error(`GET ${url} failed: ${response.status}`);
+      const current = (await response.json()).council;
+      if (JSON.stringify(current.config) !== JSON.stringify(council.config) && !await this._confirm({
+        title: 'Overwrite newer changes?',
+        message: `"${council.name}" was changed elsewhere since you opened it. Saving replaces those changes.`,
+        confirmText: 'Overwrite'
+      })) return;
+      await this._putCouncil(council.id, config);
+    } catch (error) {
+      console.error('Error saving council:', error);
+      if (window.toast) window.toast.showError('Failed to save council');
     }
+  }
+
+  async _saveAs() {
+    const config = this._validConfig();
+    if (!config) return;
 
     const dialog = window.textInputDialog;
     if (!dialog) return;
-    const currentCouncil = this.selectedCouncilId
-      ? this.councils.find(c => c.id === this.selectedCouncilId)
-      : null;
-    let name;
+    let name = this._selectedCouncil()?.name || '';
     while (true) {
       name = await dialog.show({
         title: 'Save Council As',
         label: 'Council name',
         placeholder: 'Enter a name for this council',
-        value: name || currentCouncil?.name || '',
+        value: name,
         confirmText: 'Save',
         confirmClass: 'btn-primary'
       });
       if (!name) return;
-      const duplicate = this.councils.find(c => c.name.toLowerCase() === name.toLowerCase());
-      if (!duplicate) break;
+      if (!this.councils.some(c => c.name.toLowerCase() === name.toLowerCase())) break;
       if (window.toast) window.toast.showWarning('A council with that name already exists.');
     }
     try {
@@ -632,21 +811,14 @@ class CouncilConfigTab {
   }
 
   async _putCouncil(councilId, config) {
-    const response = await fetch(`/api/councils/${councilId}`, {
+    const url = `/api/councils/${encodeURIComponent(councilId)}`;
+    const response = await fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config, type: this.constructor.COUNCIL_TYPE })
     });
-    if (!response.ok) {
-      throw new Error(`PUT /api/councils/${councilId} failed: ${response.status}`);
-    }
-    this._markClean();
-    await this.loadCouncils();
-    const selector = this.modal.querySelector(this._id('actions', 'selector'));
-    if (selector) {
-      selector.value = this.selectedCouncilId;
-      selector.classList.remove('new-council-selected');
-    }
+    if (!response.ok) throw new Error(`PUT ${url} failed: ${response.status}`);
+    this._showSaved((await response.json()).council);
   }
 
   async _postCouncil(name, config) {
@@ -655,18 +827,17 @@ class CouncilConfigTab {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, config, type: this.constructor.COUNCIL_TYPE })
     });
-    if (!response.ok) {
-      throw new Error(`POST /api/councils failed: ${response.status}`);
-    }
-    const data = await response.json();
-    this.selectedCouncilId = data.council.id;
+    if (!response.ok) throw new Error(`POST /api/councils failed: ${response.status}`);
+    this._showSaved((await response.json()).council);
+  }
+
+  /** The council on screen is now saved as this one. */
+  _showSaved(council) {
+    this.councils = [council, ...this.councils.filter(c => c.id !== council.id)];
+    this.selectedCouncilId = council.id;
+    this._shown = JSON.stringify(this._readConfigFromUI());
     this._markClean();
-    await this.loadCouncils();
-    const selector = this.modal.querySelector(this._id('actions', 'selector'));
-    if (selector) {
-      selector.value = this.selectedCouncilId;
-      selector.classList.remove('new-council-selected');
-    }
+    this._renderCouncilSelector();
   }
 
   async _exportCouncil() {
@@ -681,44 +852,30 @@ class CouncilConfigTab {
   }
 
   async _deleteCouncil() {
-    if (!this.selectedCouncilId) return;
+    return this._locked(async () => {
+      const council = this._selectedCouncil();
+      if (!council || !await this._confirm({
+        title: 'Delete Council',
+        message: `Are you sure you want to delete "${council.name}"?`,
+        confirmText: 'Delete'
+      })) return;
 
-    const council = this.councils.find(c => c.id === this.selectedCouncilId);
-    const councilName = council?.name || 'this council';
-
-    const confirmDlg = window.confirmDialog;
-    if (!confirmDlg) return;
-    const result = await confirmDlg.show({
-      title: 'Delete Council',
-      message: `Are you sure you want to delete "${councilName}"?`,
-      confirmText: 'Delete',
-      confirmClass: 'btn-danger'
-    });
-    if (result !== 'confirm') return;
-
-    try {
-      const response = await fetch(`/api/councils/${this.selectedCouncilId}`, { method: 'DELETE' });
-      if (!response.ok) {
-        throw new Error(`DELETE /api/councils/${this.selectedCouncilId} failed: ${response.status}`);
+      try {
+        const url = `/api/councils/${encodeURIComponent(council.id)}`;
+        const response = await fetch(url, { method: 'DELETE' });
+        if (!response.ok) throw new Error(`DELETE ${url} failed: ${response.status}`);
+      } catch (error) {
+        console.error('Error deleting council:', error);
+        if (window.toast) window.toast.showError('Failed to delete council');
+        return;
       }
-
+      this.councils = this.councils.filter(c => c.id !== council.id);
       this.selectedCouncilId = null;
-      this._applyConfigToUI(this._defaultConfig());
+      this._show(this._defaultConfig());
       this._markClean();
-      await this.loadCouncils();
-
-      const selector = this.modal.querySelector(this._id('actions', 'selector'));
-      if (selector) {
-        selector.value = '';
-        selector.classList.add('new-council-selected');
-      }
-      this._updateSaveButtonStates();
-
+      this._renderCouncilSelector();
       if (window.toast) window.toast.showSuccess('Council deleted');
-    } catch (error) {
-      console.error('Error deleting council:', error);
-      if (window.toast) window.toast.showError('Failed to delete council');
-    }
+    });
   }
 }
 
