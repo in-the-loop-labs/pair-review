@@ -944,6 +944,9 @@ class LocalManager {
       manager.diffOptionsDropdown.branchAvailable = result.branchAvailable;
     }
 
+    // The branch or its PR may have changed too
+    this.prPill?.lookUp();
+
     // Clear stale state after successful refresh
     manager._hideStaleBadge();
     manager._stalenessPromise = null;
@@ -1106,6 +1109,13 @@ class LocalManager {
 
       // Update header with local info
       this.updateLocalHeader(reviewData);
+
+      const prInfo = document.getElementById('local-pr-info');
+      if (prInfo && window.LocalPRPill) {
+        this.prPill = new window.LocalPRPill(prInfo, this.reviewId);
+        this.prPill.showStored(reviewData.associatedPR);
+        this.prPill.lookUp();
+      }
 
       // Apply per-repo header link customisation (Phase 7: alt-host support).
       // Only render the external link when the local review is associated
