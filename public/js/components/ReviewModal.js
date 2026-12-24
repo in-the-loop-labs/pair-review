@@ -664,7 +664,7 @@ class ReviewModal {
         const reviewUrl = result.reviewUrl || result.github_url;
         if (isDraft) {
           window.toast.showSuccess(
-            `Draft review submitted to ${ReviewModal.escapeHtml(ReviewModal.hostName())} successfully!`,
+            `Draft review submitted to ${ReviewModal.hostName()} successfully!`,
             {
               duration: 5000
             }
@@ -674,7 +674,7 @@ class ReviewModal {
             'Review submitted successfully!',
             {
               link: reviewUrl,
-              linkText: `View on ${ReviewModal.escapeHtml(ReviewModal.hostName())}`,
+              linkText: `View on ${ReviewModal.hostName()}`,
               duration: 5000
             }
           );
@@ -685,7 +685,7 @@ class ReviewModal {
         const count = editedUpdates.failed.length;
         const first = editedUpdates.failed[0].error?.message || 'Update failed';
         window.toast?.showWarning(
-          `Review submitted, but ${count} edited ${count === 1 ? 'comment' : 'comments'} could not be updated on ${ReviewModal.escapeHtml(ReviewModal.hostName())}: ${ReviewModal.escapeHtml(first)}`,
+          `Review submitted, but ${count} edited ${count === 1 ? 'comment' : 'comments'} could not be updated on ${ReviewModal.hostName()}: ${first}`,
           8000
         );
       }

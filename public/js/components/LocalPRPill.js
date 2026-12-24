@@ -14,6 +14,7 @@ class LocalPRPill {
     this.answer = null;
     this.latest = 0;
     this.busy = false;
+    this.menu = null;
     this.closeMenu = null;
   }
 
@@ -49,14 +50,18 @@ class LocalPRPill {
   async _act(...request) {
     if (this.busy) return;
     this.busy = true;
+    let failed = false;
     try {
       const answer = await this._request(...request);
       if (answer.reason) window.toast?.showError(answer.message);
     } catch (error) {
+      failed = true;
       window.toast?.showError(`Could not change the PR: ${error.message}`);
     } finally {
       this.busy = false;
     }
+    // This request may have pushed aside a lookup that was still running.
+    if (failed) await this.lookUp();
   }
 
   async _enterNumber() {
@@ -66,20 +71,18 @@ class LocalPRPill {
       placeholder: '123',
       confirmText: 'Link'
     });
+    this.container.querySelector('button')?.focus();
     if (!input) return;
-    const number = Number(input.trim().match(/^#?(\d+)$|^https?:\/\/[^?#]+\/pull\/(\d+)/)?.slice(1).find(Boolean));
-    if (!number) {
-      window.toast?.showError('Enter a PR number, or the URL of a PR.');
-      return;
-    }
-    await this._act('PUT', '', { number });
+    const [, number] = input.match(/^#?(\d+)$/) || [];
+    await this._act('PUT', '', number ? { number: Number(number) } : { url: input });
   }
 
   _render(answer) {
+    const hadFocus = [this.container, this.menu].some((element) => element?.contains(document.activeElement));
     this.answer = answer;
     this.closeMenu?.();
     this.container.replaceChildren();
-    const { associatedPR: pr, candidates = [], reason, message } = answer;
+    const { associatedPR: pr, candidates = [], reason } = answer;
     // Nothing to offer: not on GitHub, no token, or not on the review's branch.
     const hidden = !pr && reason && !['host-unknown', 'host-not-configured'].includes(reason);
     this.container.hidden = Boolean(hidden);
@@ -89,12 +92,6 @@ class LocalPRPill {
     pill.className = 'local-pr-pill';
     this.container.append(pill);
 
-    if (!pr && reason) {
-      pill.classList.add('empty');
-      pill.textContent = 'PR unavailable';
-      pill.title = message;
-      return;
-    }
     if (pr) pill.append(this._link(pr));
 
     const menuButton = document.createElement('button');
@@ -106,11 +103,12 @@ class LocalPRPill {
       menuButton.title = 'Change the linked PR';
     } else {
       pill.classList.add('empty');
-      menuButton.append(candidates.length > 1 ? `${candidates.length} open PRs` : 'Link PR');
+      menuButton.append(reason ? 'PR unavailable' : candidates.length > 1 ? `${candidates.length} open PRs` : 'Link PR');
     }
     menuButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.427 7.427l3.396 3.396a.25.25 0 00.354 0l3.396-3.396A.25.25 0 0011.396 7H4.604a.25.25 0 00-.177.427z"/></svg>');
     menuButton.addEventListener('click', () => (this.closeMenu ? this.closeMenu() : this._openMenu(menuButton)));
     pill.append(menuButton);
+    if (hadFocus) menuButton.focus();
   }
 
   _link(pr) {
@@ -122,6 +120,7 @@ class LocalPRPill {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.title = `${pr.title || 'PR'} (${state})${pr.author ? ` by ${pr.author}` : ''}`;
+    link.setAttribute('aria-label', `PR #${pr.number}: ${link.title}`);
     link.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg>';
     const number = document.createElement('span');
     number.className = 'local-pr-number';
@@ -141,21 +140,29 @@ class LocalPRPill {
 
   /** The header clips what overflows it, so the menu hangs on the page. */
   _openMenu(button) {
-    const { associatedPR: pr, candidates = [], unlinked } = this.answer;
+    const { associatedPR: pr, candidates = [], unlinked, reason, message } = this.answer;
     const menu = document.createElement('div');
     menu.className = 'local-pr-menu';
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', message || 'PR of this review');
+    if (!pr && reason) {
+      const why = document.createElement('p');
+      why.textContent = message;
+      menu.append(why);
+    }
     const add = (label, action) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.textContent = label;
-      item.addEventListener('click', () => { this.closeMenu?.(); action(); });
+      item.addEventListener('click', () => { this.closeMenu?.(); button.focus(); action(); });
       menu.append(item);
     };
     for (const { number, title } of candidates) add(`Link #${number} ${title}`, () => this._act('PUT', '', { number }));
-    add(pr ? 'Link another PR…' : 'Link a PR by number…', () => this._enterNumber());
-    if (pr?.chosen || unlinked) add('Find the PR of this branch', () => this._act('POST', '/lookup', { reset: true }));
+    add(pr ? 'Link another PR…' : 'Link a PR…', () => this._enterNumber());
+    if (pr?.chosen || unlinked || reason === 'host-not-configured') add('Find the PR of this branch', () => this._act('POST', '/lookup', { reset: true }));
     if (pr) add('Unlink this PR', () => this._act('DELETE'));
     document.body.append(menu);
+    this.menu = menu;
 
     const { left, bottom } = button.getBoundingClientRect();
     menu.style.top = `${bottom + 6}px`;
@@ -164,8 +171,10 @@ class LocalPRPill {
 
     const onClick = (event) => { if (!menu.contains(event.target) && !button.contains(event.target)) this.closeMenu?.(); };
     const onKey = (event) => {
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
+      const items = [...menu.querySelectorAll('button')];
+      const leaving = event.key === 'Tab' && document.activeElement === items.at(event.shiftKey ? 0 : -1);
+      if (event.key !== 'Escape' && !leaving) return;
+      if (event.key === 'Escape') event.stopPropagation();
       this.closeMenu?.();
       button.focus();
     };
@@ -173,6 +182,7 @@ class LocalPRPill {
     document.addEventListener('keydown', onKey, true);
     this.closeMenu = () => {
       this.closeMenu = null;
+      this.menu = null;
       menu.remove();
       button.setAttribute('aria-expanded', 'false');
       document.removeEventListener('click', onClick, true);

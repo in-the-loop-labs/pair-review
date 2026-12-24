@@ -38,7 +38,7 @@ const SCHEMA_SQL = {
       local_head_branch TEXT,
       local_scope_start TEXT DEFAULT 'unstaged',
       local_scope_end TEXT DEFAULT 'untracked',
-      associated_pr TEXT
+      associated_prs TEXT
     )
   `,
 

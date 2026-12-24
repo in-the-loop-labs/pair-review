@@ -44,6 +44,7 @@ test.describe('The PR of a local review', () => {
     await page.getByRole('button', { name: 'Unlink this PR' }).click();
     await expect(page.getByRole('button', { name: 'Link PR' })).toBeVisible();
     await expect(link).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Link PR' })).toBeFocused();
     expect(requests.map((r) => r.method)).toEqual(['POST', 'DELETE']);
   });
 
@@ -63,17 +64,28 @@ test.describe('The PR of a local review', () => {
     test.use({ expectedConsoleErrors: [/404 \(Not Found\)/] });
 
     test('keeps the PR and says so', async ({ page }) => {
-      await answerWith(page, {
+      const requests = await answerWith(page, {
         POST: { associatedPR: PR, unlinked: false, candidates: [] },
-        PUT: { status: 404, json: { error: 'Pull request #9 not found' } }
+        PUT: { status: 404, json: { error: 'No <b>PR</b> #9' } }
       });
       await page.goto('/local/2');
       await page.getByRole('button', { name: 'Change the linked PR' }).click();
       await page.getByRole('button', { name: 'Link another PR…' }).click();
       await page.locator('#text-input-dialog-input').fill('https://github.com/test-owner/test-repo/pull/9/files');
       await page.locator('#text-input-dialog-btn').click();
-      await expect(page.getByText('Pull request #9 not found')).toBeVisible();
+      await expect(page.getByText('No <b>PR</b> #9')).toBeVisible();
       await expect(page.locator('#local-pr-info a')).toContainText('#7');
+      expect(requests.find((r) => r.method === 'PUT').body).toEqual({ url: 'https://github.com/test-owner/test-repo/pull/9/files' });
     });
+  });
+
+  test('says why there is no PR, and what to do', async ({ page }) => {
+    await answerWith(page, { POST: { associatedPR: null, unlinked: false, candidates: [], reason: 'host-unknown', message: 'Link the PR by its URL.' } });
+    await page.goto('/local/2');
+    await page.getByRole('button', { name: 'PR unavailable' }).click();
+    await expect(page.getByText('Link the PR by its URL.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Link a PR…' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.local-pr-menu')).toHaveCount(0);
   });
 });

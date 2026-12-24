@@ -41,7 +41,7 @@ const { getDefaultBranch, tryGraphiteState } = require('../git/base-branch');
 const { CommentRepository } = require('../database');
 const { runExecutableAnalysis, getChangedFiles } = require('./executable-analysis');
 const { rejectUrlLikeLocalReviewPath } = require('../utils/local-path-input');
-const { lookUpLocalPR, chooseLocalPR, unlinkLocalPR, currentRecord, toAssociatedPR } = require('../providers/local-pr');
+const { lookUpLocalPR, chooseLocalPR, unlinkLocalPR, storedLocalPR } = require('../providers/local-pr');
 const reviewsRouter = require('./reviews');
 const summaryGenerator = require('../ai/summary-generator');
 const tourGenerator = require('../ai/tour-generator');
@@ -692,10 +692,7 @@ router.get('/api/local/:reviewId', async (req, res) => {
     }
 
     // Only what is stored; the page then asks POST .../associated-pr/lookup.
-    const onReviewBranch = !review.local_head_branch || review.local_head_branch === branchName;
-    const prRecord = onReviewBranch
-      ? currentRecord(await reviewRepo.getAssociatedPR(reviewId), { branch: branchName, repository: repositoryName })
-      : null;
+    const associatedPR = await storedLocalPR({ db, review, branch: branchName });
 
     const metadataElapsed = Date.now() - tEndpoint;
     if (metadataElapsed > 200) {
@@ -719,7 +716,7 @@ router.get('/api/local/:reviewId', async (req, res) => {
       branchAvailable,
       stackData,
       shaAbbrevLength,
-      associatedPR: toAssociatedPR(prRecord),
+      associatedPR,
       createdAt: review.created_at,
       updatedAt: review.updated_at
     });
@@ -834,7 +831,7 @@ function associatedPRHandler(action, readParams = () => ({})) {
       res.json(await action({ db, config: req.app.get('config') || {}, reviewId, ...params }));
     } catch (error) {
       logger.warn(`PR of local review ${reviewId}: ${error.message}`);
-      res.status(error.status === 404 ? 404 : 502).json({ error: error.message });
+      res.status([400, 404].includes(error.status) ? error.status : 502).json({ error: error.message });
     }
   };
 }
@@ -842,8 +839,10 @@ function associatedPRHandler(action, readParams = () => ({})) {
 router.post('/api/local/:reviewId/associated-pr/lookup',
   associatedPRHandler(lookUpLocalPR, ({ reset }) => ({ reset: reset === true })));
 router.put('/api/local/:reviewId/associated-pr',
-  associatedPRHandler(chooseLocalPR, ({ number }) => (Number.isInteger(number) && number > 0
-    ? { number } : { error: 'number must be a positive integer' })));
+  associatedPRHandler(chooseLocalPR, ({ number, url }) => {
+    if (typeof url === 'string' && url) return { url };
+    return Number.isInteger(number) && number > 0 ? { number } : { error: 'Give a PR number or URL' };
+  }));
 router.delete('/api/local/:reviewId/associated-pr', associatedPRHandler(unlinkLocalPR));
 
 /**

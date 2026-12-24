@@ -17,7 +17,7 @@ describe('the PR of a local review', () => {
 
   const deps = () => ({
     getCurrentBranch: async () => checkout.branch,
-    getRepositoryName: async () => 'o/r',
+    getRepositoryName: async () => checkout.repository,
     getRemoteHostname: () => checkout.remote,
     createClient: (binding) => {
       bindings.push(binding);
@@ -36,7 +36,7 @@ describe('the PR of a local review', () => {
   });
   const call = (action, params = {}) => action({ db, config, reviewId, _deps: deps(), ...params });
   const lookUp = (params) => call(lookUpLocalPR, params);
-  const stored = () => repo.getAssociatedPR(reviewId);
+  const stored = (branch = 'feature') => repo.getAssociatedPR(reviewId, branch);
 
   beforeEach(async () => {
     savedToken = process.env.GITHUB_TOKEN;
@@ -46,7 +46,7 @@ describe('the PR of a local review', () => {
     reviewId = await repo.upsertLocalReview({
       localPath: '/checkout', localHeadSha: 'abc', repository: 'o/r', localHeadBranch: 'feature'
     });
-    checkout = { branch: 'feature', remote: 'github.com' };
+    checkout = { branch: 'feature', remote: 'github.com', repository: 'o/r' };
     prs = [pr(1)];
     bindings = [];
     config = { github_token: 'GH' };
@@ -117,7 +117,27 @@ describe('the PR of a local review', () => {
     await repo.updateReview(reviewId, { local_head_branch: 'next' });
     checkout.branch = 'next';
     expect((await lookUp()).associatedPR).toBeNull();
-    expect(await stored()).toBeNull();
+    expect(await stored('next')).toBeNull();
+  });
+
+  it.each([
+    ['an unlink', (c) => c(unlinkLocalPR), { associatedPR: null, unlinked: true }],
+    ['a choice', (c) => c(chooseLocalPR, { number: 2 }), { associatedPR: { number: 2, chosen: true } }]
+  ])('keeps %s while other branches are visited', async (_what, decide, expected) => {
+    await repo.updateLocalScope(reviewId, 'unstaged', 'untracked');
+    prs = [pr(1), pr(2, { branch: 'other' })];
+    await decide(call);
+    checkout.branch = 'other';
+    expect((await lookUp()).associatedPR).toMatchObject({ number: 2, chosen: false });
+    checkout.branch = 'feature';
+    expect(await lookUp()).toMatchObject(expected);
+  });
+
+  it('does not show the PR of another repository after origin changed', async () => {
+    await call(chooseLocalPR, { number: 1 });
+    checkout.repository = 'fork/r';
+    prs = [];
+    expect((await lookUp()).associatedPR).toBeNull();
   });
 
   it('keeps the record when GitHub cannot be reached', async () => {
@@ -136,6 +156,19 @@ describe('the PR of a local review', () => {
     });
     expect(await lookUpLocalPR({ db, config, reviewId, _deps: slow })).toMatchObject({ associatedPR: null, unlinked: true });
     expect((await stored()).unlinked).toBe(true);
+  });
+
+  it('does not undo an unlink that happens while a PR is being linked', async () => {
+    const slow = deps();
+    slow.createClient = () => ({ fetchPullRequest: async () => { await call(unlinkLocalPR); return pr(1); } });
+    expect(await chooseLocalPR({ db, config, reviewId, number: 1, _deps: slow })).toMatchObject({ unlinked: true });
+  });
+
+  it('links a PR by URL only if it is in this repository', async () => {
+    expect((await call(chooseLocalPR, { url: 'https://github.com/O/r/pull/1/files' })).associatedPR.number).toBe(1);
+    for (const url of ['https://github.com/upstream/r/pull/1', 'https://git.corp.example/o/r/pull/1', 'https://github.com/o/r/issues/1']) {
+      await expect(call(chooseLocalPR, { url })).rejects.toMatchObject({ status: 400 });
+    }
   });
 
   it('keeps the PR the user chose when a lookup finishes first', async () => {
@@ -186,6 +219,46 @@ describe('the PR of a local review', () => {
       expect(await lookUp()).toMatchObject({ associatedPR: null, reason: 'host-not-configured' });
       expect(bindings).toHaveLength(1);
       expect(await stored()).toEqual(before);
+    });
+
+    it('that is no longer configured is not replaced behind a github.com remote either', async () => {
+      config = { github_token: 'GH', repos: { 'o/r': { api_host: ALT, token: 'ALT' } } };
+      await call(chooseLocalPR, { number: 1 });
+      expect((await stored()).host).toBe(ALT);
+      config = { github_token: 'GH' };
+      expect((await lookUp()).reason).toBe('host-not-configured');
+      expect((await lookUp({ reset: true })).associatedPR).toMatchObject({ number: 1, chosen: false });
+      expect((await stored()).host).toBeNull();
+    });
+
+    it('behind an SSH alias is unknown until a URL settles it', async () => {
+      checkout.remote = 'gitserver';
+      expect((await lookUp()).reason).toBe('host-unknown');
+      expect((await call(chooseLocalPR, { number: 1 })).reason).toBe('host-unknown');
+      expect(bindings).toEqual([]);
+      expect((await call(chooseLocalPR, { url: 'https://github.com/o/r/pull/1' })).associatedPR.number).toBe(1);
+      expect((await lookUp()).associatedPR.number).toBe(1);
+      expect((await lookUp({ reset: true })).associatedPR).toMatchObject({ number: 1, chosen: false });
+    });
+
+    describe('with a url_pattern that matches every repository', () => {
+      beforeEach(() => {
+        config = { github_token: 'GH', repos: { 'team/mono': {
+          api_host: ALT, token: 'ALT', url_pattern: '^https://git\\.corp\\.example/(?<owner>[^/]+)/(?<repo>[^/]+)/pull/(?<number>[0-9]+)'
+        } } };
+      });
+
+      it.each([['gitlab.com', 'other-host'], ['gh-personal', 'host-unknown']])('does not claim a checkout from %s', async (remote, reason) => {
+        checkout.remote = remote;
+        expect((await lookUp()).reason).toBe(reason);
+        expect(bindings).toEqual([]);
+      });
+
+      it.each([['github.com', null, 'GH'], ['git.corp.example', ALT, 'ALT']])('follows the remote %s', async (remote, apiHost, token) => {
+        checkout.remote = remote;
+        await lookUp();
+        expect(bindings.at(-1)).toMatchObject({ apiHost, token });
+      });
     });
 
     it('of a checkout from an unknown server is refused', async () => {
