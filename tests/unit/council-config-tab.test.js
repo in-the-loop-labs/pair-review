@@ -231,6 +231,23 @@ describe.each(TABS)('$label', (spec) => {
       expect(tab._panel().inert).toBe(false);
     });
 
+    it.each([['a default council', 'B'], ['no default council', null]])('a save that ends after the dialog was opened again leaves the new form alone, with %s', async (_name, next) => {
+      await open(spec, [council('A', [voice('claude', 'opus-x')]), council('B', [voice('gemini', 'flash')])], 'A');
+      editInstructions('mine');
+      let release;
+      gate = new Promise(resolve => { release = resolve; });
+      const saving = tab._saveCouncil();
+      await flush();
+      tab.reset();
+      tab.setDefaultCouncilId(next);
+      const loading = tab.loadCouncils();
+      release();
+      await Promise.all([saving, loading]);
+      expect(spec.voices(saved('A'))[0].customInstructions).toBe('mine');
+      expect(tab.selectedCouncilId).toBe(next);
+      expect(document.querySelector(spec.selector).value).toBe(next || '');
+    });
+
     it('a second auto-save does not create a second council', async () => {
       await open(spec, [council('A', [voice('claude', 'opus-x')])], 'A');
       editInstructions('mine');
