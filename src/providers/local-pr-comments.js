@@ -32,6 +32,8 @@ async function workingBlobs(localPath, files) {
   const present = files.filter((file) => {
     // git reads a line that starts with a quote as an escaped path.
     if (file.includes('\n') || file.startsWith('"')) return false;
+    // git gets the path as it is, so it must be the one that is checked below.
+    if (path.isAbsolute(file) || path.normalize(file) !== file) return false;
     try {
       const full = path.join(localPath, file);
       // A folder on the way can be a link that leads out of the checkout.
