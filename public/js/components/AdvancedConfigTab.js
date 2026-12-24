@@ -474,7 +474,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
     iconBtn.classList.toggle('has-instructions', hasContent);
   }
 
-  // --- Dirty state tracking ---
+  // --- Config read/write ---
 
   _readConfigFromUI() {
     const defaults = this._defaultConfig();

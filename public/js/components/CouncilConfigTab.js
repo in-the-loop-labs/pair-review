@@ -35,6 +35,9 @@ class CouncilConfigTab {
   /** Default timeout in milliseconds (10 minutes) */
   static DEFAULT_TIMEOUT = 600000;
 
+  /** How long a request to the councils API may take, in milliseconds */
+  static REQUEST_TIMEOUT = 15000;
+
   /**
    * Build an info-tip toggle button
    * @param {string} id - Unique identifier for aria-controls linkage
@@ -123,18 +126,26 @@ class CouncilConfigTab {
   async loadCouncils() {
     await this.whenIdle();
     return this._locked(async () => {
+      const resets = this._resets;
       try {
-        const response = await fetch('/api/councils');
+        const response = await this._fetch('/api/councils');
         if (!response.ok) throw new Error('Failed to fetch councils');
         const data = await response.json();
+        if (resets !== this._resets) return; // the dialog was opened again, and loads its own
         this.councils = (data.councils || []).filter(c => this.constructor.ownsCouncil(c));
         this._councilsLoaded = true;
       } catch (error) {
         console.error('Error loading councils:', error);
+        if (resets !== this._resets) return;
         if (window.toast) window.toast.showError('Failed to load saved councils');
       }
       this._renderCouncilSelector();
     });
+  }
+
+  /** fetch() that gives up after REQUEST_TIMEOUT, so that the panel always unlocks. */
+  _fetch(url, options) {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(this.constructor.REQUEST_TIMEOUT) });
   }
 
   /** Resolves once no request is running. */
@@ -265,9 +276,6 @@ class CouncilConfigTab {
    */
   setDefaultCouncilId(councilId) {
     this._pendingDefaultCouncilId = councilId;
-    if (this._councilsLoaded && this._injected) {
-      this._renderCouncilSelector();
-    }
   }
 
   /**
@@ -764,34 +772,44 @@ class CouncilConfigTab {
     const config = this._validConfig();
     if (!config) return;
 
+    const resets = this._resets;
     try {
       const url = `/api/councils/${encodeURIComponent(council.id)}`;
-      const response = await fetch(url);
-      if (response.status === 404) {
-        if (window.toast) window.toast.showWarning('This council was deleted. Save it as a new one to keep it.');
-        return await this._saveAs();
+      const response = await this._fetch(url);
+      const deleted = response.status === 404;
+      if (!response.ok && !deleted) throw new Error(`GET ${url} failed: ${response.status}`);
+      const current = deleted ? null : (await response.json()).council;
+      const changed = deleted || JSON.stringify(current.config) !== JSON.stringify(council.config);
+
+      if (changed && resets !== this._resets) {
+        // The dialog was closed meanwhile: too late to ask.
+        if (window.toast) window.toast.showWarning(`"${council.name}" was not saved: it was changed or deleted elsewhere.`);
+        return;
       }
-      if (!response.ok) throw new Error(`GET ${url} failed: ${response.status}`);
-      const current = (await response.json()).council;
-      if (JSON.stringify(current.config) !== JSON.stringify(council.config) && !await this._confirm({
+      if (deleted) {
+        if (window.toast) window.toast.showWarning('This council was deleted. Save it as a new one to keep it.');
+        this.councils = this.councils.filter(c => c.id !== council.id);
+        this._renderCouncilSelector();
+        return await this._saveAs(council.name);
+      }
+      if (changed && !await this._confirm({
         title: 'Overwrite newer changes?',
         message: `"${council.name}" was changed elsewhere since you opened it. Saving replaces those changes.`,
         confirmText: 'Overwrite'
       })) return;
-      await this._putCouncil(council.id, config);
+      await this._putCouncil(council.id, config, resets);
     } catch (error) {
       console.error('Error saving council:', error);
       if (window.toast) window.toast.showError('Failed to save council');
     }
   }
 
-  async _saveAs() {
+  async _saveAs(name = this._selectedCouncil()?.name || '') {
     const config = this._validConfig();
     if (!config) return;
 
     const dialog = window.textInputDialog;
     if (!dialog) return;
-    let name = this._selectedCouncil()?.name || '';
     while (true) {
       name = await dialog.show({
         title: 'Save Council As',
@@ -813,10 +831,9 @@ class CouncilConfigTab {
     }
   }
 
-  async _putCouncil(councilId, config) {
+  async _putCouncil(councilId, config, resets) {
     const url = `/api/councils/${encodeURIComponent(councilId)}`;
-    const resets = this._resets;
-    const response = await fetch(url, {
+    const response = await this._fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config, type: this.constructor.COUNCIL_TYPE })
@@ -827,7 +844,7 @@ class CouncilConfigTab {
 
   async _postCouncil(name, config) {
     const resets = this._resets;
-    const response = await fetch('/api/councils', {
+    const response = await this._fetch('/api/councils', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, config, type: this.constructor.COUNCIL_TYPE })
@@ -841,7 +858,7 @@ class CouncilConfigTab {
     this.councils = [council, ...this.councils.filter(c => c.id !== council.id)];
     if (resets !== this._resets) return;
     this.selectedCouncilId = council.id;
-    this._shown = JSON.stringify(this._readConfigFromUI());
+    this._show(council.config, true);
     this._markClean();
     this._renderCouncilSelector();
   }
@@ -860,6 +877,7 @@ class CouncilConfigTab {
   async _deleteCouncil() {
     return this._locked(async () => {
       const council = this._selectedCouncil();
+      const resets = this._resets;
       if (!council || !await this._confirm({
         title: 'Delete Council',
         message: `Are you sure you want to delete "${council.name}"?`,
@@ -868,14 +886,15 @@ class CouncilConfigTab {
 
       try {
         const url = `/api/councils/${encodeURIComponent(council.id)}`;
-        const response = await fetch(url, { method: 'DELETE' });
-        if (!response.ok) throw new Error(`DELETE ${url} failed: ${response.status}`);
+        const response = await this._fetch(url, { method: 'DELETE' });
+        if (!response.ok && response.status !== 404) throw new Error(`DELETE ${url} failed: ${response.status}`);
       } catch (error) {
         console.error('Error deleting council:', error);
         if (window.toast) window.toast.showError('Failed to delete council');
         return;
       }
       this.councils = this.councils.filter(c => c.id !== council.id);
+      if (resets !== this._resets) return;
       this.selectedCouncilId = null;
       this._show(this._defaultConfig());
       this._markClean();

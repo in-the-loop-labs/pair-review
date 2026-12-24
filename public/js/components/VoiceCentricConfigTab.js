@@ -671,14 +671,6 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
     };
   }
 
-  // --- Council selector ---
-
-  // --- Dirty state ---
-
-  // --- Char count ---
-
-  // --- Council CRUD ---
-
 }
 
 // Export for use in other modules
