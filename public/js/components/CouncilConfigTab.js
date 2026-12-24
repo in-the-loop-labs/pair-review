@@ -68,6 +68,7 @@ class CouncilConfigTab {
     this._savedConfig = null; // config of the saved council on screen
     this._shown = '';         // the form as it was filled, to detect edits
     this._pending = null;     // the running request; the panel is locked meanwhile
+    this._resets = 0;         // tells a request that the dialog was opened again
 
     // Character limit constants for custom instructions
     this.CHAR_LIMIT = 5000;
@@ -282,6 +283,7 @@ class CouncilConfigTab {
     this.selectedCouncilId = null;
     this._pendingDefaultCouncilId = null;
     this._councilsLoaded = false;
+    this._resets++;
     this._isDirty = false;
     if (!this._injected) return;
     const selector = this.modal.querySelector(this._id('actions', 'selector'));
@@ -607,8 +609,9 @@ class CouncilConfigTab {
       selector.appendChild(opt);
     }
 
-    const pendingId = this._pendingDefaultCouncilId;
-    this._pendingDefaultCouncilId = null;
+    // Councils kept from an earlier open may be out of date: wait for the new list.
+    const pendingId = this._councilsLoaded ? this._pendingDefaultCouncilId : null;
+    if (this._councilsLoaded) this._pendingDefaultCouncilId = null;
     if (pendingId && this.councils.some(c => c.id === pendingId) && !this._hasEdits()) {
       this._selectCouncil(pendingId);
       return;
@@ -812,28 +815,31 @@ class CouncilConfigTab {
 
   async _putCouncil(councilId, config) {
     const url = `/api/councils/${encodeURIComponent(councilId)}`;
+    const resets = this._resets;
     const response = await fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config, type: this.constructor.COUNCIL_TYPE })
     });
     if (!response.ok) throw new Error(`PUT ${url} failed: ${response.status}`);
-    this._showSaved((await response.json()).council);
+    this._showSaved((await response.json()).council, resets);
   }
 
   async _postCouncil(name, config) {
+    const resets = this._resets;
     const response = await fetch('/api/councils', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, config, type: this.constructor.COUNCIL_TYPE })
     });
     if (!response.ok) throw new Error(`POST /api/councils failed: ${response.status}`);
-    this._showSaved((await response.json()).council);
+    this._showSaved((await response.json()).council, resets);
   }
 
-  /** The council on screen is now saved as this one. */
-  _showSaved(council) {
+  /** The council on screen is now saved as this one, unless the dialog was reset meanwhile. */
+  _showSaved(council, resets) {
     this.councils = [council, ...this.councils.filter(c => c.id !== council.id)];
+    if (resets !== this._resets) return;
     this.selectedCouncilId = council.id;
     this._shown = JSON.stringify(this._readConfigFromUI());
     this._markClean();
