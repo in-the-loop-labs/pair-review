@@ -112,45 +112,53 @@ async function getPendingReviewForUser(octokit, owner, repo, prNumber) {
 /**
  * Fetch a review by its GraphQL node ID.
  *
+ * Answers null only when GitHub says there is no such review. The draft sync
+ * records that as dismissed, so a failed lookup must throw instead.
+ *
  * @param {Object} octokit - Octokit instance (must expose .graphql)
  * @param {string} nodeId - GraphQL node ID for the review
- * @param {Object} [options]
- * @param {boolean} [options.strict=false] - Throw errors other than confirmed absence
- * @returns {Promise<Object|null>} Review data or null if not found
+ * @returns {Promise<Object|null>} Review data, or null when GitHub reports no
+ *   such review
+ * @throws when the lookup could not be completed, or answered with something
+ *   that is not a pull request review
  */
-async function getReviewById(octokit, nodeId, { strict = false } = {}) {
+async function getReviewById(octokit, nodeId) {
+  let result;
   try {
     logger.debug(`Fetching review by node ID: ${nodeId}`);
 
-    const result = await octokit.graphql(REVIEW_BY_ID_QUERY, { nodeId });
-
-    if (!result.node || !result.node.id) {
-      logger.debug(`Review not found for node ID: ${nodeId}`);
-      return null;
-    }
-
-    const review = result.node;
-    logger.debug(`Found review ${nodeId}: state=${review.state}, submittedAt=${review.submittedAt}`);
-
-    return {
-      id: review.id,
-      state: review.state,
-      submittedAt: review.submittedAt,
-      url: review.url
-    };
+    result = await octokit.graphql(REVIEW_BY_ID_QUERY, { nodeId });
   } catch (error) {
-    const isNotFound = e => e.type === 'NOT_FOUND' || e.message?.includes('not found');
-    // Mixed GraphQL errors are not evidence that the review was deleted.
-    if (error.status === 404 || (error.errors?.length &&
-        (strict ? error.errors.every(e => e.type === 'NOT_FOUND') : error.errors.some(isNotFound)))) {
+    // Mixed GraphQL errors, or a message that merely says "not found", are not
+    // evidence that the review was deleted.
+    if (error.status === 404 || (error.errors?.length && error.errors.every(e => e.type === 'NOT_FOUND'))) {
       logger.debug(`Review not found for node ID: ${nodeId}`);
       return null;
     }
 
     logger.warn(`Error fetching review by node ID ${nodeId}: ${error.message}`);
-    if (strict) throw error;
+    throw error;
+  }
+
+  if (!result.node) {
+    logger.debug(`Review not found for node ID: ${nodeId}`);
     return null;
   }
+
+  if (!result.node.id) {
+    // The id names some other object.
+    throw new Error(`GitHub returned a node for "${nodeId}" that is not a pull request review`);
+  }
+
+  const review = result.node;
+  logger.debug(`Found review ${nodeId}: state=${review.state}, submittedAt=${review.submittedAt}`);
+
+  return {
+    id: review.id,
+    state: review.state,
+    submittedAt: review.submittedAt,
+    url: review.url
+  };
 }
 
 module.exports = {
