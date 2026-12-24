@@ -683,11 +683,8 @@ function postedCommentBody(comment, posting) {
 
 /**
  * Map stored comment rows to the GitHub review comments that a review
- * submission sends. The one mapping for both submit paths: the web submit
- * route (src/routes/pr.js) and headless --ai-draft / --ai-review
- * (src/main.js). Both GitHub transports (GraphQL and the host REST
- * extension) accept the result. A future Local-mode submit must call this
- * too.
+ * submission sends (src/providers/review-submit.js). Both GitHub transports
+ * (GraphQL and the host REST extension) accept the result.
  *
  * GitHub accepts an inline comment only on a line of one of ITS hunks, and a
  * multi-line one only when both ends are in the same hunk; one rejected

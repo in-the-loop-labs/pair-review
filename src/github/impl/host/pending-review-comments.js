@@ -243,7 +243,7 @@ async function addCommentsInBatches(octokit, features, prContext, reviewId, comm
   });
 
   // The PR head SHA is threaded through `prContext.headSha` from the
-  // submit site (see src/routes/pr.js). GitHub-compatible hosts require
+  // submit site (see src/providers/review-submit.js). GitHub-compatible hosts require
   // each comment to carry `commit_id`; when the SHA is absent we omit the
   // field and let the host surface its own validation error.
   const commitId = prContext.headSha;
