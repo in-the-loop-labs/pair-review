@@ -869,15 +869,31 @@ class CouncilConfigTab {
     this._renderCouncilSelector();
   }
 
+  /** Download the council on screen as a council document, and copy it. */
   async _exportCouncil() {
-    const config = this._readConfigFromUI();
+    const council = this._selectedCouncil();
+    const config = council && !this._isDirty ? council.config : this._validConfig();
+    if (!config) return;
+
+    const { buildCouncilDocument, councilFilename } = (typeof window !== 'undefined' && window.CouncilDocument) || require('../utils/council-document.js');
+    const name = council?.name || 'Untitled Council';
+    const json = JSON.stringify(buildCouncilDocument({ name, type: this.constructor.COUNCIL_TYPE, config }), null, 2);
+
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = councilFilename(name);
+    link.click();
+    // Not at once: that can cancel the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    let copied = true;
     try {
-      await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
-      if (window.toast) window.toast.showSuccess('Council config copied to clipboard');
-    } catch (error) {
-      console.error('Failed to copy to clipboard:', error);
-      if (window.toast) window.toast.showError('Failed to copy to clipboard');
+      await navigator.clipboard.writeText(json);
+    } catch {
+      copied = false;
     }
+    if (window.toast) window.toast.showSuccess(copied ? 'Council exported and copied to clipboard' : 'Council exported');
   }
 
   async _deleteCouncil() {

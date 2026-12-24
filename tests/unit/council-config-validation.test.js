@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { validateCouncilConfig, normalizeCouncilConfig } from '../../src/routes/councils.js';
+import { validateCouncilConfig, normalizeCouncilConfig } from '../../src/councils/council-validation.js';
 
 describe('validateCouncilConfig', () => {
   const validConfig = {
@@ -376,6 +376,30 @@ describe('validateCouncilConfig', () => {
       };
       expect(validateCouncilConfig(config)).toBeNull();
     });
+  });
+});
+
+describe('validateCouncilConfig with broken councils', () => {
+  // Written by hand or by a script, these must be refused with a reason: they
+  // used to throw, or to pass and then fail during the analysis.
+  const voice = { provider: 'claude', model: 'opus' };
+  const levels = { '1': { enabled: true, voices: [voice] } };
+
+  it.each([
+    ['a null reviewer', 'council', { voices: [null], levels: { '1': true } }, 'voices[0] must be an object'],
+    ['a reviewer that is text', 'council', { voices: ['claude'], levels: { '1': true } }, 'voices[0] must be an object'],
+    ['a provider that is not text', 'council', { voices: [{ provider: {}, model: 'opus' }], levels: { '1': true } }, 'voices[0].provider is required'],
+    ['a model that is not text', 'council', { voices: [{ provider: 'claude', model: 5 }], levels: { '1': true } }, 'voices[0].model is required'],
+    ['a null reviewer in a level', 'advanced', { levels: { '1': { enabled: true, voices: [null] } } }, 'levels.1.voices[0] must be an object'],
+    ['a null reviewer in a level of a Standard council', 'council', { levels: { '1': { enabled: true, voices: [null] } } }, 'voices[0] must be an object'],
+    ['a null level', 'advanced', { levels: { '1': null } }, 'levels.1 must be an object'],
+    ['levels as a list', 'advanced', { levels: [levels['1']] }, 'config.levels is required and must be an object'],
+    ['levels as a list in a Standard council', 'council', { voices: [voice], levels: [true, true] }, 'config.levels is required and must be an object'],
+    ['a consolidation without a model', 'advanced', { levels, consolidation: { provider: 'claude' } }, 'consolidation.provider and consolidation.model'],
+    ['an empty consolidation', 'advanced', { levels, consolidation: {} }, 'consolidation.provider and consolidation.model'],
+    ['a config that is a list', 'council', [voice], 'config must be an object']
+  ])('refuses %s', (_name, type, config, message) => {
+    expect(validateCouncilConfig(normalizeCouncilConfig(config, type), type)).toContain(message);
   });
 });
 

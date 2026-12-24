@@ -14,7 +14,7 @@ const logger = require('../utils/logger');
 const { VALID_TIERS } = require('../ai/prompts/config');
 const { getAllProvidersInfo } = require('../ai');
 const { modelMatches } = require('../ai/provider');
-const { normalizeCouncilConfig, validateCouncilConfig } = require('./councils');
+const { normalizeCouncilConfig, validateCouncilConfig } = require('../councils/council-validation');
 
 const router = express.Router();
 

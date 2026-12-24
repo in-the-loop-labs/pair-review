@@ -25,7 +25,7 @@ const { setupStackPR } = require('../setup/stack-setup');
 const Analyzer = require('../ai/analyzer');
 const { getProviderClass, createProvider } = require('../ai/provider');
 const { VALID_TIERS, resolveTier } = require('../ai/prompts/config');
-const { validateCouncilConfig, normalizeCouncilConfig } = require('./councils');
+const { validateCouncilConfig, normalizeCouncilConfig } = require('../councils/council-validation');
 const ws = require('../ws');
 const {
   query,

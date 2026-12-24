@@ -21,7 +21,7 @@
 
 const { RepoSettingsRepository, CouncilRepository } = require('./database');
 const { resolveCouncilHandle } = require('./councils/resolve-council');
-const { normalizeCouncilConfig, validateCouncilConfig } = require('./routes/councils');
+const { normalizeCouncilConfig, validateCouncilConfig } = require('./councils/council-validation');
 // Require the ./ai index (not ./ai/provider) so the provider registry is
 // populated by the provider files' self-registration before lookups here.
 const {
@@ -41,9 +41,8 @@ const logger = require('./utils/logger');
  *   `resolveCouncilHandle` or `CouncilRepository.getById`.
  * @returns {{ council: Object, configType: string, councilConfig: Object }}
  * @throws {Error} If the council's config is invalid for its type.
- * @private
  */
-function _buildCouncilSelection(council) {
+function buildCouncilSelection(council) {
   const configType = council.type || 'advanced';
   const councilConfig = normalizeCouncilConfig(council.config, configType);
   // validateCouncilConfig returns an error string, or null when valid.
@@ -219,7 +218,7 @@ async function resolveReviewConfig(db, repository, explicit = {}, config = {}) {
   // 1. Explicit --council handle wins over everything.
   if (explicitCouncil) {
     const council = await resolveCouncilHandle(db, explicitCouncil);
-    return { type: 'council', ..._buildCouncilSelection(council) };
+    return { type: 'council', ...buildCouncilSelection(council) };
   }
 
   // 2. Explicit single-model pick (--provider / --model). Returns single; any
@@ -241,7 +240,7 @@ async function resolveReviewConfig(db, repository, explicit = {}, config = {}) {
   if (repoSettings?.default_council_id) {
     const council = await new CouncilRepository(db).getById(repoSettings.default_council_id);
     if (council) {
-      return { type: 'council', ..._buildCouncilSelection(council) };
+      return { type: 'council', ...buildCouncilSelection(council) };
     }
     // The configured default council no longer exists. Don't fail the run —
     // fall through to the single-provider default so analysis still proceeds.
@@ -267,7 +266,7 @@ async function resolveReviewConfig(db, repository, explicit = {}, config = {}) {
   if (globalCouncilId) {
     const council = await new CouncilRepository(db).getById(globalCouncilId);
     if (council) {
-      return { type: 'council', ..._buildCouncilSelection(council) };
+      return { type: 'council', ...buildCouncilSelection(council) };
     }
     // Stale global council id (the council was deleted). Match the repo-council
     // behavior: warn and fall through to the single-provider default.
@@ -305,4 +304,4 @@ function resolveSingleProviderModel(explicit = {}, repoSettings = null, config =
   return _buildSingleSelection(explicit, repoSettings, config);
 }
 
-module.exports = { resolveReviewConfig, resolveSingleProviderModel };
+module.exports = { buildCouncilSelection, resolveReviewConfig, resolveSingleProviderModel };

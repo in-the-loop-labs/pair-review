@@ -78,7 +78,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
           </select>
           <button class="btn btn-sm btn-save-council" id="council-save-btn" title="Save" disabled>Save</button>
           <button class="btn btn-sm btn-secondary" id="council-save-as-btn" title="Save As" disabled>Save As</button>
-          <button class="btn btn-sm btn-secondary" id="council-export-btn" title="Copy config JSON to clipboard">Export</button>
+          <button class="btn btn-sm btn-secondary" id="council-export-btn" title="Download this council as a file">Export</button>
           <button class="btn btn-sm btn-icon-danger" id="council-delete-btn" title="Delete council" disabled>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
               <path d="M11 1.75V3h2.25a.75.75 0 010 1.5H2.75a.75.75 0 010-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75zM6.5 1.75a.25.25 0 01.25-.25h2.5a.25.25 0 01.25.25V3h-3V1.75zM4.496 6.675l.66 6.6a.25.25 0 00.249.225h5.19a.25.25 0 00.249-.225l.66-6.6a.75.75 0 011.492.149l-.66 6.6A1.748 1.748 0 0110.595 15h-5.19a1.75 1.75 0 01-1.741-1.575l-.66-6.6a.75.75 0 111.492-.15z"/>
