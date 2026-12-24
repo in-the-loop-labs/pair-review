@@ -1284,6 +1284,35 @@ class GitHubClient {
       return null;
     }
   }
+
+  /**
+   * All open PRs whose head is `branch` of this repository. Unlike
+   * `findPRByBranch`, a failed request throws: it does not mean "no PR".
+   *
+   * @returns {Promise<Array<Object>>} The fields of `fetchPullRequest` that a list has
+   */
+  async findOpenPRsByBranch(owner, repo, branch) {
+    let pulls;
+    try {
+      ({ data: pulls } = await this.octokit.rest.pulls.list({
+        owner, repo, head: `${owner}:${branch}`, state: 'open', per_page: 30
+      }));
+    } catch (error) {
+      throw new GitHubApiError(`Could not look up PRs for branch ${branch}: ${error.message}`, error.status || 503);
+    }
+    // A host that ignores the `head` filter would answer with unrelated PRs.
+    return pulls.filter((pr) => pr.head?.ref === branch).map((pr) => ({
+      number: pr.number,
+      node_id: pr.node_id,
+      title: pr.title,
+      author: pr.user?.login || null,
+      state: pr.state,
+      merged: false,
+      base_sha: pr.base?.sha,
+      head_sha: pr.head.sha,
+      html_url: pr.html_url
+    }));
+  }
 }
 
 module.exports = {
