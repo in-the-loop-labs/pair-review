@@ -782,9 +782,21 @@ class AnalysisConfigModal {
    * Handle form submission
    */
   async handleSubmit() {
+    // Saving the council first takes a moment; a second click must not start a second run.
+    if (this._submitting) return;
+    this._submitting = true;
+    try {
+      await this._submit();
+    } finally {
+      this._submitting = false;
+    }
+  }
+
+  async _submit() {
     if (this.activeTab === 'council') {
       // Voice-centric council tab
-      if (!this.councilTab || !this.councilTab.validate()) return;
+      await this.councilTab?.whenIdle();
+      if (!this.councilTab?.validate()) return;
 
       await this.councilTab.autoSaveIfDirty();
 
@@ -810,7 +822,8 @@ class AnalysisConfigModal {
 
     if (this.activeTab === 'advanced') {
       // Level-centric (advanced) council tab
-      if (!this.advancedTab || !this.advancedTab.validate()) return;
+      await this.advancedTab?.whenIdle();
+      if (!this.advancedTab?.validate()) return;
 
       await this.advancedTab.autoSaveIfDirty();
 

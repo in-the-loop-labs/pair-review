@@ -155,21 +155,7 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
 
   _setupListeners(panel) {
     // Council selector
-    panel.querySelector('#vc-council-selector')?.addEventListener('change', (e) => {
-      this.selectedCouncilId = e.target.value || null;
-      e.target.classList.toggle('new-council-selected', !this.selectedCouncilId);
-      if (this.selectedCouncilId) {
-        const council = this.councils.find(c => c.id === this.selectedCouncilId);
-        if (council) {
-          this._applyConfigToUI(council.config);
-          this._markClean();
-        }
-      } else {
-        this._applyConfigToUI(this._defaultConfig());
-        this._markDirty();
-      }
-      this._updateSaveButtonStates();
-    });
+    panel.querySelector('#vc-council-selector')?.addEventListener('change', (e) => this._onCouncilPicked(e.target.value || null));
 
     // Save button
     panel.querySelector('#vc-council-save-btn')?.addEventListener('click', () => this._saveCouncil());
@@ -507,54 +493,25 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
    *   { voices: [...], levels: { '1': true/false, ... }, consolidation: {...} }
    */
   _readConfigFromUI() {
-    const panel = this.modal.querySelector('#tab-panel-council');
-    if (!panel) return this._toVoiceCentricAPIFormat(this._defaultConfig());
+    const defaults = this._toVoiceCentricAPIFormat(this._defaultConfig());
+    const panel = this._panel();
+    if (!panel) return defaults;
 
-    // Read reviewers
-    const voices = [];
-    const reviewers = panel.querySelectorAll('.vc-reviewer');
-    reviewers.forEach(wrapper => {
-      const row = wrapper.querySelector('.voice-row');
-      const provider = row?.querySelector('.voice-provider')?.value;
-      const model = row?.querySelector('.voice-model')?.value;
-      const tier = row?.querySelector('.voice-tier')?.value;
-      const timeoutSelect = row?.querySelector('.vc-timeout');
-      const timeout = timeoutSelect ? parseInt(timeoutSelect.value, 10) : VoiceCentricConfigTab.DEFAULT_TIMEOUT;
-      const idx = wrapper.dataset.index;
-      const instrInput = wrapper.querySelector(`.voice-instructions-input[data-index="${idx}"]`);
-      const providerInfo = this.providers[provider];
-      const supportsCustomInstructions = providerInfo?.capabilities?.custom_instructions !== false;
-      const customInstructions = supportsCustomInstructions ? (instrInput?.value?.trim() || undefined) : undefined;
-
-      if (provider && model) {
-        const voice = { provider, model, tier, timeout };
-        if (customInstructions) voice.customInstructions = customInstructions;
-        voices.push(voice);
-      }
-    });
-
-    // Read enabled levels as boolean map
     const levels = {};
     for (const level of [1, 2, 3]) {
-      const checkbox = panel.querySelector(`.vc-level-checkbox[data-level="${level}"]`);
-      levels[String(level)] = checkbox ? checkbox.checked : false;
+      levels[level] = !!panel.querySelector(`.vc-level-checkbox[data-level="${level}"]`)?.checked;
     }
+    const { orchestration, ...saved } = this._savedConfig || {};
+    return {
+      ...saved,
+      voices: this._readVoices(panel.querySelectorAll('.vc-reviewer .voice-row')),
+      levels,
+      consolidation: this._readConsolidation(defaults.consolidation)
+    };
+  }
 
-    // Read consolidation (orchestration)
-    const orchRow = panel.querySelector('#vc-orchestration-voice');
-    const orchTimeoutSelect = panel.querySelector('#vc-orchestration-timeout');
-    const orchInstrInput = panel.querySelector('#vc-orchestration-instructions');
-    const orchTimeout = orchTimeoutSelect ? parseInt(orchTimeoutSelect.value, 10) : VoiceCentricConfigTab.DEFAULT_TIMEOUT;
-    const orchCustomInstructions = orchInstrInput?.value?.trim() || undefined;
-    const consolidation = orchRow ? {
-      provider: orchRow.querySelector('.voice-provider')?.value || 'claude',
-      model: orchRow.querySelector('.voice-model')?.value || 'sonnet-5.5-high',
-      tier: orchRow.querySelector('.voice-tier')?.value || 'balanced',
-      timeout: orchTimeout,
-      ...(orchCustomInstructions ? { customInstructions: orchCustomInstructions } : {})
-    } : { provider: 'claude', model: 'sonnet-5.5-high', tier: 'balanced', timeout: VoiceCentricConfigTab.DEFAULT_TIMEOUT };
-
-    return { voices, levels, consolidation };
+  _takesInstructions(providerId) {
+    return this.providers[providerId]?.capabilities?.custom_instructions !== false;
   }
 
   /**
@@ -596,14 +553,14 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
     return {
       voices: config.voices || [],
       enabledLevels,
-      orchestration: config.consolidation || config.orchestration || {}
+      orchestration: config.consolidation || config.orchestration
     };
   }
 
   /**
    * Apply config to UI. Accepts either voice-centric format or levels format.
    */
-  _applyConfigToUI(config) {
+  _applyConfigToUI(config, saved = false) {
     const panel = this.modal.querySelector('#tab-panel-council');
     if (!panel) return;
 
@@ -625,7 +582,7 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
     const list = panel.querySelector('#vc-reviewer-list');
     if (list) {
       list.innerHTML = '';
-      const voices = vcConfig.voices || [];
+      const voices = [...(vcConfig.voices || [])];
       if (voices.length === 0) {
         voices.push({ provider: this._defaultProvider, model: this._defaultModel, tier: 'balanced', timeout: this._getProviderDefaultTimeout(this._defaultProvider) });
       }
@@ -640,15 +597,8 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
         const row = reviewerWrapper?.querySelector('.voice-row');
         const providerSelect = row?.querySelector('.voice-provider');
         if (providerSelect) {
-          this._populateProviderDropdown(providerSelect);
-          providerSelect.value = voice.provider;
-          providerSelect.dataset.previousProvider = voice.provider;
-          this._updateModelDropdown(providerSelect);
+          this._fillVoice(row, voice, saved);
           this._updateExecutableState(providerSelect);
-          const modelSelect = row.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, voice.model);
-          const tierSelect = row.querySelector('.voice-tier');
-          if (tierSelect) tierSelect.value = voice.tier || 'balanced';
           // Mount the TimeoutSelect from its placeholder
           const mount = row.querySelector(`.vc-timeout-mount[data-index="${i}"]`);
           if (mount) {
@@ -678,64 +628,46 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
       if (checkbox) checkbox.checked = enabledLevels.includes(level);
     }
 
-    // Apply orchestration
-    if (vcConfig.orchestration) {
-      const orchRow = panel.querySelector('#vc-orchestration-voice');
-      if (orchRow) {
-        const providerSelect = orchRow.querySelector('.voice-provider');
-        if (providerSelect) {
-          this._populateProviderDropdown(providerSelect);
-          providerSelect.value = vcConfig.orchestration.provider;
-          providerSelect.dataset.previousProvider = vcConfig.orchestration.provider;
-          this._updateModelDropdown(providerSelect);
-          const modelSelect = orchRow.querySelector('.voice-model');
-          if (modelSelect) modelSelect.value = this._savedModelId(providerSelect, vcConfig.orchestration.model);
-          const tierSelect = orchRow.querySelector('.voice-tier');
-          if (tierSelect) tierSelect.value = vcConfig.orchestration.tier || 'balanced';
-        }
-      }
+    // Apply orchestration; a saved council without one gets the default
+    const orchestration = vcConfig.orchestration || this._defaultConfig().orchestration;
+    const orchRow = panel.querySelector('#vc-orchestration-voice');
+    if (orchRow) this._fillVoice(orchRow, orchestration, saved && !!vcConfig.orchestration);
 
-      // Restore orchestration timeout
-      this._restoreOrchestrationTimeout(panel, vcConfig.orchestration);
+    // Restore orchestration timeout
+    this._restoreOrchestrationTimeout(panel, orchestration);
 
-      // Restore orchestration custom instructions
-      const orchInstrInput = panel.querySelector('#vc-orchestration-instructions');
-      const orchInstrArea = panel.querySelector('#vc-orchestration-instructions-area');
-      if (vcConfig.orchestration.customInstructions) {
-        if (orchInstrInput) orchInstrInput.value = vcConfig.orchestration.customInstructions;
-        if (orchInstrArea) orchInstrArea.style.display = '';
-        this._updateOrchestrationInstructionsIcon(panel, vcConfig.orchestration.customInstructions);
-      } else {
-        if (orchInstrInput) orchInstrInput.value = '';
-        if (orchInstrArea) orchInstrArea.style.display = 'none';
-        this._updateOrchestrationInstructionsIcon(panel, '');
-      }
+    // Restore orchestration custom instructions
+    const orchInstrInput = panel.querySelector('#vc-orchestration-instructions');
+    const orchInstrArea = panel.querySelector('#vc-orchestration-instructions-area');
+    if (orchestration.customInstructions) {
+      if (orchInstrInput) orchInstrInput.value = orchestration.customInstructions;
+      if (orchInstrArea) orchInstrArea.style.display = '';
+      this._updateOrchestrationInstructionsIcon(panel, orchestration.customInstructions);
+    } else {
+      if (orchInstrInput) orchInstrInput.value = '';
+      if (orchInstrArea) orchInstrArea.style.display = 'none';
+      this._updateOrchestrationInstructionsIcon(panel, '');
     }
   }
 
   /**
-   * Convert levels format back to voice-centric format.
-   * Takes the voices from the first enabled level as the shared reviewer set.
+   * Convert levels format to voice-centric format: the reviewers of every enabled
+   * level, each once, as normalizeCouncilConfig on the server does.
    */
   _convertFromLevelsFormat(config) {
     const enabledLevels = [];
-    let voices = [];
-
-    for (const level of [1, 2, 3]) {
-      const levelConfig = config.levels?.[String(level)];
-      if (levelConfig?.enabled) {
-        enabledLevels.push(level);
-        // Use the voices from the first enabled level
-        if (voices.length === 0 && levelConfig.voices?.length > 0) {
-          voices = levelConfig.voices;
-        }
+    const voices = new Map();
+    for (const [level, levelConfig] of Object.entries(config.levels)) {
+      if (!levelConfig || levelConfig.enabled === false) continue;
+      enabledLevels.push(Number(level));
+      for (const voice of levelConfig.voices || []) {
+        voices.set(JSON.stringify(voice, Object.keys(voice).sort()), voice);
       }
     }
-
     return {
-      voices,
+      voices: [...voices.values()],
       enabledLevels,
-      orchestration: config.consolidation || config.orchestration || {}
+      orchestration: config.consolidation || config.orchestration
     };
   }
 
