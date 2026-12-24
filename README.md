@@ -1037,8 +1037,6 @@ With [`external_comments`](#configuration) on, the PR's review comments appear i
 is shown on its line only if the diff shows the version of the file it was written on; otherwise it is at the top of the
 file, with a note. The header also says how many commits the checkout is ahead of or behind the PR.
 
-If a file changed after the diff was made, its hidden lines cannot be expanded until you refresh the diff.
-
 ## Claude Code Plugins
 
 pair-review provides three [Claude Code plugins](https://code.claude.com/docs/en/plugins) that bring AI-powered code review directly into Claude Code.

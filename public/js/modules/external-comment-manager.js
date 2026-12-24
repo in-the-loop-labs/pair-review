@@ -359,7 +359,10 @@ class ExternalCommentManager {
     const { blob } = thread.anchor;
     const shown = this._shownBlob(thread);
     // Diffs stored by earlier versions have abbreviated ids.
-    if (blob && shown && blob.startsWith(shown)) return thread;
+    // The contents loaded after the diff can be newer than it: both must fit.
+    const loaded = window.prManager?.pierreBridge?.files?.get(thread.file)?.shownVersions;
+    const fitsLoaded = !loaded || loaded[thread.side === 'LEFT' ? 'left' : 'right'] === blob;
+    if (blob && shown && blob.startsWith(shown) && fitsLoaded) return thread;
 
     const line = this._resolveAnchor(thread)?.line;
     const note = `Written on ${line ? `line ${line} of ` : ''}${blob ? 'another version of this file' : 'a version of this file that could not be compared'}`;
