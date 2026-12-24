@@ -785,13 +785,14 @@ class AnalysisConfigModal {
    */
   async handleSubmit() {
     // Saving a council first takes a moment; a second click must not start a second run.
-    const gen = this._showGen;
-    if (this._submittingGen === gen) return;
-    this._submittingGen = gen;
+    // Another opening or tab is another run, whatever the first one still waits for.
+    const run = `${this._showGen}:${this.activeTab}`;
+    if (this._submitting === run) return;
+    this._submitting = run;
     try {
-      await this._submit(gen);
+      await this._submit(this._showGen);
     } finally {
-      if (this._submittingGen === gen) this._submittingGen = null;
+      if (this._submitting === run) this._submitting = null;
     }
   }
 
@@ -931,8 +932,8 @@ class AnalysisConfigModal {
     // reset(), because reset() repaints the UI from _defaultConfig(), which reads
     // _defaultProvider/_defaultModel and the provider dropdown data. Calling reset()
     // first would paint stale (previous-open) provider/model values on the reused
-    // modal. setDefaultCouncilId() runs last so any saved/default council is applied
-    // on top of the freshly reset defaults — including on cached reopens.
+    // modal. setDefaultCouncilId() must follow reset(), which clears it; the council is
+    // selected once the councils have loaded.
     if (this.councilTab) {
       const councilPanel = this.modal.querySelector('#tab-panel-council');
       this.councilTab.inject(councilPanel);
@@ -955,6 +956,9 @@ class AnalysisConfigModal {
       this.advancedTab.setLastInstructions(options.lastInstructions || '');
       this.advancedTab.setDefaultCouncilId(councilDefault);
     }
+
+    // selectProvider() shows or hides sections depending on the tab that will be open.
+    this.activeTab = options.defaultTab || 'single';
 
     // Set initial provider and model
     if (options.currentProvider && this.providers[options.currentProvider]) {
@@ -997,7 +1001,7 @@ class AnalysisConfigModal {
 
     // Open on the remembered tab: hide() goes back to 'single'. Only now, because
     // switching loads the councils and copies the instructions filled in above.
-    this._switchTab(options.defaultTab || 'single', true);
+    this._switchTab(this.activeTab, true);
 
     // Restore exclude-previous checkbox state from localStorage
     this._restoreExcludePrevious(options);
@@ -1280,6 +1284,8 @@ class AnalysisConfigModal {
     // Remove escape key listener when modal is hidden
     document.removeEventListener('keydown', this.escapeHandler);
     this._cancelInitialFocus();
+    this.councilTab?.detach();
+    this.advancedTab?.detach();
 
     // Resolve the promise with null if cancelled (not submitted)
     if (!wasSubmitted && this.onCancel) {
