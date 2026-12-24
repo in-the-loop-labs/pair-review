@@ -48,7 +48,7 @@ const SHAPES = [
       modal.appendChild(panel);
       const tab = new AdvancedConfigTab(modal);
       tab.providers = PROVIDERS;
-      panel.innerHTML = tab._buildCouncilHTML();
+      panel.innerHTML = tab._buildHTML();
       // Level 1 and level 2 both render voice index 0: only the level tells them apart.
       tab._mountTimeoutSelects(panel);
       fillProviderSelects(panel);
