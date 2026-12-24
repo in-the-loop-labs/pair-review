@@ -14,6 +14,7 @@
 .custom-dropdown-trigger {
   display: flex;
   align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 10px 14px;
   padding-right: 36px;
@@ -161,4 +162,9 @@
 [data-theme="dark"] .council-type-badge.badge-advanced {
   background: rgba(139, 92, 246, 0.15);
   color: #a78bfa;
+}
+
+.council-type-badge.badge-shared {
+  background: var(--color-bg-tertiary, #f6f8fa);
+  color: var(--color-text-secondary, #656d76);
 }

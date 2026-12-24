@@ -313,6 +313,8 @@ async function startTestServer(port) {
   });
   configModule.saveConfig = async () => {};
   configModule.getConfigDir = () => '/tmp/.pair-review-e2e-test';
+  // Workers share that folder; council files are per worker.
+  process.env.PAIR_REVIEW_COUNCILS_DIR = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pair-review-e2e-councils-'));
 
   // Create Express app
   const app = express();

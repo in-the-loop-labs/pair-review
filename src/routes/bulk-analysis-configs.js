@@ -188,7 +188,7 @@ function sanitizeCouncilConfig(config) {
   }
   const configType = config.configType || 'advanced';
 
-  let error = validateString(config.councilId, 'councilId', { max: 128 });
+  let error = validateString(config.councilId, 'councilId', { max: 300 });
   if (error) return { error };
 
   if (config.councilName != null) {

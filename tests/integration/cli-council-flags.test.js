@@ -57,6 +57,8 @@ function runCli(args, testHomeDir, extraEnv = {}) {
       HOME: testHomeDir,
       GITHUB_TOKEN: '',
       PAIR_REVIEW_NO_OPEN: '1',
+      // Vitest points this elsewhere; the CLI should read the temp HOME's folder
+      PAIR_REVIEW_COUNCILS_DIR: '',
       ...extraEnv
     },
     timeout: 20000
@@ -133,6 +135,24 @@ describe('CLI council flags (integration)', () => {
     expect(stdout).toContain(councilId.slice(0, 8)); // short handle
     expect(stdout).toContain('Integration Council');
     expect(stdout).toContain('council'); // type column
+  });
+
+  it('--list-councils prints the full id of a council file, also with a provider from the config', async () => {
+    const configDir = path.join(testHomeDir, '.pair-review');
+    await fs.mkdir(path.join(configDir, 'councils'));
+    const configFile = path.join(configDir, 'config.json');
+    const config = JSON.parse(await fs.readFile(configFile, 'utf8'));
+    config.providers = { mytool: { type: 'executable', name: 'My Tool', command: 'true', models: [{ id: 'm1', tier: 'balanced', default: true }] } };
+    await fs.writeFile(configFile, JSON.stringify(config));
+    // Only valid because its one reviewer is an external tool.
+    await fs.writeFile(path.join(configDir, 'councils', 'shared-team.council.json'), JSON.stringify({
+      pair_review_council: 1, name: 'Shared Team', type: 'council',
+      config: { voices: [{ provider: 'mytool', model: 'm1' }], levels: { 1: false } }
+    }));
+
+    const result = runCli(['--list-councils'], testHomeDir);
+    expect(result.status).toBe(0);
+    expect(result.stdout.toString()).toContain('file:shared-team');
   });
 
   it('--list-councils reports an empty list when no councils are seeded', () => {

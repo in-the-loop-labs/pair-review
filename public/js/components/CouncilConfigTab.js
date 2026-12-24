@@ -614,7 +614,7 @@ class CouncilConfigTab {
     for (const council of this.councils) {
       const opt = document.createElement('option');
       opt.value = council.id;
-      opt.textContent = council.name;
+      opt.textContent = council.source === 'file' ? `${council.name} (shared)` : council.name;
       selector.appendChild(opt);
     }
 
@@ -693,8 +693,10 @@ class CouncilConfigTab {
     const saveAsBtn = panel.querySelector(this._id('actions', 'save-as-btn'));
     const deleteBtn = panel.querySelector(this._id('actions', 'delete-btn'));
 
+    // A council from a file is read-only: Save As makes an own copy.
+    const isShared = this._selectedCouncil()?.source === 'file';
     if (saveBtn) {
-      saveBtn.disabled = !this._isDirty || !this.selectedCouncilId;
+      saveBtn.disabled = !this._isDirty || !this.selectedCouncilId || isShared;
     }
     if (saveAsBtn) {
       const config = this._readConfigFromUI();
@@ -702,7 +704,7 @@ class CouncilConfigTab {
       saveAsBtn.disabled = !valid;
     }
     if (deleteBtn) {
-      deleteBtn.disabled = !this.selectedCouncilId;
+      deleteBtn.disabled = !this.selectedCouncilId || isShared;
     }
 
     this._updateDirtyHint();
@@ -771,6 +773,7 @@ class CouncilConfigTab {
   async _save() {
     const council = this._selectedCouncil();
     if (!council) return this._saveAs();
+    if (council.source === 'file') return this._saveAs(`${council.name} (copy)`);
     const config = this._validConfig();
     if (!config) return;
 

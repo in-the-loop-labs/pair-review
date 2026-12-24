@@ -5,6 +5,7 @@ const fs = require('fs').promises;
 const fsSync = require('fs');
 const { getConfigDir } = require('./config');
 const { normalizeRepoPath } = require('./utils/paths');
+const { isFileCouncilId, readCouncilFiles } = require('./councils/council-files');
 
 let dbPath = null;
 
@@ -6347,6 +6348,10 @@ class CouncilRepository {
    * @returns {Promise<Object|null>} Council record with parsed config, or null
    */
   async getById(id) {
+    if (isFileCouncilId(id)) {
+      return (await readCouncilFiles()).find(council => council.id === id) || null;
+    }
+
     const row = await queryOne(this.db, `
       SELECT id, name, type, config, last_used_at, created_at, updated_at
       FROM councils
@@ -6358,7 +6363,7 @@ class CouncilRepository {
   }
 
   /**
-   * List all councils
+   * List all councils: the saved ones, then those from files
    * @returns {Promise<Array<Object>>} Array of council records with parsed configs
    */
   async list() {
@@ -6368,7 +6373,7 @@ class CouncilRepository {
       ORDER BY last_used_at DESC NULLS LAST, updated_at DESC
     `);
 
-    return rows.map(row => this._parseRow(row));
+    return [...rows.map(row => this._parseRow(row)), ...await readCouncilFiles()];
   }
 
   /**

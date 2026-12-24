@@ -5,6 +5,8 @@
 
 const { getProviderClass } = require('../ai/provider');
 
+const COUNCIL_TYPES = ['council', 'advanced'];
+
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = value => typeof value === 'string' && value !== '';
 
@@ -216,4 +218,4 @@ function validateAdvancedFormat(config) {
   return validateConsolidation(config, 'consolidation') || validateConsolidation(config, 'orchestration');
 }
 
-module.exports = { normalizeCouncilConfig, validateCouncilConfig };
+module.exports = { COUNCIL_TYPES, normalizeCouncilConfig, validateCouncilConfig };
