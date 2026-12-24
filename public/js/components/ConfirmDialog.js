@@ -92,6 +92,7 @@ class ConfirmDialog {
       if (!this.isVisible) return;
 
       if (e.key === 'Escape') {
+        e.preventDefault();
         this.handleCancel();
       } else if (e.key === 'Enter') {
         // Only trigger if confirm button exists and is enabled, and not in a textarea
