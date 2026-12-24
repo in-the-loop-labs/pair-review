@@ -17,9 +17,15 @@
  * adapter offered.
  *
  * Practical consequences we design around:
- *   - PLAIN-TEXT OUTPUT. We use agy's default text output (not its newer
- *     `--output-format`), so we parse the final text block with extractJSON()
- *     and fall back to the inherited LLM-extraction path.
+ *   - STREAMED OUTPUT. Analysis runs with `--output-format stream-json` (agy
+ *     1.1.8+): one JSON event per line, which feeds the live progress display.
+ *     The closing `result` event carries the whole answer as text; we parse that
+ *     with extractJSON() and fall back to the inherited LLM-extraction path.
+ *     Event format: https://antigravity.google/docs/cli/headless/. A real review
+ *     streamed progress and returned suggestions at all three levels.
+ *     Known agy bug: events can stop while a backgrounded command still runs
+ *     (https://github.com/google-antigravity/antigravity-cli/issues/2541);
+ *     --print-timeout and the backstop in execute() end such a run.
  *   - PROMPT VIA STDIN, WITHOUT `-p`. `agy` ignores stdin when `-p` is given
  *     (verified on 1.6.2), so a directive on `-p` hides the real prompt. With
  *     piped stdin and no `-p` it runs in print mode on the stdin text. We
@@ -49,11 +55,13 @@
  */
 
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 const { spawn } = require('child_process');
 const { AIProvider, registerProvider, quoteShellArgs } = require('./provider');
 const logger = require('../utils/logger');
 const { extractJSON } = require('../utils/json-extractor');
 const { CancellationError, isAnalysisCancelled } = require('../routes/shared');
+const { StreamParser, createAntigravityLineParser } = require('./stream-parser');
 const { wireAbortToChild, makeAbortError, killChildSafely } = require('./abort-signal-wiring');
 
 // Directory containing bin scripts (kept on PATH for parity with other providers)
@@ -308,8 +316,9 @@ class AntigravityProvider extends AIProvider {
    * @param {Object} opts
    * @param {string} opts.model - Model id
    * @param {number} opts.printTimeoutSecs - Value for --print-timeout
-   * @param {boolean} [opts.agentic=false] - If true, pass --dangerously-skip-permissions
-   *   so the tool loop runs unattended (analysis path). Extraction leaves it off.
+   * @param {boolean} [opts.agentic=false] - If true (analysis path), stream events
+   *   and pass --dangerously-skip-permissions so the tool loop runs unattended.
+   *   Extraction leaves both off and gets plain text.
    * @returns {string[]}
    */
   _composeArgs({ model, printTimeoutSecs, agentic = false }) {
@@ -319,7 +328,7 @@ class AntigravityProvider extends AIProvider {
       // agy has no fine-grained tool allowlist; auto-approve so read-only
       // exploration (and git-diff-lines / git reads the prompts rely on) does
       // not block non-interactively. Blast radius is bounded by the worktree.
-      baseArgs.push('--dangerously-skip-permissions');
+      baseArgs.push('--dangerously-skip-permissions', '--output-format', 'stream-json');
     }
     return [...baseArgs, ...extraArgs];
   }
@@ -338,6 +347,54 @@ class AntigravityProvider extends AIProvider {
   }
 
   /**
+   * Read the answer out of an analysis run's stdout.
+   * @param {string} stdout - stream-json events, one per line
+   * @returns {{text: string, error: string}} `text` is the `result` event's
+   *   response. If a run that did not fail has none, it is the text of the last
+   *   response step, even if blank, and empty if a tool step follows it (text
+   *   before a tool call is a remark, not an answer); without any events
+   *   (`extra_args` can ask for another output format), stdout itself.
+   *   `error` says why the run failed, and is empty when it did not.
+   */
+  readAnalysisOutput(stdout) {
+    let sawEvent = false;
+    let result = null;
+    let lastStep;
+    let lastText = '';
+    for (const line of stdout.split('\n')) {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (typeof event?.event !== 'string') continue;
+      sawEvent = true;
+      const step = event.step_update;
+      if (event.event === 'result') {
+        result = event.result;
+      } else if (step?.step_type === 'agent_response') {
+        if (step.step_index !== lastStep) lastText = '';
+        lastStep = step.step_index;
+        if (typeof step.text_delta === 'string') lastText += step.text_delta;
+      } else if (step?.step_type === 'tool' && !(step.step_index < lastStep)) {
+        // Text written before a tool call is a remark, not the answer. A lower
+        // index is a late update of a tool step that started before the text.
+        lastText = '';
+      }
+    }
+    if (!sawEvent) return { text: stdout, error: '' };
+
+    const failed = Boolean(result?.error) || (typeof result?.status === 'string' && result.status !== 'SUCCESS');
+    const reason = typeof result?.error === 'string' ? result.error : JSON.stringify(result?.error);
+    const response = typeof result?.response === 'string' ? result.response : '';
+    return {
+      text: response || (failed ? '' : lastText),
+      error: failed ? (reason || `run ended with status ${result.status}`) : ''
+    };
+  }
+
+  /**
    * Execute Antigravity CLI with a prompt.
    * @param {string} prompt - The full analysis prompt (delivered via stdin)
    * @param {Object} options - Optional configuration
@@ -351,6 +408,7 @@ class AntigravityProvider extends AIProvider {
         level = 'unknown',
         analysisId,
         registerProcess,
+        onStreamEvent,
         logPrefix,
         abortSignal
       } = options;
@@ -414,8 +472,19 @@ class AntigravityProvider extends AIProvider {
         settle(reject, new Error(`${levelPrefix} Antigravity CLI timed out after ${budgetMs}ms`));
       }, backstopMs);
 
+      // Side channel for live progress; the answer is read from stdout at the end.
+      const parseLine = createAntigravityLineParser();
+      const streamParser = new StreamParser((line, parseOptions) => {
+        logger.streamDebug(`${levelPrefix} ${line.substring(0, 300)}`);
+        return onStreamEvent ? parseLine(line, parseOptions) : null;
+      }, onStreamEvent, { cwd });
+
+      // A character can be split across chunks.
+      const decoder = new StringDecoder('utf8');
       agy.stdout.on('data', (data) => {
-        stdout += data.toString();
+        const chunk = decoder.write(data);
+        stdout += chunk;
+        streamParser.feed(chunk);
       });
 
       agy.stderr.on('data', (data) => {
@@ -424,6 +493,9 @@ class AntigravityProvider extends AIProvider {
 
       agy.on('close', (code) => {
         if (settled) return;
+
+        streamParser.flush();
+        const { text, error: runError } = this.readAnalysisOutput(stdout);
 
         // BackgroundQueue-driven cancellation — see claude-provider for rationale.
         if (abortWiring.cancelled()) {
@@ -452,14 +524,34 @@ class AntigravityProvider extends AIProvider {
           // agy prints "Error: timeout waiting for response" here if the
           // agentic loop exceeded --print-timeout before producing an answer.
           logger.error(`${levelPrefix} Antigravity CLI exited with code ${code}`);
-          settle(reject, new Error(`${levelPrefix} Antigravity CLI exited with code ${code}: ${stderr}`));
+          settle(reject, new Error(`${levelPrefix} Antigravity CLI exited with code ${code}: ${[stderr.trim(), runError].filter(Boolean).join('; ')}`));
           return;
         }
 
-        logger.info(`${levelPrefix} Antigravity CLI completed: ${stdout.length} bytes of output`);
+        logger.info(`${levelPrefix} Antigravity CLI completed: ${text.length} characters in the answer`);
+        if (runError) {
+          logger.warn(`${levelPrefix} Antigravity CLI reported an error: ${runError}`);
+        }
+        if (!text.trim()) {
+          settle(reject, new Error(`${levelPrefix} Antigravity CLI returned no answer${runError ? `: ${runError}` : ''}`));
+          return;
+        }
 
-        // Print mode emits a single plain-text block; extract the JSON directly.
-        const extracted = extractJSON(stdout, level, levelPrefix);
+        // After an error, keep only an answer that is one JSON object: before 1.5.13,
+        // agy could report ERROR for a run that succeeded on a retry. Searching a
+        // partial answer for JSON could turn a failed run into an empty review.
+        if (runError) {
+          let answer = null;
+          try {
+            answer = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n\s*```$/, '$1'));
+          } catch { /* not JSON as a whole */ }
+          if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+            settle(reject, new Error(`${levelPrefix} Antigravity CLI failed: ${runError}`));
+            return;
+          }
+        }
+
+        const extracted = extractJSON(text, level, levelPrefix);
         if (extracted.success) {
           logger.success(`${levelPrefix} Successfully parsed JSON response`);
           const dataPreview = JSON.stringify(extracted.data, null, 2);
@@ -474,7 +566,7 @@ class AntigravityProvider extends AIProvider {
 
         // Regex extraction failed — try the LLM-based extraction fallback.
         logger.warn(`${levelPrefix} Regex extraction failed: ${extracted.error}`);
-        logger.info(`${levelPrefix} LLM fallback input length: ${stdout.length} characters (raw stdout)`);
+        logger.info(`${levelPrefix} LLM fallback input length: ${text.length} characters`);
         logger.info(`${levelPrefix} Attempting LLM-based JSON extraction fallback...`);
 
         // agy exited cleanly; the process backstop has nothing left to supervise.
@@ -498,7 +590,7 @@ class AntigravityProvider extends AIProvider {
           try {
             // `abortSignal` lets the extraction spawn be killed rather than
             // merely abandoned until its own 60s timeout.
-            const llmExtracted = await this.extractJSONWithLLM(stdout, { level, analysisId, registerProcess, logPrefix: levelPrefix, abortSignal });
+            const llmExtracted = await this.extractJSONWithLLM(text, { level, analysisId, registerProcess, logPrefix: levelPrefix, abortSignal });
             if (cancelledDuringExtraction()) {
               logger.info(`${levelPrefix} Cancelled by user during LLM extraction fallback`);
               settle(reject, makeAbortError(`${levelPrefix} Cancelled by user`));
@@ -509,8 +601,8 @@ class AntigravityProvider extends AIProvider {
               settle(resolve, llmExtracted.data);
             } else {
               logger.warn(`${levelPrefix} LLM extraction fallback also failed: ${llmExtracted.error}`);
-              logger.info(`${levelPrefix} Raw response preview: ${stdout.substring(0, 500)}...`);
-              settle(resolve, { raw: stdout, parsed: false });
+              logger.info(`${levelPrefix} Raw response preview: ${text.substring(0, 500)}...`);
+              settle(resolve, { raw: text, parsed: false });
             }
           } catch (llmError) {
             // An abort that kills the extraction spawn surfaces here as a thrown
@@ -521,7 +613,7 @@ class AntigravityProvider extends AIProvider {
               return;
             }
             logger.warn(`${levelPrefix} LLM extraction fallback error: ${llmError.message}`);
-            settle(resolve, { raw: stdout, parsed: false });
+            settle(resolve, { raw: text, parsed: false });
           }
         })();
       });
@@ -594,10 +686,10 @@ class AntigravityProvider extends AIProvider {
       printTimeoutSecs: EXTRACTION_PRINT_TIMEOUT_SECS
     });
     const { command, args: wrappedArgs } = this._wrapCommand(args);
-    // The LLM-extraction fallback is the COMMON path here (agy emits plain text,
-    // no JSON mode), so it must run with the same env analysis uses. Resolve env
-    // for the EXTRACTION model — which may be a different fast-tier model than
-    // this.model — rather than reusing this.extraEnv (the analysis model's env).
+    // The answer is free text, so the LLM-extraction fallback is common here and
+    // must run with the same env analysis uses. Resolve env for the EXTRACTION
+    // model — which may be a different fast-tier model than this.model — rather
+    // than reusing this.extraEnv (the analysis model's env).
     const { env } = this._resolveModelConfig(model);
     return {
       command,

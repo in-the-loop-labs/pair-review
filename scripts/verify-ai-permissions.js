@@ -225,6 +225,8 @@ const providerTestConfigs = {
         command,
         args,
         stdin: provider.getAnalysisInput(testPrompt),
+        // Judge the answer only: the event stream also holds tool output.
+        readOutput: (stdout) => provider.readAnalysisOutput(stdout).text,
         useShell: provider.useShell,
       };
     },
@@ -343,7 +345,7 @@ async function checkAvailability(providerId, testConfig) {
  */
 async function runTest(testConfig, timeout = 60000) {
   return new Promise((resolve, reject) => {
-    const { command, args, stdin, useShell, env: extraEnv } = testConfig;
+    const { command, args, stdin, useShell, env: extraEnv, readOutput } = testConfig;
 
     // Guard the provider contract: buildTestCommands must yield a spawnable
     // command string. Reject (do NOT resolve) — resolving a failure here would
@@ -369,13 +371,14 @@ async function runTest(testConfig, timeout = 60000) {
     let stdout = '';
     let stderr = '';
     let timeoutId = null;
+    const answer = () => (readOutput ? readOutput(stdout) : stdout);
 
     timeoutId = setTimeout(() => {
       proc.kill('SIGTERM');
       resolve({
         success: false,
         timedOut: true,
-        stdout,
+        stdout: answer(),
         stderr,
       });
     }, timeout);
@@ -393,7 +396,7 @@ async function runTest(testConfig, timeout = 60000) {
       resolve({
         success: false,
         error: error.message,
-        stdout,
+        stdout: answer(),
         stderr,
       });
     });
@@ -403,7 +406,7 @@ async function runTest(testConfig, timeout = 60000) {
       resolve({
         success: code === 0,
         code,
-        stdout,
+        stdout: answer(),
         stderr,
       });
     });

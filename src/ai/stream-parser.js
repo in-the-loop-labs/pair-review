@@ -670,6 +670,69 @@ function createPiLineParser() {
   };
 }
 
+// Parameters that say what an Antigravity tool call works on, best first.
+const ANTIGRAVITY_DETAIL_KEYS = ['CommandLine', 'Query', 'AbsolutePath', 'TargetFile', 'Path', 'DirectoryPath', 'SearchPath', 'Url'];
+
+/**
+ * Create a stateful parser for Antigravity CLI (`agy --output-format stream-json`)
+ * lines. Use one per run.
+ *
+ * Event types (https://antigravity.google/docs/cli/headless/):
+ * - init, result → filtered out
+ * - step_update, step_type agent_response: `text_delta` fragments, collected and
+ *   emitted as assistant_text every 80 characters and when the step is DONE
+ * - step_update, step_type tool → tool_use, once per step: a step can be reported
+ *   as ACTIVE and DONE, or only as DONE
+ * - other step types (user_input, checkpoint) → filtered out
+ *
+ * @returns {Function} Line parser for StreamParser
+ */
+function createAntigravityLineParser() {
+  let pendingText = '';
+  let textStep;
+  const seenToolSteps = new Set();
+
+  return function parseAntigravityLine(line, options = {}) {
+    try {
+      const event = JSON.parse(line);
+      if (event?.event !== 'step_update') return null;
+      const step = event.step_update;
+
+      if (step?.step_type === 'agent_response') {
+        if (step.step_index !== textStep) pendingText = '';
+        textStep = step.step_index;
+        if (typeof step.text_delta === 'string') pendingText += step.text_delta;
+        if (pendingText.length < 80 && step.state !== 'DONE') return null;
+        const text = truncateSnippet(pendingText);
+        pendingText = '';
+        return text ? { type: 'assistant_text', text, timestamp: Date.now() } : null;
+      }
+
+      if (step?.step_type === 'tool') {
+        if (step.step_index !== undefined) {
+          if (seenToolSteps.has(step.step_index)) return null;
+          seenToolSteps.add(step.step_index);
+        }
+        const toolName = step.tool_name || step.tool_info?.name || 'unknown';
+        const params = step.tool_info?.parameters || {};
+        const key = ANTIGRAVITY_DETAIL_KEYS.find(k => typeof params[k] === 'string' && params[k]);
+        const value = key ? params[key] : extractToolDetail(params);
+        const detail = typeof value === 'string' ? stripPathPrefix(value, options.cwd) : '';
+        return {
+          type: 'tool_use',
+          text: truncateSnippet(detail ? `${toolName}: ${detail}` : toolName),
+          timestamp: Date.now()
+        };
+      }
+
+      return null;
+    } catch {
+      // Best-effort side channel: ignore malformed lines and unexpected field types.
+      return null;
+    }
+  };
+}
+
 module.exports = {
   StreamParser,
   truncateSnippet,
@@ -681,5 +744,6 @@ module.exports = {
   parseOpenCodeLine,
   parseCursorAgentLine,
   parsePiLine,
-  createPiLineParser
+  createPiLineParser,
+  createAntigravityLineParser
 };
