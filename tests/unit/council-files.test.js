@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { createTestDatabase } from '../utils/schema.js';
 
 const logger = require('../../src/utils/logger.js');
@@ -104,8 +105,54 @@ describe('council files', () => {
   it('never read a device or a folder', async () => {
     fs.symlinkSync('/dev/zero', path.join(dir, 'zero.council.json'));
     fs.mkdirSync(path.join(dir, 'folder.council.json'));
+    execFileSync('mkfifo', [path.join(dir, 'pipe.council.json')]);
     write('notes.json', doc('Not a council file'));
     expect(await ids()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+  });
+
+  it('are skipped with a warning when a link leads nowhere', async () => {
+    fs.symlinkSync(path.join(dir, 'gone.json'), path.join(dir, 'linked.council.json'));
+    expect(await ids()).toEqual([]);
+    expect(await ids()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledOnce();
+    expect(logger.warn.mock.calls[0][0]).toMatch(/linked\.council\.json.*missing file/);
+    write('gone.json', doc('Linked'));
+    expect(await ids()).toEqual(['file:linked']);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('are skipped with a warning when unreadable', async () => {
+    write('secret.council.json', doc('Secret'));
+    fs.chmodSync(path.join(dir, 'secret.council.json'), 0);
+    expect(await ids()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledOnce();
+  });
+
+  it('never send control characters to the terminal', async () => {
+    write('x\u001b[31m\nred.council.json', doc('Red'));
+    write('broken.council.json', '\u001b[2J');
+    expect(await ids()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    for (const [message] of logger.warn.mock.calls) expect(message).not.toMatch(/\p{Cc}/u);
+  });
+
+  it('warn again when a removed broken file comes back', async () => {
+    for (let i = 1; i <= 2; i++) {
+      write('bad.council.json', '{oops');
+      await ids();
+      expect(logger.warn).toHaveBeenCalledTimes(i);
+      fs.unlinkSync(path.join(dir, 'bad.council.json'));
+      await ids();
+    }
+  });
+
+  it('keep one of two file names that differ only in how accents are encoded', async () => {
+    write('caf\u00e9.council.json', doc('Café'));
+    vi.spyOn(fs.promises, 'readdir').mockResolvedValue(['cafe\u0301.council.json', 'caf\u00e9.council.json']);
+    if (!fs.existsSync(path.join(dir, 'cafe\u0301.council.json'))) write('cafe\u0301.council.json', doc('Café'));
+    expect(await ids()).toEqual(['file:caf\u00e9']);
+    expect(await ids()).toEqual(['file:caf\u00e9']);
+    expect(logger.warn).toHaveBeenCalledOnce();
   });
 });
 
@@ -117,10 +164,24 @@ describe('looking up a council file', () => {
     }
   });
 
+  it('works however the accents in the id are encoded', async () => {
+    write('caf\u00e9.council.json', doc('Bravo'));
+    expect((await councils.getById('file:cafe\u0301')).id).toBe('file:caf\u00e9');
+    expect((await resolveCouncilHandle(db, 'file:cafe\u0301')).id).toBe('file:caf\u00e9');
+  });
+
+  it('asks which one when a saved council has the same name', async () => {
+    await councils.create({ id: 'saved-1', name: 'Dream Team', type: 'council', config });
+    write('team.council.json', doc('Dream Team'));
+    await expect(resolveCouncilHandle(db, 'Dream Team')).rejects.toThrow(/Ambiguous[^]*saved-1[^]*file:team/);
+  });
+
   it('never takes a file id for part of a name', async () => {
     await councils.create({ id: 'saved-1', name: 'Profile Team', type: 'council', config });
     write('team-b.council.json', doc('Bravo'));
-    await expect(resolveCouncilHandle(db, 'file:team')).rejects.toThrow(/No council matches/);
+    for (const handle of ['file:team', 'File:team']) {
+      await expect(resolveCouncilHandle(db, handle)).rejects.toThrow(/No council matches/);
+    }
   });
 
   it('works for the global and the repository default council', async () => {

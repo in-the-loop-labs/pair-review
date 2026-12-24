@@ -689,9 +689,10 @@ function createAliasedProviderClass(aliasId, BaseClass, aliasConfig) {
 
 /**
  * Apply configuration overrides for all providers.
- * Called once at startup after all providers have self-registered.
- * Does not support re-application — the provider registry is intentionally
- * not cleaned between calls (aliased/executable classes persist).
+ * Called at startup after all providers have self-registered, and again once
+ * the in-app settings are known. The provider registry is intentionally not
+ * cleaned between calls: aliased and executable classes are registered again,
+ * but one that a later config no longer declares stays.
  * @param {Object} config - Configuration object from loadConfig()
  */
 function applyConfigOverrides(config) {

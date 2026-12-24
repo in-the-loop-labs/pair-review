@@ -156,6 +156,11 @@ describe('bulk analysis config routes', () => {
     expect(stored.councilConfig).toBeTruthy();
   });
 
+  it('accepts the id of a council file with a long name', async () => {
+    const analysisConfig = { isCouncil: true, configType: 'council', councilId: `file:${'x'.repeat(200)}` };
+    await request(server).post('/api/bulk-analysis-configs').send({ analysisConfig }).expect(200);
+  });
+
   it('keeps councilId when only an id (no inline snapshot) is provided', async () => {
     const response = await request(server)
       .post('/api/bulk-analysis-configs')

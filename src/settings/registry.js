@@ -109,7 +109,7 @@ const REGISTRY = [
   {
     // The "Default for Analysis" control: a single selection that is EITHER the
     // Default Provider/Model pair (below) OR a saved Review Council. Its allowed
-    // values are the councils stored in the DB — a dynamic enum the registry's
+    // values are the saved and shared councils — a dynamic enum the registry's
     // static `values: [...]` model can't express — so the settings page
     // special-cases this key (COUNCIL_KEYS) into the shared rich council
     // dropdown (CouncilDropdown), whose empty/base option is "Default Provider /

@@ -863,7 +863,7 @@ AI PROVIDERS:
 
     // These may read council files before the later call below, which knows the
     // in-app settings too. Validating a council needs the config's own providers.
-    if (flags.listCouncils || flags.council || flags.ai) {
+    if (flags.listCouncils || flags.council || (flags.ai && (flags.instructions || flags.instructionsFile))) {
       applyConfigOverrides(config);
     }
 
@@ -971,7 +971,7 @@ AI PROVIDERS:
     //
     // Paths that exit BEFORE this point run on the pre-overlay file config and
     // therefore cannot see in-app overrides — this is intentional: `--list-councils`
-    // only reads DB rows (no config-driven behavior), and a single-port delegated
+    // depends only on the providers the config files declare, and a single-port delegated
     // launch hands off to an already-running server that applies its own overlay.
     try {
       const overlay = new GlobalSettingsService({ db, baseConfig: config, layers });

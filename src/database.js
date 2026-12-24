@@ -6349,7 +6349,8 @@ class CouncilRepository {
    */
   async getById(id) {
     if (isFileCouncilId(id)) {
-      return (await readCouncilFiles()).find(council => council.id === id) || null;
+      const fileId = id.normalize('NFC');
+      return (await readCouncilFiles()).find(council => council.id === fileId) || null;
     }
 
     const row = await queryOne(this.db, `
