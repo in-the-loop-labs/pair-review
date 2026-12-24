@@ -207,15 +207,20 @@
             font-weight: 600;
         }
 
-        .local-pr-title {
+        .local-pr-title,
+        .local-pr-state {
+            min-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
+        /* The title gives way before the state does. */
+        .local-pr-title {
+            flex-shrink: 1000;
+        }
+
         .local-pr-state {
-            flex-shrink: 0;
-            white-space: nowrap;
             color: var(--color-text-secondary);
         }
 
