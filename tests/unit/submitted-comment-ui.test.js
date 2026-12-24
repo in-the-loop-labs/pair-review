@@ -33,7 +33,7 @@ beforeEach(() => {
   window.PostedComment = PostedComment;
   window.getPostedCommentIcon = getPostedCommentIcon;
   window.shouldHidePostedComment = shouldHidePostedComment;
-  window.escapeHtmlAttribute = text => ReviewModal.escapeHtml(text);
+  window.escapeHtmlAttribute = text => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   comments = [
     { id: 1, status: 'active', file: 'src/a.js', line_start: 10, body: 'New line' },
     { id: 2, status: 'active', publication: { state: 'posted' }, file: 'src/a.js', line_start: 11, body: 'Old line' },

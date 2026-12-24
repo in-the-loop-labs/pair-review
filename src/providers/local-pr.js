@@ -8,12 +8,13 @@
  * is on its branch and its `origin` is still the repository it was made for.
  */
 
+const { randomUUID } = require('crypto');
 const { ReviewRepository } = require('../database');
 const { resolveHostBinding, resolveBindingRepositoryFromPR, getRepoConfig, isExclusiveAltHost } = require('../config');
 const {
   getConfiguredApiHost,
-  getRemoteHostname,
-  gitUrlHostname,
+  getOrigin,
+  parseGitUrl,
   isGitHubHostname,
   hostnameMatchesApiHost,
   resolveBindingRepositoryForHost
@@ -23,9 +24,8 @@ const { PRArgumentParser } = require('../github/parser');
 const logger = require('../utils/logger');
 
 const defaults = {
-  getRemoteHostname,
+  getOrigin,
   getCurrentBranch: (localPath) => require('../local-review').getCurrentBranch(localPath),
-  getRepositoryName: (localPath) => require('../local-review').getRepositoryName(localPath),
   createClient: (binding) => new GitHubClient(binding)
 };
 
@@ -44,9 +44,6 @@ function forRepository(record, repository) {
   return record && sameRepository(record.repository, repository) ? record : null;
 }
 
-/** What the user decided in a record; null if a lookup made it. */
-const decision = (record) => (record?.unlinked ? 'unlinked' : record?.chosen ? record.number : null);
-
 /** What the page shows of a record: null for none, or for one the user unlinked. */
 function toAssociatedPR(record) {
   if (!record || record.unlinked) return null;
@@ -59,13 +56,12 @@ function toAssociatedPR(record) {
  * `api_host`. The checkout's remote decides, then what the record already
  * settled. Throws rather than guess.
  */
-function resolveCheckoutHost({ owner, repo, config, localPath, record, deps }, { replacing }) {
+function resolveCheckoutHost({ owner, repo, config, remote, record }, { replacing }) {
   const key = resolveBindingRepositoryFromPR(owner, repo, config);
   const entry = getRepoConfig(config, key);
   const apiHost = getConfiguredApiHost(config, key);
   // A `url_pattern` can claim any repository; only an entry by name says where this one lives.
   const altHostOnly = isExclusiveAltHost(entry) && sameRepository(key, `${owner}/${repo}`);
-  const remote = deps.getRemoteHostname(localPath);
 
   if (!replacing && record?.host && record.host !== apiHost) {
     throw new LocalPRUnavailable('host-not-configured',
@@ -73,10 +69,10 @@ function resolveCheckoutHost({ owner, repo, config, localPath, record, deps }, {
   }
   if (altHostOnly) return apiHost;
   if (isGitHubHostname(remote)) return null;
-  if (apiHost && remote && (hostnameMatchesApiHost(remote, apiHost) || remote === gitUrlHostname(entry.clone_url))) return apiHost;
-  // Another server, or no server at all. A name without a dot is an SSH alias.
-  if (!remote || (remote.includes('.') && (!apiHost || !sameRepository(key, `${owner}/${repo}`)))) {
-    throw new LocalPRUnavailable('other-host', `${remote || 'The origin remote'} is not a configured GitHub host.`);
+  if (apiHost && (hostnameMatchesApiHost(remote, apiHost) || remote === parseGitUrl(entry.clone_url)?.hostname)) return apiHost;
+  // Another server. A name without a dot is an SSH alias.
+  if (remote.includes('.') && (!apiHost || !sameRepository(key, `${owner}/${repo}`))) {
+    throw new LocalPRUnavailable('other-host', `${remote} is not a configured GitHub host.`);
   }
   if (record?.host === null || (record?.host && record.host === apiHost)) return record.host;
   throw new LocalPRUnavailable('host-unknown',
@@ -115,15 +111,15 @@ async function openContext({ db, config, reviewId, deps }) {
   if (review.local_head_branch && review.local_head_branch !== branch) {
     throw new LocalPRUnavailable('other-branch', `The checkout is on ${branch}, this review on ${review.local_head_branch}.`);
   }
-  // The live remote, like the host: the stored name may predate a changed origin.
-  const repository = await deps.getRepositoryName(review.local_path);
-  const [owner, repo, ...rest] = String(repository || '').split('/');
+  // Not the stored repository, which may predate a changed origin.
+  const { hostname: remote, repository = '' } = deps.getOrigin(review.local_path) || {};
+  const [owner, repo, ...rest] = repository.split('/');
   if (!owner || !repo || rest.length > 0) {
     throw new LocalPRUnavailable('no-repository', 'The checkout has no GitHub repository.');
   }
 
   const record = forRepository(await reviewRepo.getAssociatedPR(reviewId, branch), repository);
-  return { reviewRepo, reviewId, localPath: review.local_path, branch, repository, owner, repo, config, deps, record };
+  return { reviewRepo, reviewId, branch, remote, repository, owner, repo, config, deps, record };
 }
 
 /**
@@ -151,9 +147,10 @@ function connect(context, { replacing = false, named } = {}) {
   return { host, client: deps.createClient(binding) };
 }
 
-function toRecord(pr, { repository }, host, chosen) {
+/** @param {string|null} decided - Id of the user's decision for this PR; null when a lookup found it */
+function toRecord(pr, { repository }, host, decided) {
   return {
-    number: pr.number, repository, host, chosen,
+    number: pr.number, repository, host, chosen: Boolean(decided), decided,
     title: pr.title, author: pr.author, url: pr.html_url, state: pr.state, merged: Boolean(pr.merged),
     head_sha: pr.head_sha, base_sha: pr.base_sha, node_id: pr.node_id
   };
@@ -163,7 +160,7 @@ function toRecord(pr, { repository }, host, chosen) {
 function save({ reviewRepo, reviewId, branch, repository, record: before }, record) {
   return reviewRepo.updateAssociatedPR(reviewId, branch, (stored) => {
     const current = forRepository(stored, repository);
-    return decision(current) === decision(before) ? record : current;
+    return (current?.decided ?? null) === (before?.decided ?? null) ? record : current;
   });
 }
 
@@ -192,7 +189,8 @@ async function answering({ db, config, reviewId, _deps }, work) {
  *
  * One open PR for the branch is linked by itself; several are returned as
  * candidates. A linked PR that was closed gives way to a single open one,
- * unless the user chose it. A failed request throws and changes nothing.
+ * unless the user chose it. A failed request changes nothing and throws, with
+ * what is stored for the checkout's branch as `error.view`.
  *
  * @param {Object} params
  * @param {Object} params.db
@@ -202,29 +200,33 @@ async function answering({ db, config, reviewId, _deps }, work) {
  * @param {Object} [params._deps]
  */
 async function lookUpLocalPR(params) {
-  return answering(params, async (context) => {
-    const record = params.reset ? null : context.record;
-    if (record?.unlinked) return view(record);
-    const { owner, repo, branch } = context;
-    const { host, client } = connect(context, { replacing: params.reset });
+  return answering(params, (context) => findPR(params, context).catch((error) => {
+    throw Object.assign(error, { view: view(context.record) });
+  }));
+}
 
-    let linked = null;
-    if (record && record.host === host) {
-      try {
-        linked = await client.fetchPullRequest(owner, repo, record.number);
-      } catch (error) {
-        if (error.status !== 404) throw error;
-      }
-      if (linked && (record.chosen || linked.state === 'open')) {
-        return view(await save(context, toRecord(linked, context, host, record.chosen)));
-      }
+async function findPR(params, context) {
+  const record = params.reset ? null : context.record;
+  if (record?.unlinked) return view(record);
+  const { owner, repo, branch } = context;
+  const { host, client } = connect(context, { replacing: params.reset });
+
+  let linked = null;
+  if (record && record.host === host) {
+    try {
+      linked = await client.fetchPullRequest(owner, repo, record.number);
+    } catch (error) {
+      if (error.status !== 404) throw error;
     }
+    if (linked && (record.chosen || linked.state === 'open')) {
+      return view(await save(context, toRecord(linked, context, host, record.decided)));
+    }
+  }
 
-    const open = await client.findOpenPRsByBranch(owner, repo, branch);
-    const found = open.length === 1 ? open[0] : linked;
-    const saved = await save(context, found && toRecord(found, context, host, false));
-    return view(saved, open.length > 1 ? open : []);
-  });
+  const open = await client.findOpenPRsByBranch(owner, repo, branch);
+  const found = open.length === 1 ? open[0] : linked;
+  const saved = await save(context, found && toRecord(found, context, host, null));
+  return view(saved, open.length > 1 ? open : []);
 }
 
 /** Link the PR the user picked, by `number` or by `url`. */
@@ -233,14 +235,14 @@ async function chooseLocalPR(params) {
     const { number, host: named } = params.url ? parsePRUrl(params.url, context) : { number: params.number };
     const { host, client } = connect(context, { replacing: true, named });
     const pr = await client.fetchPullRequest(context.owner, context.repo, number);
-    return view(await save(context, toRecord(pr, context, host, true)));
+    return view(await save(context, toRecord(pr, context, host, randomUUID())));
   });
 }
 
 /** Unlink the PR, and keep lookups from linking one again on this branch. */
 async function unlinkLocalPR(params) {
   return answering(params, async ({ reviewRepo, reviewId, branch, repository, record }) => (
-    view(await reviewRepo.updateAssociatedPR(reviewId, branch, () => ({ unlinked: true, repository, host: record?.host })))
+    view(await reviewRepo.updateAssociatedPR(reviewId, branch, () => ({ unlinked: true, decided: randomUUID(), repository, host: record?.host })))
   ));
 }
 
@@ -248,7 +250,7 @@ async function unlinkLocalPR(params) {
 async function storedLocalPR({ db, review, branch }) {
   if (!review.local_path || (review.local_head_branch && review.local_head_branch !== branch)) return null;
   const record = await new ReviewRepository(db).getAssociatedPR(review.id, branch);
-  return record && toAssociatedPR(forRepository(record, await defaults.getRepositoryName(review.local_path)));
+  return record && toAssociatedPR(forRepository(record, defaults.getOrigin(review.local_path)?.repository));
 }
 
 module.exports = { lookUpLocalPR, chooseLocalPR, unlinkLocalPR, storedLocalPR };

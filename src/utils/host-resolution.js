@@ -320,19 +320,27 @@ function isGitHubHostname(hostname) {
   return /^(.+\.)?github\.com(-.+)?$/.test(hostname || '');
 }
 
-/** Lowercased hostname of a git URL (`scheme://host/path` or `[user@]host:path`), or null. */
-function gitUrlHostname(url) {
+/**
+ * Host and repository of a git URL: `scheme://[user@]host[:port]/owner/repo` or
+ * `[user@]host:owner/repo`. The hostname may be an SSH alias.
+ * @returns {{hostname: string, repository: string}|null} Null for a path without a host
+ */
+function parseGitUrl(url) {
   if (typeof url !== 'string') return null;
+  let hostname, path;
   if (url.includes('://')) {
-    try { return new URL(url).hostname.toLowerCase() || null; } catch { return null; }
+    try { ({ hostname, pathname: path } = new URL(url)); } catch { return null; }
+  } else {
+    [, hostname, path] = url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)(.*)$/) || [];
   }
-  return url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)/)?.[1].toLowerCase() || null;
+  if (!hostname) return null;
+  return { hostname: hostname.toLowerCase(), repository: path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') };
 }
 
-/** Hostname of a checkout's `origin` remote; may be an SSH alias. Null when there is none. */
-function getRemoteHostname(repoPath, _deps = {}) {
+/** Host and repository of a checkout's `origin` remote, or null when it has none. */
+function getOrigin(repoPath) {
   try {
-    return gitUrlHostname((_deps.execFileSync || execFileSync)('git', ['config', '--get', 'remote.origin.url'], {
+    return parseGitUrl(execFileSync('git', ['config', '--get', 'remote.origin.url'], {
       cwd: repoPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
     }).trim());
   } catch {
@@ -343,8 +351,8 @@ function getRemoteHostname(repoPath, _deps = {}) {
 module.exports = {
   hostnameMatchesApiHost,
   isGitHubHostname,
-  gitUrlHostname,
-  getRemoteHostname,
+  parseGitUrl,
+  getOrigin,
   storedHostToOption,
   explicitHostForBinding,
   resolveRecordedHost,

@@ -831,7 +831,7 @@ function associatedPRHandler(action, readParams = () => ({})) {
       res.json(await action({ db, config: req.app.get('config') || {}, reviewId, ...params }));
     } catch (error) {
       logger.warn(`PR of local review ${reviewId}: ${error.message}`);
-      res.status([400, 404].includes(error.status) ? error.status : 502).json({ error: error.message });
+      res.status([400, 404].includes(error.status) ? error.status : 502).json({ error: error.message, ...error.view });
     }
   };
 }

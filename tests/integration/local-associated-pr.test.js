@@ -17,19 +17,18 @@ describe('the PR of a local review', () => {
 
   const deps = () => ({
     getCurrentBranch: async () => checkout.branch,
-    getRepositoryName: async () => checkout.repository,
-    getRemoteHostname: () => checkout.remote,
+    getOrigin: () => ({ hostname: checkout.remote, repository: checkout.repository }),
     createClient: (binding) => {
       bindings.push(binding);
       return {
-        fetchPullRequest: async (_o, _r, number) => {
-          const found = prs.find((p) => p.number === number);
+        fetchPullRequest: async (owner, name, number) => {
+          const found = prs.find((p) => p.number === number && (p.repository || 'o/r') === `${owner}/${name}`);
           if (!found) throw Object.assign(new Error('not found'), { status: 404 });
           return found;
         },
-        findOpenPRsByBranch: vi.fn(async (_o, _r, branch) => {
+        findOpenPRsByBranch: vi.fn(async (owner, name, branch) => {
           if (checkout.offline) throw Object.assign(new Error('offline'), { status: 503 });
-          return prs.filter((p) => p.state === 'open' && (p.branch || 'feature') === branch);
+          return prs.filter((p) => p.state === 'open' && (p.branch || 'feature') === branch && (p.repository || 'o/r') === `${owner}/${name}`);
         })
       };
     }
@@ -136,8 +135,9 @@ describe('the PR of a local review', () => {
   it('does not show the PR of another repository after origin changed', async () => {
     await call(chooseLocalPR, { number: 1 });
     checkout.repository = 'fork/r';
-    prs = [];
     expect((await lookUp()).associatedPR).toBeNull();
+    prs.push(pr(5, { repository: 'fork/r' }));
+    expect((await lookUp()).associatedPR).toMatchObject({ number: 5, repository: 'fork/r' });
   });
 
   it('keeps the record when GitHub cannot be reached', async () => {
@@ -145,7 +145,7 @@ describe('the PR of a local review', () => {
     const before = await stored();
     prs = [pr(1, { state: 'closed' })];
     checkout.offline = true;
-    await expect(lookUp()).rejects.toThrow('offline');
+    await expect(lookUp()).rejects.toMatchObject({ message: 'offline', view: { associatedPR: { number: 1 } } });
     expect(await stored()).toEqual(before);
   });
 
@@ -158,7 +158,8 @@ describe('the PR of a local review', () => {
     expect((await stored()).unlinked).toBe(true);
   });
 
-  it('does not undo an unlink that happens while a PR is being linked', async () => {
+  it.each([false, true])('does not undo an unlink that happens while a PR is being linked (unlinked before: %s)', async (before) => {
+    if (before) await call(unlinkLocalPR);
     const slow = deps();
     slow.createClient = () => ({ fetchPullRequest: async () => { await call(unlinkLocalPR); return pr(1); } });
     expect(await chooseLocalPR({ db, config, reviewId, number: 1, _deps: slow })).toMatchObject({ unlinked: true });
