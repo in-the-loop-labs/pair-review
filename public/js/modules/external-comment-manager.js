@@ -362,12 +362,12 @@ class ExternalCommentManager {
     if (blob && shown && blob.startsWith(shown)) return thread;
 
     const line = this._resolveAnchor(thread)?.line;
+    const note = `Written on ${line ? `line ${line} of ` : ''}${blob ? 'another version of this file' : 'a version of this file that could not be compared'}`;
     const fileLevel = (comment) => ({
-      ...comment, is_file_level: 1, line_start: null, line_end: null, original_line_start: null, original_line_end: null
+      ...comment, anchor_note: note, is_file_level: 1, line_start: null, line_end: null, original_line_start: null, original_line_end: null
     });
     return {
       ...fileLevel(thread),
-      anchor_note: `Written on ${line ? `line ${line} of ` : ''}${blob ? 'another version of this file' : 'a version of this file that is not in this checkout'}`,
       replies: (thread.replies || []).map(fileLevel)
     };
   }
@@ -380,8 +380,8 @@ class ExternalCommentManager {
     const left = thread.side === 'LEFT';
     const patch = window.prManager?.filePatches?.get?.(thread.file);
     if (!patch) return left ? null : thread.anchor.context_blob;
-    const ids = patch.split(/^@@/m, 1)[0].match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m);
-    if (ids) return ids[left ? 1 : 2];
+    const ids = window.HunkParser.blobIds(patch);
+    if (ids) return left ? ids.left : ids.right;
     // Only renamed: the new name is the working file.
     return left ? null : thread.anchor.working_blob;
   }
@@ -912,7 +912,7 @@ class ExternalCommentManager {
     header.appendChild(headerRight);
     el.appendChild(header);
 
-    if (comment.anchor_note) {
+    if (comment.anchor_note && !isReply) {
       const note = document.createElement('div');
       note.className = 'external-comment-anchor-note';
       note.textContent = comment.anchor_note;
@@ -987,6 +987,7 @@ class ExternalCommentManager {
         externalUrl: comment.external_url,
         isOutdated: !!outdated,
         isFileLevel: Boolean(comment.is_file_level),
+        note: comment.anchor_note,
       },
     });
   }

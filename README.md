@@ -948,7 +948,7 @@ Sync runs automatically when the PR page loads (non-blocking) and on demand via 
 - **Inline (line-anchored) comments only.** The PR conversation tab (general issue comments) is not included.
 - **Outdated comments are kept.** If later commits removed the anchor line, the comment renders at its original location with an "outdated" badge so historical context isn't lost.
 - **No dedup of your own comments yet.** If you submitted a review from pair-review and later replied via the GitHub web UI, those replies may appear in the list under your GitHub username. Deduplication of pair-review-originated comments is on the roadmap.
-- **GitHub only, PR mode only.** The fetcher is built on an adapter pattern in `src/external/` so additional sources (GitLab, Linear, etc.) can be added later, but GitHub is the only supported source today. Local mode reviews don't fetch external comments.
+- **GitHub only.** The fetcher is built on an adapter pattern in `src/external/` so additional sources (GitLab, Linear, etc.) can be added later, but GitHub is the only supported source today. A local review shows the comments of the PR linked to it (see [Local Mode](#local-mode)).
 
 ### Comment Format
 
@@ -1036,6 +1036,8 @@ not found by itself: link it by number. In a checkout of your fork, a PR in the 
 With [`external_comments`](#configuration) on, the PR's review comments appear in the local review, read-only. A comment
 is shown on its line only if the diff shows the version of the file it was written on; otherwise it is at the top of the
 file, with a note. The header also says how many commits the checkout is ahead of or behind the PR.
+
+If a file changed after the diff was made, its hidden lines cannot be expanded until you refresh the diff.
 
 ## Claude Code Plugins
 

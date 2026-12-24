@@ -1,7 +1,7 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 /** The comments of the GitHub PR of a local review, on its page. */
 import { test, expect } from './fixtures.js';
-import { mockExternalComments, externalThread, expandReviewPanel } from './helpers.js';
+import { mockExternalComments, mockContextFilesApi, externalThread, expandReviewPanel } from './helpers.js';
 
 const PR = {
   number: 7, repository: 'test-owner/test-repo', chosen: false, title: 'Add the widget', author: 'octocat',
@@ -77,5 +77,92 @@ test.describe('The PR comments of a local review', () => {
     await page.locator('.finding-item[data-thread-id="100"]').click();
     await expect(card).toBeVisible();
     await expect(card).not.toHaveClass(/file-level/);
+  });
+
+  for (const edited of [false, true]) {
+    test(`${edited ? 'do not move when the file was edited after the diff was made' : 'stay when the file contents are loaded'}`, async ({ page }) => {
+      await routeLocalReview(page, { POST: linked });
+      await mockExternalComments(page, [thread()]);
+      await page.route(/\/api\/reviews\/2\/file-contents\/src(%2F|\/)utils\.js/, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        if (edited) json.newContents = `// new first line\n${json.newContents}`;
+        await route.fulfill({ response, json: { ...json, oldBlob: 'c'.repeat(40), newBlob: (edited ? 'b' : 'a').repeat(40) } });
+      });
+      await page.goto('/local/2');
+      await expect(page.locator('.external-comment-row[data-thread-id="100"]')).toHaveCount(1);
+      const upgraded = await page.evaluate(() => window.prManager._ensurePierreContentUpgrade('src/utils.js'));
+      expect(upgraded).toBe(!edited);
+      await expect(page.locator('.external-comment-row[data-thread-id="100"]')).toHaveCount(1);
+    });
+  }
+
+  test('open their file again after an empty diff, and appear on a file added later', async ({ page }) => {
+    await routeLocalReview(page, { POST: linked });
+    await mockExternalComments(page, [thread({ file: 'docs/notes.md' })]);
+    const api = await mockContextFilesApi(page);
+    const lines = Array.from({ length: 40 }, (_, i) => `note ${i + 1}`);
+    await page.route(/\/api\/reviews\/2\/file-content\/docs/, (route) => route.fulfill({ json: { fileName: 'docs/notes.md', lines, totalLines: 40 } }));
+    await page.goto('/local/2');
+    await page.waitForFunction(() => window.aiPanel?.externalThreads?.length === 1);
+    const card = page.locator('.external-comment-row[data-thread-id="100"]');
+
+    // Pushed by the server while the pane may not change its list.
+    api.add({ review_id: 2, file: 'docs/notes.md', line_start: 1, line_end: 40 });
+    await page.evaluate(async () => {
+      const release = window.prManager.pierreBridge.holdListWrites();
+      await window.prManager.loadContextFiles({ whenIdle: true });
+      release();
+    });
+    await expect(card).toHaveCount(1);
+
+    await page.route(/\/api\/local\/2\/diff(\?.*)?$/, (route) => route.fulfill({ json: { diff: '', stats: {} } }));
+    await page.evaluate(() => window.prManager.handleWhitespaceToggle(true));
+    await expect(card).toHaveCount(0);
+    await expandReviewPanel(page);
+    await page.locator('.segment-btn[data-segment="external"]').click();
+    await page.locator('.finding-item[data-thread-id="100"]').click();
+    await expect(card).toBeVisible();
+    await expect(page.locator('.toast-warning')).toHaveCount(0);
+  });
+
+  test('give way to a file chosen while theirs is loading', async ({ page }) => {
+    await routeLocalReview(page, { POST: linked });
+    await mockExternalComments(page, [thread({ file: 'docs/notes.md' })]);
+    await page.goto('/local/2');
+    await page.waitForFunction(() => window.aiPanel?.externalThreads?.length === 1);
+    const revealed = await page.evaluate(async () => {
+      const manager = window.prManager;
+      let open;
+      manager.ensureContextFile = () => new Promise((resolve) => { open = () => resolve(null); });
+      let reveals = 0;
+      manager.revealInDiff = async () => { reveals++; return {}; };
+      let warnings = 0;
+      window.toast.showWarning = () => { warnings++; };
+      const click = window.aiPanel.scrollToExternalThread(100, 'github', 'docs/notes.md', 3, { openFile: true });
+      await manager.scrollToFile('src/main.js');
+      open();
+      await click;
+      return reveals + warnings;
+    });
+    expect(revealed).toBe(0);
+  });
+
+  test('stay on the diff while a sync waits for GitHub', async ({ page }) => {
+    await routeLocalReview(page, { POST: linked });
+    await mockExternalComments(page, [thread()]);
+    await page.goto('/local/2');
+    const card = page.locator('.external-comment-row[data-thread-id="100"]');
+    await expect(card).toHaveCount(1);
+    await page.waitForFunction(() => !window.externalCommentManager._inflight);
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    await page.route(/external-comments\/sync/, async (route) => { await held; await route.fallback(); });
+    await page.evaluate(() => { window.prManager._loadExternalComments(); });
+    await page.evaluate(() => window.prManager.handleWhitespaceToggle(true));
+    await expect(card).toHaveCount(1);
+    answer();
+    await page.waitForFunction(() => !window.externalCommentManager._inflight);
+    await expect(card).toHaveCount(1);
   });
 });

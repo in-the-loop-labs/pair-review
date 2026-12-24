@@ -1042,14 +1042,11 @@ class AIPanel {
     updateSegmentCounts() {
         const aiCount = this.findings.length;
         const commentsCount = this.comments.length;
-        // External threads are PR-only; hidden in Local mode. The button is
-        // [hidden], but the count is harmless to compute either way.
         // Defensive: legacy test fixtures construct panels via Object.create
         // without externalThreads — fall back to an empty array length.
         const externalCount = this.externalThreads?.length ?? 0;
-        // 'All' = every visible category. In Local mode the External button
-        // is hidden and externalThreads stays at length 0 anyway, so the sum
-        // collapses naturally.
+        // 'All' = every visible category. A review without a PR has no
+        // external threads.
         const allCount = aiCount + commentsCount + externalCount;
 
         if (this.segmentBtns) {
@@ -1100,8 +1097,6 @@ class AIPanel {
             case 'all':
             default:
                 // Combine findings, comments, and external threads.
-                // In Local mode externalThreads is always empty so this
-                // collapses to findings + comments, matching prior behavior.
                 items = [
                     ...this.findings.map(f => ({ ...f, _itemType: 'finding' })),
                     ...this.comments.map(c => ({ ...c, _itemType: 'comment' })),
@@ -1693,7 +1688,7 @@ class AIPanel {
             const opened = await manager.ensureContextFile(file, line ? parseInt(line, 10) : null);
             if (navigation !== manager._revealGen || myGen !== this._navGen) return;
             if (!opened || !manager.pierreBridge?.files?.has(file)) {
-                window.toast?.showWarning(`${file} is not in this checkout, so its comment has no place here.`);
+                window.toast?.showWarning(`Could not open ${file} to show its comment.`);
                 return;
             }
         }

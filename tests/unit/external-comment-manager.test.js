@@ -19,6 +19,7 @@ import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vite
 // them off by default so the module's fallback paths are exercised, then
 // individual tests can install spies as needed.
 const { ExternalCommentManager } = require('../../public/js/modules/external-comment-manager.js');
+const { HunkParser } = require('../../public/js/modules/hunk-parser.js');
 const { createBridgeHarness, restoreBridgeHarnesses, hunk } = require('../utils/pierre-bridge-harness.js');
 
 let vendor;
@@ -1639,8 +1640,8 @@ describe('ExternalCommentManager in a local review', () => {
   const BASE = 'c'.repeat(40);
   const patch = (left, right) => `diff --git a/src/app.js b/src/app.js\nindex ${left}..${right} 100644\n--- a/src/app.js\n+++ b/src/app.js\n@@ -10 +10 @@\n-x\n+index ${PR_HEAD}..${PR_HEAD}\n`;
 
-  beforeEach(() => { document.body.innerHTML = ''; });
-  afterEach(() => { document.body.innerHTML = ''; delete window.aiPanel; vi.restoreAllMocks(); });
+  beforeEach(() => { document.body.innerHTML = ''; window.HunkParser = HunkParser; });
+  afterEach(() => { document.body.innerHTML = ''; delete window.HunkParser; delete window.aiPanel; vi.restoreAllMocks(); });
 
   async function show(thread, patches) {
     const { annotationOf } = buildDiffPane();
@@ -1673,13 +1674,25 @@ describe('ExternalCommentManager in a local review', () => {
     ['the file was edited', { blob: PR_HEAD, working_blob: PR_HEAD }, {}, patch(BASE, EDITED), 'another version of this file'],
     ['the left side is another base', { blob: BASE }, { side: 'LEFT' }, patch(PR_HEAD, PR_HEAD), 'another version of this file'],
     ['the context file is another version', { blob: PR_HEAD, working_blob: PR_HEAD, context_blob: EDITED }, {}, null, 'another version of this file'],
-    ['its commit is not in the checkout', { blob: null, working_blob: EDITED }, {}, patch(BASE, EDITED), 'a version of this file that is not in this checkout']
+    ['its version is not known', { blob: null, working_blob: EDITED }, {}, patch(BASE, EDITED), 'a version of this file that could not be compared']
   ])('moves a comment to the file, everywhere, when %s', async (_what, anchor, over, patches, note) => {
     const shown = await show({ anchor, ...over }, patches);
     expect(shown).toMatchObject({
       onLine: false, note: `Written on line 10 of ${note}`,
       panel: { is_file_level: 1, line_start: null }, chat: { line_start: null, note: `Written on line 10 of ${note}` }
     });
+  });
+
+  it('tells chat where a reply of a moved comment was written', async () => {
+    buildDiffPane();
+    window.prManager.filePatches = new Map([['src/app.js', patch(BASE, EDITED)]]);
+    const chatPanel = { open: vi.fn() };
+    const mgr = makeManager({ chatPanel });
+    mgr.threadsBySource.set('github', [makeComment({ anchor: { blob: PR_HEAD }, replies: [makeComment({ id: 2, parent_id: 1 })] })]);
+    await mgr.render();
+    document.querySelector('.is-reply .external-comment-chat-btn').click();
+    expect(chatPanel.open.mock.calls[0][0].commentContext).toMatchObject({ isFileLevel: true, line_start: null, note: 'Written on line 10 of another version of this file' });
+    expect(document.querySelectorAll('.external-comment-anchor-note')).toHaveLength(1);
   });
 
   it('posts a sync that is asked for while a plain load runs', async () => {

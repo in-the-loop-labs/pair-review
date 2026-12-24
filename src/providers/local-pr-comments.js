@@ -30,13 +30,25 @@ const lines = (output) => (output || '').split('\n').slice(0, -1);
 /** Blob ids of the working files, as `git diff` names them; files that are not there are left out. */
 async function workingBlobs(localPath, files) {
   const present = files.filter((file) => {
-    const inside = path.relative(localPath, path.resolve(localPath, file));
-    if (file.includes('\n') || inside.startsWith('..') || path.isAbsolute(inside)) return false;
-    try { return fs.lstatSync(path.join(localPath, file)).isFile(); } catch { return false; }
+    // git reads a line that starts with a quote as an escaped path.
+    if (file.includes('\n') || file.startsWith('"')) return false;
+    try {
+      const full = path.join(localPath, file);
+      // A folder on the way can be a link that leads out of the checkout.
+      const inside = path.relative(fs.realpathSync(localPath), fs.realpathSync(full));
+      return fs.lstatSync(full).isFile() && inside.split(path.sep)[0] !== '..' && !path.isAbsolute(inside);
+    } catch {
+      return false;
+    }
   });
   if (present.length === 0) return new Map();
   const ids = lines(await git(localPath, ['hash-object', '--stdin-paths'], `${present.join('\n')}\n`));
   return ids.length === present.length ? new Map(present.map((file, i) => [file, ids[i]])) : new Map();
+}
+
+/** Blob id of `<commit>:<path>`, or of `:<path>` in the index; null when there is none. */
+async function blobAt(localPath, spec) {
+  return (await git(localPath, ['rev-parse', '--verify', '-q', spec]))?.trim() || null;
 }
 
 /**
@@ -44,7 +56,7 @@ async function workingBlobs(localPath, files) {
  * the page can tell whether its line numbers fit the file it shows.
  *
  * Adds `anchor: { blob, working_blob, context_blob }`: the blob the line
- * numbers count in (null when the checkout does not have it), the blob of the
+ * numbers count in (null when that cannot be told), the blob of the
  * working file, and the blob a context file shows (GET .../file-content: the
  * review's HEAD, else the working file).
  *
@@ -62,7 +74,8 @@ async function anchorThreads(threads, { localPath, localHeadSha, baseSha }) {
     if (!SHA.test(commit || '')) return null;
     if (thread.side !== 'LEFT') return commit;
     // The left side of a PR's diff is the merge base, not the tip of its base branch.
-    if (!SHA.test(baseSha || '')) return null;
+    // For an original line that is the base the PR had then, which GitHub does not tell.
+    if (original || !SHA.test(baseSha || '')) return null;
     if (!mergeBases.has(commit)) {
       mergeBases.set(commit, git(localPath, ['merge-base', baseSha, commit]).then((out) => out?.trim() || null));
     }
@@ -105,4 +118,4 @@ async function comparePRHead(localPath, headSha) {
   return head ? { behind: null } : null;
 }
 
-module.exports = { anchorThreads, comparePRHead };
+module.exports = { anchorThreads, blobAt, comparePRHead, workingBlobs };
