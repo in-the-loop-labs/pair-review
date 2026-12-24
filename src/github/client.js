@@ -740,11 +740,11 @@ class GitHubClient {
    *
    * @param {string} nodeId - GraphQL node id
    * @param {Object} [prContext] - `{ owner, repo, prNumber, reviewId? }`
-   * @param {Object} [options]
-   * @param {boolean} [options.strict=false] - Throw lookup failures other than not found
+   * @returns {Promise<Object|null>} null only when the host says there is no
+   *   such review; a failed lookup throws
    */
-  async getReviewById(nodeId, prContext, options) {
-    return pendingReviewOps.getReviewById(this.octokit, this.features, nodeId, prContext, options);
+  async getReviewById(nodeId, prContext) {
+    return pendingReviewOps.getReviewById(this.octokit, this.features, nodeId, prContext);
   }
 
   /**

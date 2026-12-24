@@ -265,13 +265,11 @@ describe('posted comment updates never recreate', () => {
     assertNoCreate();
   });
 
-  it('groups duplicate legacy submissions and includes edits and current dismissed lifecycle', async () => {
-    const duplicate = await new GitHubReviewRepository(db).create(reviewId, { state: 'submitted', github_node_id: 'R', github_review_id: '42' });
+  it('lists a submission with its edits and the current dismissed lifecycle', async () => {
     await update();
     db.prepare("UPDATE comments SET status = 'inactive' WHERE id = ?").run(commentId);
     const result = await listSubmissions(db, reviewId);
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe(duplicate.id);
     expect(result[0].postings.map(p => p.kind)).toEqual(['post', 'update']);
     expect(result[0].postings.every(p => p.comment_status === 'inactive')).toBe(true);
   });

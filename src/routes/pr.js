@@ -14,7 +14,7 @@
  */
 
 const express = require('express');
-const { query, queryOne, run, withTransaction, WorktreeRepository, ReviewRepository, GitHubReviewRepository, RepoSettingsRepository, AnalysisRunRepository, PRMetadataRepository, CouncilRepository } = require('../database');
+const { query, queryOne, run, withTransaction, WorktreeRepository, ReviewRepository, RepoSettingsRepository, AnalysisRunRepository, PRMetadataRepository, CouncilRepository } = require('../database');
 const { GitWorktreeManager } = require('../git/worktree');
 const { GitHubClient } = require('../github/client');
 const { PRArgumentParser } = require('../github/parser');
@@ -32,16 +32,15 @@ const { resolveHostName } = require('../links/repo-links');
 const { resolveHostListText } = require('../links/host-names');
 const { backgroundQueue } = require('../ai/background-queue');
 const logger = require('../utils/logger');
-const { buildReviewComments } = require('../utils/diff-annotator');
 const { broadcastReviewEvent } = require('../events/review-events');
 const { fireHooks, hasHooks } = require('../hooks/hook-runner');
 const { buildReviewStartedPayload, buildReviewLoadedPayload, buildAnalysisStartedPayload, buildAnalysisCompletedPayload, getCachedUser } = require('../hooks/payloads');
 const simpleGit = require('simple-git');
 const { GIT_DIFF_FLAGS_ARRAY, SIMPLE_GIT_PATH_OPTIONS } = require('../git/diff-flags');
 const { walkPRStack, DEFAULT_TRUNK_BRANCHES } = require('../github/stack-walker');
-const { buildSubmitPrContext } = require('../github/submit-pr-context');
-const { recordReviewSubmission, recordRetainedSubmission } = require('../github/record-submission');
 const { updatePostedComment, listSubmissions } = require('../github/update-posted-comment');
+const { syncPendingDraft, serializePendingDraft } = require('../providers/draft-sync');
+const { submitReview, SubmitReviewError, SUBMIT_EVENTS } = require('../providers/review-submit');
 const summaryGenerator = require('../ai/summary-generator');
 const tourGenerator = require('../ai/tour-generator');
 const {
@@ -207,131 +206,6 @@ async function resolveBindingForRequest(req, repository) {
 }
 
 /**
- * Resolve stale drafts before opening a short local transaction. Errors are
- * retried on the next load; a confirmed missing review is treated as dismissed,
- * never requeued. Postings stay intact and derive their state from these rows.
- * @returns {Promise<boolean>} Whether any pending record changed state
- */
-async function reconcileStalePendingRecords(githubReviewRepo, records, githubClient, prContext,
-  { keepPendingOnError = true } = {}) {
-  const updates = [];
-  const lookups = new Map();
-  for (const record of records) {
-    let actualState = 'dismissed';
-    let data = null;
-    const lookupId = record.github_node_id || record.github_review_id;
-    if (githubClient && lookupId) {
-      const key = record.github_review_id || lookupId;
-      try {
-        if (!lookups.has(key)) {
-          const context = prContext ? { ...prContext, reviewId: record.github_review_id } : null;
-          lookups.set(key, githubClient.getReviewById(lookupId, context, { strict: true }));
-        }
-        data = await lookups.get(key);
-        if (data) {
-          actualState = data.state === 'PENDING' ? 'pending'
-            : data.state === 'DISMISSED' ? 'dismissed' : 'submitted';
-        }
-      } catch (error) {
-        logger.warn(`Error querying GitHub for old review ${lookupId}: ${error.message}`);
-        if (keepPendingOnError) continue;
-      }
-    } else if (keepPendingOnError) {
-      // Without a usable client/identity absence cannot be confirmed.
-      continue;
-    }
-    if (actualState === 'pending') continue;
-    const update = { state: actualState };
-    if (actualState === 'submitted' && data?.submittedAt) update.submitted_at = data.submittedAt;
-    updates.push({ record, update });
-  }
-  if (!updates.length) return false;
-
-  const changedReviews = new Set();
-  let changed = false;
-  await withTransaction(githubReviewRepo.db, async () => {
-    for (const { record, update } of updates) {
-      // A submit may have completed while the network lookups were in flight.
-      const current = await githubReviewRepo.getById(record.id);
-      if (current?.state !== 'pending') continue;
-      await githubReviewRepo.update(record.id, update);
-      changed = true;
-      if (record.review_id != null) changedReviews.add(record.review_id);
-    }
-  });
-  // Include the requesting tab: its initial comments fetch may have raced us.
-  for (const reviewId of changedReviews) {
-    broadcastReviewEvent(reviewId, { type: 'review:comments_changed' });
-  }
-  return changed;
-}
-
-/**
- * Sync pending draft review from GitHub with local database
- *
- * Handles three scenarios:
- * 1. Same draft updated - The draft we know about has been updated on GitHub. Update our record.
- * 2. NEW draft created outside pair-review - A new draft was created on GitHub (e.g., user
- *    started a review directly on GitHub). Create a new record and query GitHub for the actual
- *    state of old pending records (submitted or dismissed).
- * 3. No GitHub draft but we have pending records - Those drafts were dismissed/submitted
- *    outside pair-review (handled by caller, not this function).
- *
- * @param {GitHubReviewRepository} githubReviewRepo - The GitHub review repository
- * @param {number} reviewId - The local review ID
- * @param {Object} githubPendingReview - The pending review data from GitHub GraphQL API
- * @param {GitHubClient} [githubClient] - Optional GitHub client for querying old review states
- * @param {Object} [prContext] - `{ owner, repo, prNumber }` — required for REST mode of `getReviewById`
- * @returns {Promise<Object>} The synced pending draft record with comments_count
- */
-async function syncPendingDraftFromGitHub(githubReviewRepo, reviewId, githubPendingReview, githubClient = null, prContext = null) {
-  // Find all our pending records for this review
-  const existingPendingRecords = await githubReviewRepo.findPendingByReviewId(reviewId);
-
-  // Check if this GitHub draft matches any of our records. Match on
-  // either the GraphQL node id OR the stringified numeric databaseId —
-  // alt-host REST responses may not surface a node_id consistently, so
-  // a numeric-id-only record is the only identifier we have to anchor
-  // a draft against an existing local record.
-  const githubDbIdStr = (githubPendingReview.databaseId !== undefined && githubPendingReview.databaseId !== null)
-    ? String(githubPendingReview.databaseId)
-    : null;
-  const matchesCurrentDraft = r =>
-    (r.github_node_id && r.github_node_id === githubPendingReview.id) ||
-    (githubDbIdStr !== null && r.github_review_id === githubDbIdStr);
-  const matchingRecord = existingPendingRecords.find(matchesCurrentDraft);
-  // Older drafts can remain stale even when we already know the current one.
-  // Exclude every duplicate of the current identity, not just the chosen row.
-  await reconcileStalePendingRecords(githubReviewRepo,
-    existingPendingRecords.filter(r => !matchesCurrentDraft(r)), githubClient, prContext,
-    { keepPendingOnError: false });
-
-  let pendingDraft;
-  if (matchingRecord) {
-    // Same draft - update it with latest data from GitHub
-    await githubReviewRepo.update(matchingRecord.id, {
-      github_review_id: String(githubPendingReview.databaseId),
-      github_url: githubPendingReview.url,
-      body: githubPendingReview.body,
-      state: 'pending'
-    });
-    pendingDraft = await githubReviewRepo.getById(matchingRecord.id);
-  } else {
-    // New draft from GitHub - create new record
-    pendingDraft = await githubReviewRepo.create(reviewId, {
-      github_review_id: String(githubPendingReview.databaseId),
-      github_node_id: githubPendingReview.id,
-      github_url: githubPendingReview.url,
-      body: githubPendingReview.body,
-      state: 'pending'
-    });
-  }
-
-  pendingDraft.comments_count = githubPendingReview.comments?.totalCount || 0;
-  return pendingDraft;
-}
-
-/**
  * Get pull request data by owner, repo, and number
  */
 router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
@@ -403,24 +277,9 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
 
       if (resolved) {
         try {
-          const githubClient = new GitHubClient(resolved.binding);
-          const githubReviewRepo = new GitHubReviewRepository(db);
-
-          const githubPendingReview = await githubClient.getPendingReviewForUser(repoOwner, repoName, prNumber);
-
-          if (githubPendingReview) {
-            pendingDraft = await syncPendingDraftFromGitHub(
-              githubReviewRepo,
-              review.id,
-              githubPendingReview,
-              githubClient,
-              { owner: repoOwner, repo: repoName, prNumber }
-            );
-          } else {
-            await reconcileStalePendingRecords(githubReviewRepo,
-              await githubReviewRepo.findPendingByReviewId(review.id), githubClient,
-              { owner: repoOwner, repo: repoName, prNumber });
-          }
+          ({ pendingDraft } = await syncPendingDraft({
+            db, reviewId: review.id, owner: repoOwner, repo: repoName, prNumber, credential: resolved.binding
+          }));
         } catch (githubError) {
           // Log the error but don't fail the request - draft info is supplementary
           logger.warn('Failed to fetch pending review from GitHub:', githubError.message);
@@ -491,14 +350,7 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
         worktree_path: extendedData.worktree_path || null,
         worktree_name: getWorktreeDisplayName(extendedData.worktree_path, req.app.get('config') || {}, repository),
         html_url: extendedData.html_url || `https://github.com/${repoOwner}/${repoName}/pull/${prMetadata.pr_number}`,
-        pendingDraft: pendingDraft ? {
-          id: pendingDraft.id,
-          github_review_id: pendingDraft.github_review_id,
-          github_node_id: pendingDraft.github_node_id,
-          github_url: pendingDraft.github_url,
-          comments_count: pendingDraft.comments_count || 0,
-          created_at: pendingDraft.created_at
-        } : null
+        pendingDraft: serializePendingDraft(pendingDraft)
       }
     };
 
@@ -1058,45 +910,14 @@ router.get('/api/pr/:owner/:repo/:number/github-drafts', async (req, res) => {
       return res.status(500).json({ error: configErr.message });
     }
 
-    const githubClient = new GitHubClient(binding);
-    const githubReviewRepo = new GitHubReviewRepository(db);
-
-    // Fetch pending review from GitHub
-    let pendingDraft = null;
-    try {
-      const githubPendingReview = await githubClient.getPendingReviewForUser(owner, repo, prNumber);
-
-      if (githubPendingReview) {
-        pendingDraft = await syncPendingDraftFromGitHub(
-          githubReviewRepo,
-          review.id,
-          githubPendingReview,
-          githubClient,
-          { owner, repo, prNumber }
-        );
-      } else {
-        await reconcileStalePendingRecords(githubReviewRepo,
-          await githubReviewRepo.findPendingByReviewId(review.id), githubClient,
-          { owner, repo, prNumber });
-      }
-    } catch (githubError) {
-      // Log the error but don't fail the request - return local data only
-      logger.warn('Failed to fetch pending review from GitHub:', githubError.message);
-    }
-
-    // Get all github_reviews records for this review
-    const allGithubReviews = await githubReviewRepo.findByReviewId(review.id);
+    const { pendingDraft, allGithubReviews, syncSucceeded } = await syncPendingDraft({
+      db, reviewId: review.id, owner, repo, prNumber, credential: binding
+    });
 
     res.json({
-      pendingDraft: pendingDraft ? {
-        id: pendingDraft.id,
-        github_review_id: pendingDraft.github_review_id,
-        github_node_id: pendingDraft.github_node_id,
-        github_url: pendingDraft.github_url,
-        comments_count: pendingDraft.comments_count || 0,
-        created_at: pendingDraft.created_at
-      } : null,
-      allGithubReviews
+      pendingDraft: serializePendingDraft(pendingDraft),
+      allGithubReviews,
+      syncSucceeded
     });
 
   } catch (error) {
@@ -1534,7 +1355,7 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
       });
     }
 
-    if (!['APPROVE', 'REQUEST_CHANGES', 'COMMENT', 'DRAFT'].includes(event)) {
+    if (!SUBMIT_EVENTS.includes(event)) {
       return res.status(400).json({
         error: 'Invalid review event. Must be APPROVE, REQUEST_CHANGES, COMMENT, or DRAFT'
       });
@@ -1557,9 +1378,6 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
       return res.status(500).json({ error: configErr.message });
     }
 
-    // Initialize GitHub client
-    const githubClient = new GitHubClient(binding);
-
     // Get PR metadata and worktree path
     const prMetadata = await queryOne(db, `
       SELECT id, pr_data FROM pr_metadata
@@ -1579,26 +1397,6 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
     const reviewRepo = new ReviewRepository(db);
     const { review } = await reviewRepo.getOrCreate({ prNumber, repository });
 
-    // Get all active user comments for this PR using review.id, under the
-    // repository-relative path: a row stored as `./src/a.js` before paths
-    // were normalized must map onto the diff and reach GitHub as `src/a.js`
-    // (#647).
-    const comments = (await query(db, `
-      SELECT
-        id,
-        file,
-        line_start,
-        line_end,
-        body,
-        diff_position,
-        side,
-        commit_sha,
-        is_file_level
-      FROM comments
-      WHERE review_id = ? AND source = 'user' AND ${CommentRepository.pendingCommentSql('comments')}
-      ORDER BY file, line_start
-    `, [review.id])).map(canonicalCommentRow);
-
     // Get worktree path and generate diff for position calculation
     const worktreeManager = new GitWorktreeManager(db);
     const worktreePath = await worktreeManager.getWorktreePath({ owner, repo, number: prNumber });
@@ -1611,168 +1409,25 @@ router.post('/api/pr/:owner/:repo/:number/submit-review', async (req, res) => {
       // Continue without diff - GitHub client will handle missing positions
     }
 
-    // Format comments for GraphQL API
-    // GraphQL supports both line-level comments (within diff hunks) and file-level comments
-    // (for expanded context lines outside diff hunks via subjectType: FILE).
-    //
-    // We check whether the comment's target line actually appears in a diff hunk
-    // rather than relying on diff_position (which may not be set by all sources).
-    // Headless --ai-draft / --ai-review submits through the same mapping.
-    const graphqlComments = buildReviewComments(comments, diffContent);
-
-    // Submit review using GraphQL API (supports file-level comments)
-    console.log(`${event === 'DRAFT' ? 'Creating draft review' : 'Submitting review'} for PR #${prNumber} with ${comments.length} comments`);
-
-    let githubReview;
-
-    // Always check for existing pending draft first
-    // GitHub only allows one pending review per user per PR
-    const existingDraft = await githubClient.getPendingReviewForUser(owner, repo, prNumber);
-
-    // GraphQL PR node id is only required when the dispatcher actually
-    // routes to a GraphQL implementation AND we'll be creating a brand
-    // new review (not reusing the existing draft) OR adding GraphQL
-    // review comments. REST review-lifecycle and host pending-review
-    // -comments address the PR by (owner, repo, prNumber) + numeric
-    // review id and ignore prNodeId; reusing an existing GraphQL draft
-    // also doesn't need the PR node id because the review node id is
-    // sufficient. Compute this after fetching existingDraft so the
-    // requirement is narrowed correctly.
-    const willCreateNewGraphQLReview =
-      binding.features.review_lifecycle === 'graphql' && !existingDraft;
-    const willAddGraphQLComments =
-      graphqlComments.length > 0 && binding.features.pending_review_comments === 'graphql';
-    const needsGraphQLNodeId = willCreateNewGraphQLReview || willAddGraphQLComments;
-
-    if (needsGraphQLNodeId && !prData.node_id) {
-      return res.status(400).json({
-        error:
-          `GraphQL PR node id required for ${repository}#${prNumber} ` +
-          `(features.review_lifecycle = "${binding.features.review_lifecycle}", ` +
-          `pending_review_comments = "${binding.features.pending_review_comments}"). ` +
-          `PR record is missing node_id — refresh the PR data and try again.`
-      });
-    }
-
-    const prNodeId = prData.node_id ?? null;
-
-    // Shared with headless --ai-draft / --ai-review (src/main.js): carries the
-    // draft's numeric review id and the PR head SHA that alt-hosts require as
-    // each inline comment's commit_id.
-    const submitPrContext = buildSubmitPrContext({
-      owner,
-      repo,
-      prNumber,
-      existingDraft,
-      prData,
-      prMetadata
-    });
-
-    try {
-      if (event === 'DRAFT') {
-        // Delegate to createDraftReviewGraphQL (handles both new and existing drafts)
-        githubReview = await githubClient.createDraftReviewGraphQL(
-          prNodeId, body || '', graphqlComments, existingDraft?.id, submitPrContext
-        );
-        // When adding to an existing draft, use the existing URL and include prior comments in total count
-        if (existingDraft) {
-          githubReview.html_url = githubReview.html_url || existingDraft.url;
-          githubReview.comments_count = existingDraft.comments.totalCount + githubReview.comments_count;
-        }
-      } else {
-        // For non-drafts, create/use review, add comments, and submit
-        githubReview = await githubClient.createReviewGraphQL(
-          prNodeId, event, body || '', graphqlComments, existingDraft?.id, submitPrContext
-        );
-      }
-    } catch (error) {
-      await recordRetainedSubmission(db, error, {
-        reviewId: review.id, body, existingDraft, sourceRows: comments, sentComments: graphqlComments
-      }, () => broadcastReviewEvent(review.id, { type: 'review:comments_changed' }));
-      throw error;
-    }
-
-    // ID storage strategy:
-    // - github_reviews.github_review_id -> numeric database ID (consistent with syncPendingDraftFromGitHub)
-    // - github_reviews.github_node_id -> GraphQL node ID (e.g., "PRR_kwDOM..."), always present
-    // - reviewData JSON -> uses 'github_node_id' key for the GraphQL node ID
-    // - reviews.review_id -> legacy column, no longer written (github_reviews table has taken over)
-    const githubNodeId = String(githubReview.id); // GraphQL methods return node IDs
-    // Build review metadata for database storage
-    const reviewData = {
-      github_node_id: githubNodeId,
-      github_url: githubReview.html_url,
-      event: event,
-      body: body || '',
-      comments_count: githubReview.comments_count
-    };
-
-    // Add timestamps based on review type
-    if (event === 'DRAFT') {
-      reviewData.created_at = new Date().toISOString();
-    } else {
-      reviewData.submitted_at = new Date().toISOString();
-    }
-
-    // Begin database transaction for submission tracking
-    // Moved after GitHub API calls to avoid holding SQLite write lock during network requests.
-    // Accepted risk: if the GitHub review succeeds but the DB transaction fails, the review
-    // exists on GitHub with no local record. For drafts, syncPendingDraftFromGitHub can recover
-    // on next page load. For submitted reviews, there is currently no reconciliation path.
-    await run(db, 'BEGIN TRANSACTION');
-
-    try {
-      // Update review record (status, timestamps, review_data JSON)
-      // Note: reviews.review_id is legacy and no longer written; github_reviews table tracks GitHub IDs
-      await reviewRepo.updateAfterSubmission(review.id, {
-        event: event,
-        reviewData: reviewData
-      });
-
-      await recordReviewSubmission(db, {
-        reviewId: review.id, event, body, githubReview, existingDraft,
-        sourceRows: comments, sentComments: graphqlComments,
-        postedComments: githubReview.postedComments
-      });
-
-      // Commit transaction
-      await run(db, 'COMMIT');
-
-      // Comment statuses changed (active -> submitted/draft): tell other open
-      // tabs to reload. Only after COMMIT, so they never reload rolled-back
-      // state. The submitting tab refetches itself and skips its own echo.
-      broadcastReviewEvent(review.id, { type: 'review:comments_changed' }, { sourceClientId: req.get('X-Client-Id') });
-
-      // Send success response after all database operations complete.
-      // Use the configured remote-host display name (e.g. "Meteorite")
-      // instead of the literal "GitHub". Resolve via the binding repository
-      // so monorepo url_pattern configs map to the right repos[...] entry, and
-      // pass the PR's resolved host (`binding.host`: null=github, api_host
-      // string=alt) so a dual-host repo names the system this PR was submitted
-      // to rather than its repo-level default.
-      const cfg = req.app.get('config') || {};
-      const hostName = resolveHostName(
-        cfg,
-        resolveBindingRepositoryForHost(owner, repo, cfg, binding.host),
-        binding.host
-      );
-      res.json({
-        success: true,
-        message: `${event === 'DRAFT' ? 'Draft review created' : 'Review submitted'} successfully ${event === 'DRAFT' ? 'on' : 'to'} ${hostName}`,
-        github_url: githubReview.html_url,
-        comments_submitted: githubReview.comments_count,
-        event: event,
-        status: event === 'DRAFT' ? githubReview.state : undefined // Include status for drafts
-      });
-
-    } catch (submitError) {
-      // Rollback transaction on error
-      await run(db, 'ROLLBACK');
-      throw submitError;
-    }
+    // The display name of the host the PR is on (`binding.host`: null is
+    // GitHub), found through the binding repository for monorepo url_patterns.
+    const cfg = req.app.get('config') || {};
+    const hostName = resolveHostName(
+      cfg,
+      resolveBindingRepositoryForHost(owner, repo, cfg, binding.host),
+      binding.host
+    );
+    res.json(await submitReview({
+      db, reviewId: review.id, owner, repo, prNumber, event, body, credential: binding, prData, diffContent,
+      hostName, sourceClientId: req.get('X-Client-Id')
+    }));
 
   } catch (error) {
     console.error('Error submitting review:', error);
+
+    if (error instanceof SubmitReviewError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
 
     // Handle different types of errors with appropriate messages
     if (error.message.includes('GitHub authentication failed')) {
@@ -2935,11 +2590,6 @@ router.get('/api/pr/:owner/:repo/:number/stack-info', async (req, res) => {
 });
 
 module.exports = router;
-// Exported for tests so behavioural changes to the GitHub pending-draft
-// sync logic (e.g. Fix #10: matching by numeric id when node_id is
-// absent) can be exercised directly without spinning up the route.
 module.exports._internals = {
-  syncPendingDraftFromGitHub,
-  reconcileStalePendingRecords,
   resolveBindingForRequest
 };
