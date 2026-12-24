@@ -260,8 +260,7 @@ async function resolveReviewConfig(db, repository, explicit = {}, config = {}) {
   //    summaries, and tours) intentionally never reach this tier, so a global
   //    default council does not fire on those paths — consistent with repo
   //    default councils.
-  const globalCouncilId = (cfg._globalOverrides && cfg._globalOverrides.default_council_id)
-    || cfg.default_council_id;
+  const globalCouncilId = getGlobalDefaultCouncilId(cfg);
   if (globalCouncilId) {
     const council = await new CouncilRepository(db).getById(globalCouncilId);
     if (council) {
@@ -277,6 +276,11 @@ async function resolveReviewConfig(db, repository, explicit = {}, config = {}) {
 
   // 5. Single selection from repo defaults, then global config, then hardcoded.
   return _buildSingleSelection({}, repoSettings, cfg);
+}
+
+/** The global default council's id: the in-app setting, then the config files. */
+function getGlobalDefaultCouncilId(config) {
+  return config?._globalOverrides?.default_council_id || config?.default_council_id || null;
 }
 
 /**
@@ -303,4 +307,4 @@ function resolveSingleProviderModel(explicit = {}, repoSettings = null, config =
   return _buildSingleSelection(explicit, repoSettings, config);
 }
 
-module.exports = { buildCouncilSelection, resolveReviewConfig, resolveSingleProviderModel };
+module.exports = { buildCouncilSelection, getGlobalDefaultCouncilId, resolveReviewConfig, resolveSingleProviderModel };

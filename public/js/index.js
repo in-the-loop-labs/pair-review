@@ -1579,6 +1579,7 @@
         window.__pairReview.chatProviders = chatProviders;
         window.__pairReview.defaultProvider = config.default_provider || 'claude';
         window.__pairReview.defaultModel = config.default_model || 'opus';
+        window.__pairReview.defaultCouncil = config.default_council || null;
         // Per-run --provider/--model override surfaced by /api/config. The
         // bulk-analysis seed prepends these ahead of repo settings so a
         // `--provider` override outranks a repo's saved default.
@@ -2216,6 +2217,7 @@
     var bulkAppConfig = {
       default_provider: window.__pairReview?.defaultProvider,
       default_model: window.__pairReview?.defaultModel,
+      default_council: window.__pairReview?.defaultCouncil || null,
       provider_override: window.__pairReview?.providerOverride || null,
       model_override: window.__pairReview?.modelOverride || null
     };
@@ -2224,13 +2226,15 @@
       providersInfo
     );
 
+    var defaultCouncil = window.resolveDefaultCouncil(commonRepo ? repoSettings : null, bulkAppConfig);
+
     var config = await bulkAnalysisConfigModal.show({
       currentModel: resolvedPair.model,
       currentProvider: resolvedPair.provider,
-      defaultTab: rememberedTab || repoSettings?.default_tab || 'single',
+      defaultTab: rememberedTab || defaultCouncil.tab,
       repoInstructions: commonRepo ? (repoSettings?.default_instructions || '') : '',
       lastInstructions: lastInstructions,
-      defaultCouncilId: commonRepo ? (repoSettings?.default_council_id || null) : null,
+      defaultCouncilId: defaultCouncil.councilId,
       hasPr: true,
       hasGithubToken: window.__pairReview?.hasGithubToken !== false
     });
