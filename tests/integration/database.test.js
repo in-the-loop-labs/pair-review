@@ -4285,6 +4285,24 @@ describe('one github_reviews row per GitHub review', () => {
       expect(stored().map(r => r.state)).toEqual(['pending', 'dismissed']);
     });
 
+    it.each([
+      ['old draft text', 'pending', 'old draft'], ['an empty draft', 'pending', ''],
+      ['a row that a later sync marked submitted', 'submitted', 'old draft'], ['a dismissed row', 'dismissed', '']
+    ])('keeps the summary a review was submitted with: %s', (_name, state, body) => {
+      insert(['A', '7', 'submitted', 'final'], ['A', '7', state, body]);
+      db.exec("UPDATE github_reviews SET event = 'APPROVE', submitted_at = '2026-01-02' WHERE id = 1");
+      MIGRATIONS[60](db);
+      expect(db.prepare('SELECT id, state, body, event, submitted_at FROM github_reviews').all()).toEqual([
+        { id: 2, state: state === 'dismissed' ? 'dismissed' : 'submitted', body: 'final', event: 'APPROVE', submitted_at: '2026-01-02' }
+      ]);
+    });
+
+    it('prefers a real node id to a number stored in its place', () => {
+      insert(['A', '7'], ['7', '7']);
+      MIGRATIONS[60](db);
+      expect(stored().map(r => [r.node, r.number])).toEqual([['A', '7']]);
+    });
+
     it('changes nothing when it fails half way, and can run again', () => {
       insert(['A', '7'], ['A', '7']);
       const before = stored();
@@ -4326,7 +4344,9 @@ describe('one github_reviews row per GitHub review', () => {
       insert(['A', '7']);
       await repo.upsertFromGitHub(reviewId, { github_node_id: '7', github_review_id: '7', state: 'pending' });
       await repo.upsertFromGitHub(reviewId, { github_node_id: 'B', github_review_id: String(undefined), state: 'pending' });
-      expect(stored().map(r => [r.node, r.number])).toEqual([['A', '7'], ['B', null]]);
+      insert(['8', '8']);
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'C', github_review_id: '8', state: 'pending' });
+      expect(stored().map(r => [r.node, r.number])).toEqual([['A', '7'], ['B', null], ['C', '8']]);
     });
 
     it('does not turn a submitted review back into a draft', async () => {

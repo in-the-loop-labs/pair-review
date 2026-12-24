@@ -910,14 +910,13 @@ router.get('/api/pr/:owner/:repo/:number/github-drafts', async (req, res) => {
       return res.status(500).json({ error: configErr.message });
     }
 
-    const { pendingDraft, allGithubReviews, syncSucceeded } = await syncPendingDraft({
+    const { pendingDraft, allGithubReviews } = await syncPendingDraft({
       db, reviewId: review.id, owner, repo, prNumber, credential: binding
     });
 
     res.json({
       pendingDraft: serializePendingDraft(pendingDraft),
-      allGithubReviews,
-      syncSucceeded
+      allGithubReviews
     });
 
   } catch (error) {
