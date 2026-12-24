@@ -119,6 +119,21 @@ test.describe('The PR comments of a local review', () => {
     });
   }
 
+  test('move to the file when showing their own hidden line loads newer contents', async ({ page }) => {
+    await routeLocalReview(page, { POST: linked });
+    await mockExternalComments(page, [thread({ line_start: 30, line_end: 30 })]);
+    await page.route(/\/api\/reviews\/2\/file-contents\/src(%2F|\/)utils\.js/, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, newContents: `// new first line\n${json.newContents}`, oldBlob: 'c'.repeat(40), newBlob: 'b'.repeat(40) } });
+    });
+    await page.goto('/local/2');
+    const card = page.locator('.external-comment-row[data-thread-id="100"]');
+    await expect(card).toHaveClass(/external-comment-row--file-level/);
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText('Written on line 30 of another version of this file');
+  });
+
   test('open their file again after an empty diff, and appear on a file added later', async ({ page }) => {
     await routeLocalReview(page, { POST: linked });
     await mockExternalComments(page, [thread({ file: 'docs/notes.md' })]);
