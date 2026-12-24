@@ -49,7 +49,8 @@
   /**
    * The file name of a council. Its first part is the name's slug, which works as
    * a `--council` handle, unless the name has no words or its slug is a device
-   * name that Windows reserves. Long slugs are cut: file names may have 255 bytes.
+   * name that Windows reserves. Slugs over 60 characters are cut, because file
+   * names may have 255 bytes; what is left is only a fragment of the handle.
    */
   function councilFilename(name) {
     let stem = [...slugifyCouncilName(name)].slice(0, 60).join('') || 'council';

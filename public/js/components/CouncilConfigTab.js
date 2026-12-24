@@ -116,6 +116,7 @@ class CouncilConfigTab {
     this.providers = providers || {};
     if (this._injected) {
       this._updateAllVoiceDropdowns();
+      this._updateSaveButtonStates();
     }
   }
 
@@ -709,8 +710,8 @@ class CouncilConfigTab {
 
   _updateDirtyHint() {
     const container = this.modal.querySelector('#council-footer-left');
-    if (!container) return;
-    // The activeTab check is handled by AnalysisConfigModal now
+    // Both tabs share the footer: only the open one may change it.
+    if (!container || this._panel()?.style.display === 'none') return;
     container.style.display = this._isDirty ? '' : 'none';
   }
 

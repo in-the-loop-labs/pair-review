@@ -284,6 +284,18 @@ describe.each(TYPES)('the analysis dialog on the $type tab', ({ type, tabName, s
     expect(tab().isDirty).toBe(false);
   });
 
+  it('keeps the footer of the open tab when the providers are refreshed', async () => {
+    const footer = () => modal.modal.querySelector('#council-footer-left').style.display;
+    const refresh = () => [modal.councilTab, modal.advancedTab].forEach(t => t.setProviders(modal.providers));
+    await openLoaded({ defaultCouncilId: 'A' });
+    edit('mine');
+    refresh();
+    expect(footer()).toBe('');
+    modal._switchTab('single');
+    refresh();
+    expect(footer()).toBe('none');
+  });
+
   it('starts one analysis for a double click', async () => {
     const opened = await openLoaded({ defaultCouncilId: 'A' });
     edit('mine');
