@@ -115,6 +115,16 @@ describe.each([
     expect(tab.validate()).toBe(false);
   });
 
+  it('enables Save As once a provider becomes available', () => {
+    const { providers } = tab;
+    const saveAs = tab._panel().querySelector(tab._id('actions', 'save-as-btn'));
+    tab.setProviders({});
+    tab.reset();
+    expect(saveAs.disabled).toBe(true);
+    tab.setProviders(providers);
+    expect(saveAs.disabled).toBe(false);
+  });
+
   it('refuses an edited council that could not be saved', async () => {
     tab._panel().querySelectorAll('input[type="checkbox"]').forEach(box => { box.checked = false; });
     tab._markDirty();

@@ -400,7 +400,7 @@ describe('validateCouncilConfig with broken councils', () => {
     ['a null level in a Standard council', 'council', { voices: [voice], levels: { '1': true, '2': null } }, 'levels.2 must be true or false'],
     ['a level that is text in a Standard council', 'council', { voices: [voice], levels: { '1': true, '2': 'no' } }, 'levels.2 must be true or false'],
     ['a null level in the older form', 'council', { levels: { '1': levels['1'], '2': null } }, 'levels.2 must be true or false'],
-    ['levels as a list in the older form', 'council', { levels: [levels['1']] }, 'must be'],
+    ['levels as a list in the older form', 'council', { levels: [levels['1']] }, 'config.levels is required and must be an object'],
     ['a null reviewer in a level that is off', 'advanced', { levels: { ...levels, '2': { enabled: false, voices: [null] } } }, 'levels.2.voices[0] must be an object'],
     ['reviewers that are not a list in a level that is off', 'advanced', { levels: { ...levels, '2': { enabled: false, voices: 'x' } } }, 'levels.2.voices must be an array']
   ])('refuses %s', (_name, type, config, message) => {

@@ -119,6 +119,10 @@ function validateCouncilConfig(config, type) {
  * @returns {string|null} Error message or null if valid
  */
 function validateCouncilFormat(config) {
+  if (!isObject(config.levels)) {
+    return 'config.levels is required and must be an object';
+  }
+
   // Validate voices array
   if (!Array.isArray(config.voices) || config.voices.length === 0) {
     return 'config.voices must be a non-empty array';
@@ -127,11 +131,6 @@ function validateCouncilFormat(config) {
   for (const [i, voice] of config.voices.entries()) {
     const error = validateVoice(voice, `voices[${i}]`);
     if (error) return error;
-  }
-
-  // Validate levels
-  if (!isObject(config.levels)) {
-    return 'config.levels is required and must be an object';
   }
 
   for (const [levelKey, level] of Object.entries(config.levels)) {
