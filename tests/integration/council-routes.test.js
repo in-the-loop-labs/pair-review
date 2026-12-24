@@ -155,6 +155,34 @@ describe('Council Routes', () => {
     });
   });
 
+  describe('broken councils', () => {
+    const voices = [{ provider: 'claude', model: 'opus' }];
+    const levels = { '1': { enabled: true, voices } };
+
+    it.each([
+      ['a null reviewer', { name: 'X', type: 'council', config: { voices: [null], levels: { '1': true } } }],
+      ['a null level', { name: 'X', type: 'advanced', config: { levels: { '1': null } } }],
+      ['a name that is not text', { name: 5, type: 'advanced', config: { levels } }],
+      ['an unknown type', { name: 'X', type: 'banana', config: { levels } }]
+    ])('POST answers 400 for %s', async (_name, body) => {
+      const res = await request(server).post('/api/councils').send(body);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBeTruthy();
+      expect((await request(server).get('/api/councils')).body.councils).toEqual([]);
+    });
+
+    it.each([
+      ['config null', { config: null }],
+      ['a name that is not text', { name: 5 }],
+      ['an unknown type', { type: 'banana' }]
+    ])('PUT answers 400 for %s and keeps the council', async (_name, body) => {
+      const { council } = (await request(server).post('/api/councils').send({ name: 'X', type: 'advanced', config: { levels } })).body;
+      const res = await request(server).put(`/api/councils/${council.id}`).send(body);
+      expect(res.status).toBe(400);
+      expect((await request(server).get(`/api/councils/${council.id}`)).body.council).toMatchObject({ name: 'X', type: 'advanced', config: { levels } });
+    });
+  });
+
   describe('GET /api/councils', () => {
     it('should return empty array when no councils exist', async () => {
       const res = await request(server).get('/api/councils');

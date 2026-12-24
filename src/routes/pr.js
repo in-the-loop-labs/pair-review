@@ -60,7 +60,7 @@ const { mergeChangedFilesWithDiff, parseUnifiedDiffPatches, buildChangedFileEntr
 const { parseHunks } = require('../utils/diff-hunks');
 const { hashHunk } = require('../ai/hunk-hashing');
 const { getPRFileContentSpecs, invalidatePRFileBlobCache } = require('../utils/pr-file-blob-cache');
-const { validateCouncilConfig, normalizeCouncilConfig } = require('./councils');
+const { validateCouncilConfig, normalizeCouncilConfig } = require('../councils/council-validation');
 const { resolveReviewConfig } = require('../review-config');
 const { TIERS, TIER_ALIASES, VALID_TIERS, resolveTier } = require('../ai/prompts/config');
 const { getProviderClass, createProvider } = require('../ai/provider');

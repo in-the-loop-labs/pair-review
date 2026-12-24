@@ -7,30 +7,7 @@
  */
 
 const { query, CouncilRepository } = require('../database');
-
-/**
- * Fold case and accent encoding, so equal-looking names compare equal.
- * @param {string} s - Input string
- * @returns {string} Lowercase, NFC-normalized string
- */
-function foldName(s) {
-  return String(s || '').normalize('NFC').toLowerCase();
-}
-
-/**
- * Normalize a string for fuzzy name matching: its words (letters, marks and
- * digits of any script), lowercase and joined with dashes. Emoji are not words,
- * nor are the invisible variation selectors and keycap marks they carry. A name
- * without any words gives '', which callers must not treat as a match.
- * @param {string} s - Input string
- * @returns {string} Normalized slug-like string
- */
-function normalizeForMatch(s) {
-  const words = foldName(s)
-    .replace(/[\p{Variation_Selector}\p{Me}]/gu, '')
-    .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu);
-  return words ? words.join('-') : '';
-}
+const { foldName, slugifyCouncilName: normalizeForMatch } = require('../../public/js/utils/council-document');
 
 /**
  * Truncate an id to its first 8 characters for display.
