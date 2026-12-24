@@ -34,6 +34,14 @@ describe('normalizeForMatch', () => {
     expect(normalizeForMatch('--Edge--')).toBe('edge');
   });
 
+  it('keeps letters, marks and digits of every script', () => {
+    expect(normalizeForMatch('安全 审查')).toBe('安全-审查');
+    expect(normalizeForMatch('Обзор Кода')).toBe('обзор-кода');
+    expect(normalizeForMatch('सुरक्षा')).toBe('सुरक्षा');
+    // Composed and decomposed accents are the same name.
+    expect(normalizeForMatch('Cafe\u0301')).toBe(normalizeForMatch('Caf\u00e9'));
+  });
+
   it('handles null/undefined safely', () => {
     expect(normalizeForMatch(null)).toBe('');
     expect(normalizeForMatch(undefined)).toBe('');
@@ -131,6 +139,31 @@ describe('resolveCouncilHandle', () => {
 
     const result = await resolveCouncilHandle(db, 'my-council');
     expect(result.id).toBe(id);
+  });
+
+  it('does not match a different name in a non-Latin script', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id, name: '安全 审查', config: sampleConfig });
+
+    await expect(resolveCouncilHandle(db, 'レビュー')).rejects.toThrow(/No council matches/);
+    expect((await resolveCouncilHandle(db, '安全-审查')).id).toBe(id);
+  });
+
+  it('never matches names that have no letters or digits by their empty slug', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id, name: '🚀', config: sampleConfig });
+
+    await expect(resolveCouncilHandle(db, '!!!')).rejects.toThrow(/No council matches/);
+    expect((await resolveCouncilHandle(db, '🚀')).id).toBe(id);
+  });
+
+  it('lets an exact name win over an id prefix', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id: 'cafe0000-1111-4111-8111-111111111111', name: 'Production', config: sampleConfig });
+    await councilRepo.create({ id, name: 'Cafe', config: sampleConfig });
+
+    expect((await resolveCouncilHandle(db, 'cafe')).id).toBe(id);
+    expect((await resolveCouncilHandle(db, 'cafe0000')).name).toBe('Production');
   });
 
   it('throws on duplicate-name ambiguity with a candidate list', async () => {

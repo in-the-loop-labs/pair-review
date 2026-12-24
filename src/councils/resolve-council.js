@@ -9,13 +9,15 @@
 const { query, CouncilRepository } = require('../database');
 
 /**
- * Normalize a string for fuzzy name matching: lowercase, trim, collapse any run
- * of non-alphanumeric characters to a single dash, and strip leading/trailing dashes.
+ * Normalize a string for fuzzy name matching: lowercase, collapse any run of
+ * characters that are not letters, marks or digits (of any script) to a single
+ * dash, and strip leading/trailing dashes. A name without any gives '', which
+ * callers must not treat as a match.
  * @param {string} s - Input string
  * @returns {string} Normalized slug-like string
  */
 function normalizeForMatch(s) {
-  return String(s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 }
 
 /**
@@ -53,8 +55,8 @@ function _ambiguityError(handle, matches) {
  *
  * Matching order (first unambiguous match wins):
  *   1. Exact id
- *   2. UUID-prefix (only for hex-ish handles of length >= 4)
- *   3. Exact name (case-insensitive)
+ *   2. Exact name (case-insensitive)
+ *   3. UUID-prefix (only for hex-ish handles of length >= 4)
  *   4. Normalized name
  *   5. Partial (substring) name fragment (last resort, never shadows the above)
  *
@@ -74,23 +76,23 @@ async function resolveCouncilHandle(db, handle) {
   const exactId = all.find(c => c.id === handle);
   if (exactId) return exactId;
 
-  // 2. UUID-prefix match (only for hex-ish handles of meaningful length)
-  if (handle.length >= 4 && /^[0-9a-f-]+$/i.test(handle)) {
-    const m = all.filter(c => c.id.toLowerCase().startsWith(handle.toLowerCase()));
-    if (m.length === 1) return m[0];
-    if (m.length > 1) throw _ambiguityError(handle, m);
-  }
-
-  // 3. Exact name (case-insensitive)
+  // 2. Exact name (case-insensitive)
   {
     const m = all.filter(c => c.name.toLowerCase() === handle.toLowerCase());
     if (m.length === 1) return m[0];
     if (m.length > 1) throw _ambiguityError(handle, m);
   }
 
+  // 3. UUID-prefix match (only for hex-ish handles of meaningful length)
+  if (handle.length >= 4 && /^[0-9a-f-]+$/i.test(handle)) {
+    const m = all.filter(c => c.id.toLowerCase().startsWith(handle.toLowerCase()));
+    if (m.length === 1) return m[0];
+    if (m.length > 1) throw _ambiguityError(handle, m);
+  }
+
   // 4. Normalized name
-  {
-    const hn = normalizeForMatch(handle);
+  const hn = normalizeForMatch(handle);
+  if (hn !== '') {
     const m = all.filter(c => normalizeForMatch(c.name) === hn);
     if (m.length === 1) return m[0];
     if (m.length > 1) throw _ambiguityError(handle, m);
@@ -102,7 +104,6 @@ async function resolveCouncilHandle(db, handle) {
   // both ways isn't double-counted.
   {
     const hl = handle.toLowerCase();
-    const hn = normalizeForMatch(handle);
     const seen = new Set();
     const m = [];
     for (const c of all) {
