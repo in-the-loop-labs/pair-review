@@ -450,11 +450,12 @@ body {
   flex-direction: column;
   gap: 10px;
   align-items: flex-start;
-  min-width: 240px;
+  min-width: 300px;
 }
 
 .council-control-wrap .custom-dropdown {
-  width: 240px;
+  width: 300px;
+  max-width: 100%;
 }
 
 .council-preview {
@@ -1120,6 +1121,11 @@ body {
 
   .setting-control {
     width: 100%;
+  }
+
+  .council-control-wrap {
+    flex: 1;
+    min-width: 0;
   }
 
   .settings-input,

@@ -834,6 +834,34 @@ The key difference from Review Council is consolidation order: Advanced consolid
 - **Multi-model parallel review**: Give each model a specific focus area (security, performance, correctness) via per-model instructions and get combined results
 - **Cross-model perspectives**: Run the same analysis across different providers (e.g., Claude, Antigravity, GPT) — where models agree signals high-confidence findings, but unique outliers from a single model can be equally valuable, catching issue types that only that model excels at spotting
 
+#### Shared councils
+
+A council can also come from a file, so that a team or a managed setup can share it. Put a council document in `~/.pair-review/councils/`, named `<name>.council.json`. The **Export** button of a council writes such a file.
+
+```json
+{
+  "pair_review_council": 1,
+  "name": "Dream Team",
+  "type": "council",
+  "config": {
+    "voices": [{ "provider": "claude", "model": "opus" }],
+    "levels": { "1": true, "2": true, "3": true }
+  }
+}
+```
+
+- `type` is `"council"` for a Review Council or `"advanced"` for an Advanced one.
+- The council appears wherever saved councils do, marked as shared, and works with `--council`. Its id is `file:` plus the file name without `.council.json`, for example `file:dream-team`.
+- It is read-only in pair-review. **Save As** makes your own copy.
+- Added, changed and removed files apply at once, without a restart. A script that updates a file should write a new one and rename it over the old, so that a half-written file is never read.
+- A broken file is skipped, with a warning in the server log that says what is wrong.
+
+To make a shared council the default for everyone, set it in the config file:
+
+```json
+{ "default_council_id": "file:dream-team" }
+```
+
 #### Analysis timeouts
 
 Each AI call of an analysis is stopped when it runs past its timeout. In a Single Model analysis, the call of each level and the consolidation call each get the provider's own timeout: 15 minutes for Pi and OMP, 10 for the other built-in providers. To give them longer (or shorter), set `level_timeout_ms` (milliseconds, up to `86400000`, a day; `0`, the default, keeps the provider's timeout) in config, in the **AI Defaults** section of the [global settings page](#global-settings-page), or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable (where `0` means the same):

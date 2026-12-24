@@ -8,6 +8,7 @@
 
 const { query, CouncilRepository } = require('../database');
 const { foldName, slugifyCouncilName } = require('../../public/js/utils/council-document');
+const { isFileCouncilId } = require('./council-files');
 
 /**
  * Truncate an id to its first 8 characters for display.
@@ -39,6 +40,10 @@ function _ambiguityError(handle, matches) {
   );
 }
 
+function _notFoundError(handle) {
+  return new Error(`No council matches "${handle}". Run \`pair-review --list-councils\` to see available councils.`);
+}
+
 /**
  * Resolve a user-supplied council handle to a full council row.
  *
@@ -64,6 +69,9 @@ async function resolveCouncilHandle(db, handle) {
   // 1. Exact id
   const exactId = all.find(c => c.id === handle);
   if (exactId) return exactId;
+
+  // A file council's id is never a part of a name.
+  if (isFileCouncilId(handle)) throw _notFoundError(handle);
 
   // 2. Exact name (case-insensitive)
   {
@@ -107,10 +115,7 @@ async function resolveCouncilHandle(db, handle) {
     if (m.length > 1) throw _ambiguityError(handle, m);
   }
 
-  // No match
-  throw new Error(
-    `No council matches "${handle}". Run \`pair-review --list-councils\` to see available councils.`
-  );
+  throw _notFoundError(handle);
 }
 
 /**

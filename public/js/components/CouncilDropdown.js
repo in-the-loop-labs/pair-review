@@ -59,6 +59,11 @@ class CouncilDropdown {
     if (this.container) this.render();
   }
 
+  /** Badge HTML for a council that comes from a file. */
+  static sharedBadge(council) {
+    return council.source === 'file' ? '<span class="council-type-badge badge-shared">Shared</span>' : '';
+  }
+
   /**
    * Map a council type to its display badge. Shared so the dropdown and any
    * consumer (e.g. a card preview) label types identically.
@@ -102,7 +107,7 @@ class CouncilDropdown {
     if (selected) {
       const badge = CouncilDropdown.typeBadge(selected.type);
       return `<span class="trigger-text">${this.escapeHtml(selected.name)}</span>` +
-        `<span class="council-type-badge ${badge.cssClass}">${badge.label}</span>`;
+        `<span class="council-type-badge ${badge.cssClass}">${badge.label}</span>${CouncilDropdown.sharedBadge(selected)}`;
     }
     // Nothing selected and no (or unmatched) none option.
     const placeholder = this.councils.length > 0 ? this.placeholder : this.emptyText;
@@ -130,7 +135,7 @@ class CouncilDropdown {
       const selected = council.id === this.selectedId;
       html += `<div class="custom-dropdown-option${selected ? ' selected' : ''}" data-value="${this.escapeHtml(council.id)}" role="option" aria-selected="${selected}">` +
         `<span class="option-name">${this.escapeHtml(council.name)}</span>` +
-        `<span class="council-type-badge ${badge.cssClass}">${badge.label}</span>` +
+        `<span class="council-type-badge ${badge.cssClass}">${badge.label}</span>${CouncilDropdown.sharedBadge(council)}` +
         `</div>`;
     }
     return html;

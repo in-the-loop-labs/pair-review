@@ -659,7 +659,7 @@ class PRManager {
       let councilName = null;
       let councilType = null;
       try {
-        const resp = await fetch(`/api/councils/${urlCouncilId}`);
+        const resp = await fetch(`/api/councils/${encodeURIComponent(urlCouncilId)}`);
         if (resp.ok) {
           const data = await resp.json();
           councilConfig = data.council?.config || null;
@@ -692,7 +692,7 @@ class PRManager {
       let councilConfig = null;
       let councilName = null;
       try {
-        const resp = await fetch(`/api/councils/${councilId}`);
+        const resp = await fetch(`/api/councils/${encodeURIComponent(councilId)}`);
         if (resp.ok) {
           const data = await resp.json();
           councilConfig = data.council?.config || null;

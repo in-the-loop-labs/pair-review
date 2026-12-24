@@ -11,12 +11,19 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const logger = require('../utils/logger');
 const { CouncilRepository } = require('../database');
-const { validateCouncilConfig } = require('../councils/council-validation');
+const { COUNCIL_TYPES, validateCouncilConfig } = require('../councils/council-validation');
+const { isFileCouncilId, councilFileName } = require('../councils/council-files');
 
 const router = express.Router();
 
-const COUNCIL_TYPES = ['council', 'advanced'];
 const TYPE_ERROR = 'type must be "council" or "advanced"';
+
+/** Councils from files change only through their file. */
+function refuseFileCouncil(req, res, next) {
+  const { id } = req.params;
+  if (!isFileCouncilId(id)) return next();
+  res.status(403).json({ error: `This council comes from the file ${councilFileName(id)}. Change that file instead.` });
+}
 
 /**
  * GET /api/councils — List all saved councils
@@ -93,7 +100,7 @@ router.post('/api/councils', async (req, res) => {
 /**
  * PUT /api/councils/:id — Update a council
  */
-router.put('/api/councils/:id', async (req, res) => {
+router.put('/api/councils/:id', refuseFileCouncil, async (req, res) => {
   try {
     const { id } = req.params;
     const { name, config, type } = req.body || {};
@@ -152,7 +159,7 @@ router.put('/api/councils/:id', async (req, res) => {
 /**
  * DELETE /api/councils/:id — Delete a council
  */
-router.delete('/api/councils/:id', async (req, res) => {
+router.delete('/api/councils/:id', refuseFileCouncil, async (req, res) => {
   try {
     const { id } = req.params;
     const db = req.app.get('db');

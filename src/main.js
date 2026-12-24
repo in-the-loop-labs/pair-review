@@ -16,6 +16,7 @@ const { applyConfigOverrides } = require('./ai');
 const { handleLocalReview, findMainGitRoot, setupLocalReviewSession, findGitRoot, findMergeBase, getRepositoryName } = require('./local-review');
 const { resolveCliInstructions, prepareInteractiveAnalysisConfig } = require('./interactive-analysis-config');
 const { resolveCouncilHandle, getCouncilLastUsedRepos, shortId } = require('./councils/resolve-council');
+const { isFileCouncilId } = require('./councils/council-files');
 const { runHeadlessCouncilAnalysis } = require('./councils/headless-council');
 const { resolveReviewConfig, buildCouncilSelection } = require('./review-config');
 const { GlobalSettingsService } = require('./settings/global-settings-service');
@@ -329,7 +330,7 @@ async function printCouncilList(db) {
       lastUsedWith = `${entry.repository}${entry.pr_number ? `#${entry.pr_number}` : ''}`;
     }
     return {
-      handle: shortId(c.id),
+      handle: isFileCouncilId(c.id) ? c.id : shortId(c.id),
       name: c.name || '',
       type: c.type || '',
       lastUsed,
@@ -369,7 +370,7 @@ async function printCouncilList(db) {
 
   console.log('');
   console.log('Pass a handle with --council, e.g.:');
-  console.log('  pair-review <pr> --ai-draft --council ' + shortId(councils[0].id));
+  console.log('  pair-review <pr> --ai-draft --council ' + rows[0].handle);
 }
 
 /**
@@ -847,7 +848,7 @@ AI PROVIDERS:
     // No redirect is repeated here: it would be too late to matter and is
     // redundant given the early call.
 
-    // NOTE: debug_stream handling, the yolo env bridge, and applyConfigOverrides
+    // NOTE: debug_stream handling, the yolo env bridge, and the final applyConfigOverrides
     // are deliberately deferred until AFTER the global-settings overlay is folded
     // into `config` (below, right after DB init). Each latches a config value that
     // an in-app /settings override can change (debug_stream, yolo → the
@@ -858,6 +859,12 @@ AI PROVIDERS:
     // per-voice models, so a top-level --model has no effect on the analysis.
     if (flags.council && flags.model) {
       console.warn('Warning: --model is ignored when --council is set; council voices use their own per-voice models.');
+    }
+
+    // These may read council files before the later call below, which knows the
+    // in-app settings too. Validating a council needs the config's own providers.
+    if (flags.listCouncils || flags.council || flags.ai) {
+      applyConfigOverrides(config);
     }
 
     // --list-councils: print the saved councils and exit. Needs the database
@@ -1278,7 +1285,7 @@ async function handlePullRequest(args, config, db, flags = {}, poolLifecycle = n
     if (analysisConfigId) {
       url += `&analysisConfigId=${analysisConfigId}`;
     } else if (councilSelection) {
-      url += `&council=${councilSelection.id}`;
+      url += `&council=${encodeURIComponent(councilSelection.id)}`;
     }
 
     // Thread the pasted URL's host to setup so it binds directly instead of

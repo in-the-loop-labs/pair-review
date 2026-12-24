@@ -58,7 +58,7 @@
     return `${stem}.council.json`;
   }
 
-  const CouncilDocument = { foldName, slugifyCouncilName, buildCouncilDocument, councilFilename };
+  const CouncilDocument = { COUNCIL_DOCUMENT_VERSION, foldName, slugifyCouncilName, buildCouncilDocument, councilFilename };
 
   if (typeof window !== 'undefined') {
     window.CouncilDocument = CouncilDocument;

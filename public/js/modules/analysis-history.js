@@ -174,7 +174,7 @@ class AnalysisHistoryManager {
     }
 
     try {
-      const response = await fetch(`/api/councils/${councilId}`);
+      const response = await fetch(`/api/councils/${encodeURIComponent(councilId)}`);
       if (!response.ok) {
         this.councilNameCache[councilId] = 'Unknown Council';
         return 'Unknown Council';

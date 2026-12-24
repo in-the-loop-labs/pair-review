@@ -10,6 +10,8 @@ export default defineConfig({
     // (prevents hangs from e.g. commit.gpgsign requiring TTY-based pinentry)
     env: {
       PAIR_REVIEW_NO_OPEN: '1',
+      // Keep tests away from the developer's own council files
+      PAIR_REVIEW_COUNCILS_DIR: '/nonexistent/pair-review-councils',
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
     },
