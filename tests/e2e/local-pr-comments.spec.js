@@ -1,7 +1,11 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 /** The comments of the GitHub PR of a local review, on its page. */
 import { test, expect } from './fixtures.js';
-import { mockExternalComments, mockContextFilesApi, externalThread, expandReviewPanel } from './helpers.js';
+import {
+  mockExternalComments, mockContextFilesApi, externalThread, expandReviewPanel,
+  seedComment, seedSuggestions, reloadComments, cleanupAllComments
+} from './helpers.js';
+import { inlineComment, inlineSuggestion } from './diff-dom.js';
 
 const PR = {
   number: 7, repository: 'test-owner/test-repo', chosen: false, title: 'Add the widget', author: 'octocat',
@@ -80,7 +84,7 @@ test.describe('The PR comments of a local review', () => {
   });
 
   for (const edited of [false, true]) {
-    test(`${edited ? 'do not move when the file was edited after the diff was made' : 'stay when the file contents are loaded'}`, async ({ page }) => {
+    test(`${edited ? 'move to the file when newer contents are loaded' : 'stay when the contents are loaded'}, and your own cards on hidden lines stay`, async ({ page }) => {
       await routeLocalReview(page, { POST: linked });
       await mockExternalComments(page, [thread()]);
       await page.route(/\/api\/reviews\/2\/file-contents\/src(%2F|\/)utils\.js/, async (route) => {
@@ -90,10 +94,28 @@ test.describe('The PR comments of a local review', () => {
         await route.fulfill({ response, json: { ...json, oldBlob: 'c'.repeat(40), newBlob: (edited ? 'b' : 'a').repeat(40) } });
       });
       await page.goto('/local/2');
-      await expect(page.locator('.external-comment-row[data-thread-id="100"]')).toHaveCount(1);
-      const upgraded = await page.evaluate(() => window.prManager._ensurePierreContentUpgrade('src/utils.js'));
-      expect(upgraded).toBe(!edited);
-      await expect(page.locator('.external-comment-row[data-thread-id="100"]')).toHaveCount(1);
+      const card = page.locator('.external-comment-row[data-thread-id="100"]');
+      await expect(card).toHaveCount(1);
+      try {
+        // Lines 30 and 35 are between the hunks: showing them takes the contents.
+        const comment = await seedComment(page, 2, { file: 'src/utils.js', line: 30, body: 'On a hidden line' });
+        await reloadComments(page);
+        const [suggestion] = await seedSuggestions(page, 2, [{ file: 'src/utils.js', line_start: 35, title: 'Hidden too', body: 'Suggestion' }]);
+        await expect(inlineComment(page, comment)).toBeVisible();
+        await expect(inlineSuggestion(page, suggestion)).toBeVisible();
+
+        const atFile = /external-comment-row--file-level/;
+        await (edited ? expect(card).toHaveClass(atFile) : expect(card).not.toHaveClass(atFile));
+        await expect(card).toHaveCount(1);
+        const inPanel = () => page.evaluate(() => window.aiPanel.externalThreads[0].line_start);
+        await expect.poll(inPanel).toBe(edited ? null : 3);
+        // As for a PR that is found after the contents were loaded.
+        await page.evaluate(async () => { await window.externalCommentManager.reset(); await window.externalCommentManager.loadAndRender(); });
+        await expect(card).toHaveCount(1);
+        await expect.poll(inPanel).toBe(edited ? null : 3);
+      } finally {
+        await cleanupAllComments(page, 2);
+      }
     });
   }
 

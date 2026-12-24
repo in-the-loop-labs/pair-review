@@ -3601,10 +3601,6 @@ class PRManager {
         : null;
 
       if (!oldFile && !newFile) return false;
-      // Local mode: files that changed since the diff was made would replace
-      // it, under comments placed on its lines. It stays as it is until a refresh.
-      const shown = 'newBlob' in data ? window.HunkParser.blobIds(file.patch) : null;
-      if (shown && ((oldFile && !data.oldBlob?.startsWith(shown.left)) || (newFile && !data.newBlob?.startsWith(shown.right)))) return false;
       await this._yieldForDiffWork(signal);
       if (signal?.aborted) return false;
       if (options.waitForPointerIdle !== false) {
@@ -3612,12 +3608,31 @@ class PRManager {
       }
       if (signal?.aborted) return false;
       if (this.pierreBridge?.files?.get(file.file)?.baseMetadata) return true;
-      return this.pierreBridge.upgradeFileContents(file.file, oldFile, newFile);
+      const upgraded = this.pierreBridge.upgradeFileContents(file.file, oldFile, newFile);
+      if (upgraded && 'newBlob' in data) this._noteShownVersions(file, data);
+      return upgraded;
     } catch (err) {
       if (err.name === 'AbortError') return false;
       console.error(`Failed to fetch file contents for ${file.file}:`, err);
       return false;
     }
+  }
+
+  /**
+   * Local mode: remember which file versions the viewer has drawn from. They
+   * are newer than the patch's when the file changed since the diff was made;
+   * comments of the PR are then placed again (ExternalCommentManager._place).
+   * @private
+   */
+  _noteShownVersions(file, { oldBlob, newBlob }) {
+    const record = this.pierreBridge.files.get(file.file);
+    // An added or deleted file keeps the lines of its patch.
+    if (!record || record.baseMetadata === record.patchMetadata) return;
+    record.shownVersions = { left: oldBlob, right: newBlob };
+    const patch = window.HunkParser.blobIds(file.patch);
+    if (patch && oldBlob?.startsWith(patch.left) && newBlob?.startsWith(patch.right)) return;
+    // Not awaited: a render of these comments may be what asked for the contents.
+    if (this._hasExternalComments()) window.externalCommentManager?.rerender?.();
   }
 
   /**
