@@ -197,7 +197,10 @@ async function chooseLocalPR(params) {
   return answering(params, async (context) => {
     const { host, client } = connect(context);
     const pr = await client.fetchPullRequest(context.owner, context.repo, params.number);
-    return view(await save(context, toRecord(pr, context, host, true)));
+    const record = toRecord(pr, context, host, true);
+    // The user's choice wins over a lookup that finished meanwhile.
+    await context.reviewRepo.setAssociatedPR(context.reviewId, record);
+    return view(record);
   });
 }
 

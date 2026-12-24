@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 const Database = require('better-sqlite3');
 const { createTestDatabase, seedTestReview } = require('../utils/schema');
-const { MIGRATIONS, GitHubReviewRepository, CommentPostingRepository, CommentRepository, _setupSchema: setupSchema } = require('../../src/database');
+const { CURRENT_SCHEMA_VERSION, MIGRATIONS, GitHubReviewRepository, CommentPostingRepository, CommentRepository, _setupSchema: setupSchema } = require('../../src/database');
 const { recordReviewSubmission, recordRetainedSubmission } = require('../../src/github/record-submission');
 const { buildReviewComments } = require('../../src/utils/diff-annotator');
 const { isPendingComment } = require('../../public/js/utils/posted-comment');
@@ -66,7 +66,7 @@ describe('comment posting storage and legacy upgrade', () => {
       (3, ?, 'user', 'inactive', 'dismissed')`).run(review, review, review);
     // Exercise the real startup CREATE IF NOT EXISTS loop before migrations.
     setupSchema(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(60);
+    expect(db.pragma('user_version', { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(db.prepare('SELECT status FROM comments ORDER BY id').all().map(c => c.status)).toEqual(['active', 'submitted', 'inactive']);
     expect(db.prepare('SELECT id FROM github_reviews').all()).toEqual([{ id: 2 }]);
     const repo = new GitHubReviewRepository(db);

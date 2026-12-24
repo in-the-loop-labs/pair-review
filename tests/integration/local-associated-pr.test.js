@@ -138,6 +138,17 @@ describe('the PR of a local review', () => {
     expect((await stored()).unlinked).toBe(true);
   });
 
+  it('keeps the PR the user chose when a lookup finishes first', async () => {
+    prs = [pr(1), pr(2)];
+    const slow = deps();
+    slow.createClient = () => ({
+      fetchPullRequest: async () => { prs = [pr(1)]; await lookUp(); return pr(2); }
+    });
+    const answer = await chooseLocalPR({ db, config, reviewId, number: 2, _deps: slow });
+    expect(answer.associatedPR).toMatchObject({ number: 2, chosen: true });
+    expect((await stored()).number).toBe(2);
+  });
+
   describe('host', () => {
     const dual = (over) => ({ github_token: 'GH', repos: { 'o/r': { api_host: ALT, exclusive: false, token: 'ALT', ...over } } });
 
