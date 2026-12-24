@@ -9,6 +9,7 @@
  * here stops the copies from drifting.
  */
 
+const { execFileSync } = require('child_process');
 const { getRepoConfig, isExclusiveAltHost, resolveHostBinding, resolveBindingRepositoryFromPR } = require('../config');
 const logger = require('./logger');
 
@@ -293,7 +294,57 @@ function resolvePreflightBinding(bindingRepository, config, host) {
   return primary;
 }
 
+/** A hostname from an `api_host`, which may be a URL or a bare host. */
+function apiHostToHostname(apiHost) {
+  for (const candidate of [apiHost, `https://${apiHost}`]) {
+    try {
+      const { hostname } = new URL(candidate);
+      if (hostname) return hostname.toLowerCase();
+    } catch { /* try the next form */ }
+  }
+  return null;
+}
+
+/**
+ * Does a git remote's hostname denote the configured `api_host`? The API may
+ * sit on an `api.` subdomain of the git host.
+ */
+function hostnameMatchesApiHost(remoteHostname, apiHost) {
+  if (!remoteHostname || !apiHost) return false;
+  const bare = (hostname) => hostname?.replace(/^api\./, '');
+  return bare(remoteHostname) === bare(apiHostToHostname(apiHost));
+}
+
+/** github.com itself, `ssh.github.com`, or an SSH alias like `github.com-work`. */
+function isGitHubHostname(hostname) {
+  return /^(.+\.)?github\.com(-.+)?$/.test(hostname || '');
+}
+
+/**
+ * Hostname of a checkout's `origin` remote, from `scheme://host/path` or
+ * `[user@]host:path`.
+ *
+ * @param {string} repoPath
+ * @param {Object} [_deps] - { execFileSync }
+ * @returns {string|null} Lowercased, without port; null when there is none
+ */
+function getRemoteHostname(repoPath, _deps = {}) {
+  let url;
+  try {
+    url = (_deps.execFileSync || execFileSync)('git', ['config', '--get', 'remote.origin.url'], {
+      cwd: repoPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+    }).trim();
+    if (url.includes('://')) return new URL(url).hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+  return url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)/)?.[1].toLowerCase() || null;
+}
+
 module.exports = {
+  hostnameMatchesApiHost,
+  isGitHubHostname,
+  getRemoteHostname,
   storedHostToOption,
   explicitHostForBinding,
   resolveRecordedHost,

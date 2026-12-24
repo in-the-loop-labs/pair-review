@@ -22,7 +22,7 @@ function getDbPath() {
 /**
  * Current schema version - increment this when adding new migrations
  */
-const CURRENT_SCHEMA_VERSION = 60;
+const CURRENT_SCHEMA_VERSION = 61;
 
 /**
  * Database schema SQL statements
@@ -49,7 +49,8 @@ const SCHEMA_SQL = {
       local_base_branch TEXT,
       local_head_branch TEXT,
       local_scope_start TEXT DEFAULT 'unstaged',
-      local_scope_end TEXT DEFAULT 'untracked'
+      local_scope_end TEXT DEFAULT 'untracked',
+      associated_pr TEXT
     )
   `,
 
@@ -2543,6 +2544,15 @@ const MIGRATIONS = {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_github_reviews_id_unique ON github_reviews(review_id, github_review_id) WHERE github_review_id IS NOT NULL');
     }).immediate();
     console.log('Migration to schema version 60 complete');
+  },
+
+  // Migration to version 61: a local review's own record of its GitHub PR (JSON).
+  61: (db) => {
+    console.log('Running migration to schema version 61: the PR of a local review...');
+    if (tableExists(db, 'reviews') && !columnExists(db, 'reviews', 'associated_pr')) {
+      db.prepare('ALTER TABLE reviews ADD COLUMN associated_pr TEXT').run();
+    }
+    console.log('Migration to schema version 61 complete');
   }
 };
 
@@ -5414,6 +5424,34 @@ class ReviewRepository {
       ...row,
       review_data: row.review_data ? JSON.parse(row.review_data) : null
     };
+  }
+
+  /**
+   * A local review's record of its GitHub PR (see src/providers/local-pr.js).
+   * @param {number} id - Review ID
+   * @returns {Promise<Object|null>}
+   */
+  async getAssociatedPR(id) {
+    const row = await queryOne(this.db, "SELECT associated_pr FROM reviews WHERE id = ? AND review_type = 'local'", [id]);
+    return row?.associated_pr ? JSON.parse(row.associated_pr) : null;
+  }
+
+  /** @returns {Promise<boolean>} True if the review exists */
+  async setAssociatedPR(id, record) {
+    const result = await run(this.db, "UPDATE reviews SET associated_pr = ? WHERE id = ? AND review_type = 'local'",
+      [record ? JSON.stringify(record) : null, id]);
+    return result.changes > 0;
+  }
+
+  /**
+   * Replace the PR record only if it is still `expected`.
+   * @returns {Promise<boolean>} False when it changed meanwhile
+   */
+  async replaceAssociatedPR(id, expected, record) {
+    const json = (value) => (value ? JSON.stringify(value) : null);
+    const result = await run(this.db, "UPDATE reviews SET associated_pr = ? WHERE id = ? AND review_type = 'local' AND associated_pr IS ?",
+      [json(record), id, json(expected)]);
+    return result.changes > 0;
   }
 
   /**
