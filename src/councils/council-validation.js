@@ -48,7 +48,7 @@ function normalizeCouncilConfig(config, type) {
   }
 
   // Check if levels are in the advanced format (objects with enabled/voices)
-  if (!config.levels || typeof config.levels !== 'object') {
+  if (!isObject(config.levels)) {
     return config;
   }
 
@@ -66,7 +66,7 @@ function normalizeCouncilConfig(config, type) {
   const normalizedLevels = {};
 
   for (const [key, levelConfig] of Object.entries(config.levels)) {
-    if (typeof levelConfig === 'object' && levelConfig !== null) {
+    if (isObject(levelConfig)) {
       normalizedLevels[key] = levelConfig.enabled !== false;
       if (levelConfig.enabled !== false && Array.isArray(levelConfig.voices)) {
         for (const v of levelConfig.voices) {
@@ -78,8 +78,8 @@ function normalizeCouncilConfig(config, type) {
         }
       }
     } else {
-      // Already boolean — keep as-is
-      normalizedLevels[key] = levelConfig !== false;
+      // Already boolean, or broken: left for the validator to refuse
+      normalizedLevels[key] = levelConfig;
     }
   }
 
@@ -132,6 +132,13 @@ function validateCouncilFormat(config) {
   // Validate levels
   if (!isObject(config.levels)) {
     return 'config.levels is required and must be an object';
+  }
+
+  for (const [levelKey, level] of Object.entries(config.levels)) {
+    // Not only booleans: an analysis also reads { enabled } objects here.
+    if (typeof level !== 'boolean' && !isObject(level)) {
+      return `levels.${levelKey} must be true or false`;
+    }
   }
 
   // Skip level requirement when all voices are executable providers
@@ -187,6 +194,15 @@ function validateAdvancedFormat(config) {
       for (const [i, voice] of level.voices.entries()) {
         const error = validateVoice(voice, `levels.${levelKey}.voices[${i}]`);
         if (error) return error;
+      }
+    } else if (level.voices) {
+      // Not run, so reviewers may be unfinished, but the editor shows them.
+      if (!Array.isArray(level.voices)) {
+        return `levels.${levelKey}.voices must be an array`;
+      }
+      const broken = level.voices.findIndex(voice => !isObject(voice));
+      if (broken !== -1) {
+        return `levels.${levelKey}.voices[${broken}] must be an object`;
       }
     }
   }

@@ -3,7 +3,7 @@
  * Unit tests for council config validation and normalization
  *
  * Tests the validateCouncilConfig and normalizeCouncilConfig functions
- * from the councils route module.
+ * from src/councils/council-validation.js.
  * Covers valid configs, edge cases, normalization of legacy formats,
  * and all validation error paths.
  */
@@ -380,8 +380,7 @@ describe('validateCouncilConfig', () => {
 });
 
 describe('validateCouncilConfig with broken councils', () => {
-  // Written by hand or by a script, these must be refused with a reason: they
-  // used to throw, or to pass and then fail during the analysis.
+  // Written by hand or by a script, these must be refused with a reason.
   const voice = { provider: 'claude', model: 'opus' };
   const levels = { '1': { enabled: true, voices: [voice] } };
 
@@ -397,9 +396,29 @@ describe('validateCouncilConfig with broken councils', () => {
     ['levels as a list in a Standard council', 'council', { voices: [voice], levels: [true, true] }, 'config.levels is required and must be an object'],
     ['a consolidation without a model', 'advanced', { levels, consolidation: { provider: 'claude' } }, 'consolidation.provider and consolidation.model'],
     ['an empty consolidation', 'advanced', { levels, consolidation: {} }, 'consolidation.provider and consolidation.model'],
-    ['a config that is a list', 'council', [voice], 'config must be an object']
+    ['a config that is a list', 'council', [voice], 'config must be an object'],
+    ['a null level in a Standard council', 'council', { voices: [voice], levels: { '1': true, '2': null } }, 'levels.2 must be true or false'],
+    ['a level that is text in a Standard council', 'council', { voices: [voice], levels: { '1': true, '2': 'no' } }, 'levels.2 must be true or false'],
+    ['a null level in the older form', 'council', { levels: { '1': levels['1'], '2': null } }, 'levels.2 must be true or false'],
+    ['levels as a list in the older form', 'council', { levels: [levels['1']] }, 'must be'],
+    ['a null reviewer in a level that is off', 'advanced', { levels: { ...levels, '2': { enabled: false, voices: [null] } } }, 'levels.2.voices[0] must be an object'],
+    ['reviewers that are not a list in a level that is off', 'advanced', { levels: { ...levels, '2': { enabled: false, voices: 'x' } } }, 'levels.2.voices must be an array']
   ])('refuses %s', (_name, type, config, message) => {
     expect(validateCouncilConfig(normalizeCouncilConfig(config, type), type)).toContain(message);
+  });
+});
+
+describe('validateCouncilConfig with unusual councils that run', () => {
+  const voice = { provider: 'claude', model: 'opus' };
+  const levels = { '1': { enabled: true, voices: [voice] } };
+
+  it.each([
+    ['an unfinished reviewer in a level that is off', 'advanced', { levels: { ...levels, '2': { enabled: false, voices: [{ provider: 'claude' }] } } }],
+    ['a level that is off without reviewers', 'advanced', { levels: { ...levels, '2': { enabled: false } } }],
+    ['a Standard council that names only some levels', 'council', { voices: [voice], levels: { '1': true } }],
+    ['a Standard council with a level as an object', 'council', { voices: [voice], levels: { '1': true, '2': { enabled: false } } }]
+  ])('accepts %s', (_name, type, config) => {
+    expect(validateCouncilConfig(normalizeCouncilConfig(config, type), type)).toBeNull();
   });
 });
 

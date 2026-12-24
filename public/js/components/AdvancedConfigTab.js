@@ -41,6 +41,10 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
     if (!hasEnabledLevel) {
       return { valid: false, error: 'At least one review level must be enabled.' };
     }
+    const empty = Object.keys(config.levels).find(key => config.levels[key].enabled && config.levels[key].voices.length === 0);
+    if (empty) {
+      return { valid: false, error: `Level ${empty} needs at least one reviewer with an available provider.` };
+    }
     return { valid: true, error: null };
   }
 
@@ -51,7 +55,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
     const model = this._defaultModel || 'sonnet';
     const timeout = this._getProviderDefaultTimeout(provider);
     // Seed one reviewer voice per enabled level. The server validator rejects an
-    // enabled level with an empty voices array (councils.js: "voices must be a
+    // enabled level with an empty voices array (council-validation.js: "voices must be a
     // non-empty array when enabled"), and _applyConfigToUI() wipes a level's row
     // list when voices is empty — so an empty default would leave every level
     // enabled with zero reviewer rows and fail at analysis kickoff. A fresh voice

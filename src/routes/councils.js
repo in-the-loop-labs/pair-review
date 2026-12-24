@@ -60,7 +60,7 @@ router.get('/api/councils/:id', async (req, res) => {
  */
 router.post('/api/councils', async (req, res) => {
   try {
-    const { name, config, type } = req.body || {};
+    const { name, config, type = 'advanced' } = req.body || {};
 
     if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ error: 'name is required' });
@@ -70,11 +70,10 @@ router.post('/api/councils', async (req, res) => {
       return res.status(400).json({ error: 'config is required' });
     }
 
-    const effectiveType = type || 'advanced';
-    if (!COUNCIL_TYPES.includes(effectiveType)) {
+    if (!COUNCIL_TYPES.includes(type)) {
       return res.status(400).json({ error: TYPE_ERROR });
     }
-    const validationError = validateCouncilConfig(config, effectiveType);
+    const validationError = validateCouncilConfig(config, type);
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
@@ -82,7 +81,7 @@ router.post('/api/councils', async (req, res) => {
     const db = req.app.get('db');
     const councilRepo = new CouncilRepository(db);
     const id = uuidv4();
-    const council = await councilRepo.create({ id, name: name.trim(), config, type: effectiveType });
+    const council = await councilRepo.create({ id, name: name.trim(), config, type });
 
     res.status(201).json({ council });
   } catch (error) {

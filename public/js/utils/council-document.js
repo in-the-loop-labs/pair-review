@@ -46,9 +46,15 @@
     return { pair_review_council: COUNCIL_DOCUMENT_VERSION, name: name.trim(), type, config };
   }
 
-  /** The file name of a council. Its first part also works as a `--council` handle. */
+  /**
+   * The file name of a council. Its first part is the name's slug, which works as
+   * a `--council` handle, unless the name has no words or its slug is a device
+   * name that Windows reserves. Long slugs are cut: file names may have 255 bytes.
+   */
   function councilFilename(name) {
-    return `${slugifyCouncilName(name) || 'council'}.council.json`;
+    let stem = [...slugifyCouncilName(name)].slice(0, 60).join('') || 'council';
+    if (/^(con|prn|aux|nul|(com|lpt)[0-9¹²³])$/.test(stem)) stem += '-council';
+    return `${stem}.council.json`;
   }
 
   const CouncilDocument = { foldName, slugifyCouncilName, buildCouncilDocument, councilFilename };

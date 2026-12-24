@@ -205,12 +205,7 @@ class CouncilConfigTab {
    * @returns {boolean} true if valid
    */
   validate() {
-    const config = this._readConfigFromUI();
-    const result = this._validateConfig(config);
-    if (!result.valid && window.toast) {
-      window.toast.showWarning(result.error);
-    }
-    return result.valid;
+    return !!this._validConfig();
   }
 
   /**
