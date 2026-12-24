@@ -41,8 +41,9 @@ class LocalPRPill {
       body: body && JSON.stringify(body)
     });
     const answer = await response.json();
+    // A failed lookup still says what is stored for the branch.
+    if (request === this.latest && 'associatedPR' in answer) this._render(answer);
     if (!response.ok) throw new Error(answer.error || 'The request failed');
-    if (request === this.latest) this._render(answer);
     return answer;
   }
 

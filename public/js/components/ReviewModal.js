@@ -848,23 +848,6 @@ class ReviewModal {
   }
 
   /**
-   * Escape a string for safe interpolation into HTML. Used for the host
-   * name (user-supplied config) before it goes into the success toast,
-   * which renders its message/linkText via innerHTML.
-   *
-   * @param {string} text
-   * @returns {string}
-   */
-  static escapeHtml(text) {
-    return String(text == null ? '' : text)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  /**
    * Resolve the URL to open in a new tab after a draft submit.
    *
    * Precedence:
