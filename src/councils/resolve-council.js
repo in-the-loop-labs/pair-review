@@ -7,7 +7,7 @@
  */
 
 const { query, CouncilRepository } = require('../database');
-const { foldName, slugifyCouncilName: normalizeForMatch } = require('../../public/js/utils/council-document');
+const { foldName, slugifyCouncilName } = require('../../public/js/utils/council-document');
 
 /**
  * Truncate an id to its first 8 characters for display.
@@ -80,9 +80,9 @@ async function resolveCouncilHandle(db, handle) {
   }
 
   // 4. Normalized name
-  const hn = normalizeForMatch(handle);
+  const hn = slugifyCouncilName(handle);
   if (hn !== '') {
-    const m = all.filter(c => normalizeForMatch(c.name) === hn);
+    const m = all.filter(c => slugifyCouncilName(c.name) === hn);
     if (m.length === 1) return m[0];
     if (m.length > 1) throw _ambiguityError(handle, m);
   }
@@ -97,7 +97,7 @@ async function resolveCouncilHandle(db, handle) {
     const m = [];
     for (const c of all) {
       const byName = foldName(c.name).includes(hl);
-      const byNorm = hn !== '' && normalizeForMatch(c.name).includes(hn);
+      const byNorm = hn !== '' && slugifyCouncilName(c.name).includes(hn);
       if ((byName || byNorm) && !seen.has(c.id)) {
         seen.add(c.id);
         m.push(c);
@@ -150,7 +150,6 @@ async function getCouncilLastUsedRepos(db) {
 }
 
 module.exports = {
-  normalizeForMatch,
   shortId,
   resolveCouncilHandle,
   getCouncilLastUsedRepos

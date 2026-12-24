@@ -40,10 +40,8 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
     if (!hasEnabledLevel) {
       return { valid: false, error: 'At least one review level must be enabled.' };
     }
-    // Must have at least one reviewer
-    const reviewerCount = this._getReviewerCount();
-    if (reviewerCount === 0) {
-      return { valid: false, error: 'At least one reviewer is required.' };
+    if (config.voices.length === 0) {
+      return { valid: false, error: 'At least one reviewer with an available provider is required.' };
     }
     return { valid: true, error: null };
   }
@@ -304,11 +302,6 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
       panel.querySelector('#vc-repo-instructions-banner').style.display = 'flex';
       panel.querySelector('#vc-repo-instructions-expanded').style.display = 'none';
     });
-  }
-
-  _getReviewerCount() {
-    const list = this.modal.querySelector('#vc-reviewer-list');
-    return list ? list.querySelectorAll('.vc-reviewer').length : 0;
   }
 
   _addReviewer() {

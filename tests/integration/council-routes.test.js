@@ -163,7 +163,9 @@ describe('Council Routes', () => {
       ['a null reviewer', { name: 'X', type: 'council', config: { voices: [null], levels: { '1': true } } }],
       ['a null level', { name: 'X', type: 'advanced', config: { levels: { '1': null } } }],
       ['a name that is not text', { name: 5, type: 'advanced', config: { levels } }],
-      ['an unknown type', { name: 'X', type: 'banana', config: { levels } }]
+      ['an unknown type', { name: 'X', type: 'banana', config: { levels } }],
+      ['an empty type', { name: 'X', type: '', config: { levels } }],
+      ['a null level in a Standard council', { name: 'X', type: 'council', config: { voices, levels: { '1': true, '2': null } } }]
     ])('POST answers 400 for %s', async (_name, body) => {
       const res = await request(server).post('/api/councils').send(body);
       expect(res.status).toBe(400);

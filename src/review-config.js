@@ -34,8 +34,7 @@ const logger = require('./utils/logger');
 
 /**
  * Derive the `{ council, configType, councilConfig }` selection object from a
- * resolved council row, applying the same normalization + validation as the
- * existing headless council path (`performHeadlessReview`, src/main.js).
+ * resolved council row, with its config normalized and validated.
  *
  * @param {Object} council - Full council row (parsed config), as returned by
  *   `resolveCouncilHandle` or `CouncilRepository.getById`.

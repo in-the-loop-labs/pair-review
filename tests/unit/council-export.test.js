@@ -11,7 +11,6 @@ global.TimeoutSelect = window.TimeoutSelect;
 const { buildCouncilDocument, councilFilename } = require('../../public/js/utils/council-document.js');
 const { VoiceCentricConfigTab } = require('../../public/js/components/VoiceCentricConfigTab.js');
 const { AdvancedConfigTab } = require('../../public/js/components/AdvancedConfigTab.js');
-const { normalizeForMatch } = require('../../src/councils/resolve-council.js');
 
 const voice = { provider: 'claude', model: 'opus-x', tier: 'balanced', timeout: 600000 };
 const gone = { provider: 'gone', model: 'g1', note: 'kept' };
@@ -28,19 +27,25 @@ describe('council documents', () => {
     ['審査', '審査.council.json'],
     ['Обзор Кода', 'обзор-кода.council.json'],
     ['../../etc/passwd', 'etc-passwd.council.json'],
-    ['🚀', 'council.council.json']
+    ['🚀', 'council.council.json'],
+    // Windows reserves these names, whatever follows the first dot.
+    ['Con', 'con-council.council.json'],
+    ['LPT1!', 'lpt1-council.council.json'],
+    ['Console', 'console.council.json']
   ])('name the file of %s %s', (name, filename) => {
     expect(councilFilename(name)).toBe(filename);
   });
 
-  it('use a file name that --council also accepts', () => {
-    expect(councilFilename('Café Review')).toBe(`${normalizeForMatch('Café Review')}.council.json`);
+  it('keep the file name of a very long name within 255 bytes', () => {
+    for (const letter of ['審', '𠀀']) {
+      expect(Buffer.byteLength(councilFilename(letter.repeat(200)))).toBeLessThanOrEqual(255);
+    }
   });
 });
 
 describe.each([
-  ['council', VoiceCentricConfigTab, { voices: [voice, gone], levels: { 1: true, 2: false, 3: false }, consolidation: voice }],
-  ['advanced', AdvancedConfigTab, { levels: { 1: { enabled: true, voices: [voice, gone] }, 2: { enabled: false, voices: [] }, 3: { enabled: false, voices: [] } }, consolidation: voice }]
+  ['council', VoiceCentricConfigTab, { voices: [voice, gone], levels: { 1: true, 2: false, 3: false } }],
+  ['advanced', AdvancedConfigTab, { levels: { 1: { enabled: true, voices: [voice, gone] }, 2: { enabled: false, voices: [] }, 3: { enabled: false, voices: [] } }, orchestration: voice }]
 ])('Export on the %s tab', (type, TabClass, config) => {
   let tab;
   let files;
@@ -76,6 +81,8 @@ describe.each([
   }));
 
   it('downloads the saved council as it is stored, and copies it', async () => {
+    // The form would add or rename the consolidation.
+    expect(tab._readConfigFromUI()).not.toEqual(config);
     await tab._exportCouncil();
     expect(files[0].name).toBe('dream-team.council.json');
     expect(await exported()).toEqual({ pair_review_council: 1, name: 'Dream Team', type, config });
@@ -97,6 +104,15 @@ describe.each([
     await tab._exportCouncil();
     expect(files).toHaveLength(1);
     expect(window.toast.showSuccess).toHaveBeenCalledWith('Council exported');
+  });
+
+  it('refuses a new council when no provider can be chosen', async () => {
+    tab.setProviders({});
+    tab.reset();
+    await tab._exportCouncil();
+    expect(files).toHaveLength(0);
+    expect(window.toast.showWarning).toHaveBeenCalledWith(expect.stringContaining('available provider'));
+    expect(tab.validate()).toBe(false);
   });
 
   it('refuses an edited council that could not be saved', async () => {

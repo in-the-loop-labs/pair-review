@@ -12,12 +12,12 @@ import { v4 as uuidv4 } from 'uuid';
 import { createTestDatabase, seedTestReview } from '../utils/schema.js';
 
 const {
-  normalizeForMatch,
   shortId,
   resolveCouncilHandle,
   getCouncilLastUsedRepos
 } = require('../../src/councils/resolve-council.js');
 const { CouncilRepository, AnalysisRunRepository } = require('../../src/database.js');
+const { slugifyCouncilName, councilFilename } = require('../../public/js/utils/council-document.js');
 
 const sampleConfig = {
   levels: {
@@ -27,32 +27,32 @@ const sampleConfig = {
   }
 };
 
-describe('normalizeForMatch', () => {
+describe('slugifyCouncilName', () => {
   it('lowercases, trims, and slugifies', () => {
-    expect(normalizeForMatch('  My Council  ')).toBe('my-council');
-    expect(normalizeForMatch('Security_Review!!')).toBe('security-review');
-    expect(normalizeForMatch('--Edge--')).toBe('edge');
+    expect(slugifyCouncilName('  My Council  ')).toBe('my-council');
+    expect(slugifyCouncilName('Security_Review!!')).toBe('security-review');
+    expect(slugifyCouncilName('--Edge--')).toBe('edge');
   });
 
   it('keeps letters, marks and digits of every script', () => {
-    expect(normalizeForMatch('安全 审查')).toBe('安全-审查');
-    expect(normalizeForMatch('Обзор Кода')).toBe('обзор-кода');
-    expect(normalizeForMatch('सुरक्षा')).toBe('सुरक्षा');
+    expect(slugifyCouncilName('安全 审查')).toBe('安全-审查');
+    expect(slugifyCouncilName('Обзор Кода')).toBe('обзор-кода');
+    expect(slugifyCouncilName('सुरक्षा')).toBe('सुरक्षा');
     // Composed and decomposed accents are the same name.
-    expect(normalizeForMatch('Cafe\u0301')).toBe(normalizeForMatch('Caf\u00e9'));
+    expect(slugifyCouncilName('Cafe\u0301')).toBe(slugifyCouncilName('Caf\u00e9'));
   });
 
   it('ignores emoji, including their invisible variation selectors and keycaps', () => {
-    expect(normalizeForMatch('\u2764\uFE0F')).toBe('');
-    expect(normalizeForMatch('Security \u{1F6E1}\uFE0F Review')).toBe('security-review');
-    expect(normalizeForMatch('1\uFE0F\u20E3 Security')).toBe('1-security');
+    expect(slugifyCouncilName('\u2764\uFE0F')).toBe('');
+    expect(slugifyCouncilName('Security \u{1F6E1}\uFE0F Review')).toBe('security-review');
+    expect(slugifyCouncilName('1\uFE0F\u20E3 Security')).toBe('1-security');
     // A combining accent on a symbol is not a name either.
-    expect(normalizeForMatch('!\u0301')).toBe('');
+    expect(slugifyCouncilName('!\u0301')).toBe('');
   });
 
   it('handles null/undefined safely', () => {
-    expect(normalizeForMatch(null)).toBe('');
-    expect(normalizeForMatch(undefined)).toBe('');
+    expect(slugifyCouncilName(null)).toBe('');
+    expect(slugifyCouncilName(undefined)).toBe('');
   });
 });
 
@@ -181,6 +181,14 @@ describe('resolveCouncilHandle', () => {
     await councilRepo.create({ id: uuidv4(), name: 'Caf\u00e9!', config: sampleConfig });
 
     expect((await resolveCouncilHandle(db, 'Cafe\u0301')).id).toBe(id);
+  });
+
+  it('resolves the name of an exported file', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id, name: 'Café Review!', config: sampleConfig });
+    await councilRepo.create({ id: uuidv4(), name: 'Café Review Backup', config: sampleConfig });
+
+    expect((await resolveCouncilHandle(db, councilFilename('Café Review!').replace('.council.json', ''))).id).toBe(id);
   });
 
   it('lets an exact name win over an id prefix', async () => {
