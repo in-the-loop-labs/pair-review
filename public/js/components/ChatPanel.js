@@ -5909,6 +5909,8 @@ class ChatPanel {
     if (!window.prManager?.ensureContextFile) return;
 
     linkEl.classList.add('chat-file-link--loading');
+    // A navigation from the click on: an earlier one that is still waiting gives way.
+    window.prManager._revealGen = (window.prManager._revealGen || 0) + 1;
     try {
       const result = await window.prManager.ensureContextFile(file, lineStart, lineEnd);
 
