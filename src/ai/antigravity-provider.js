@@ -21,7 +21,8 @@
  *     1.1.8+): one JSON event per line, which feeds the live progress display.
  *     The closing `result` event carries the whole answer as text; we parse that
  *     with extractJSON() and fall back to the inherited LLM-extraction path.
- *     Taken from https://antigravity.google/docs/cli/headless/, not from a run.
+ *     Event format: https://antigravity.google/docs/cli/headless/. A real review
+ *     streamed progress and returned suggestions at all three levels.
  *     Known agy bug: events can stop while a backgrounded command still runs
  *     (https://github.com/google-antigravity/antigravity-cli/issues/2541);
  *     --print-timeout and the backstop in execute() end such a run.
