@@ -42,6 +42,14 @@ describe('normalizeForMatch', () => {
     expect(normalizeForMatch('Cafe\u0301')).toBe(normalizeForMatch('Caf\u00e9'));
   });
 
+  it('ignores emoji, including their invisible variation selectors and keycaps', () => {
+    expect(normalizeForMatch('\u2764\uFE0F')).toBe('');
+    expect(normalizeForMatch('Security \u{1F6E1}\uFE0F Review')).toBe('security-review');
+    expect(normalizeForMatch('1\uFE0F\u20E3 Security')).toBe('1-security');
+    // A combining accent on a symbol is not a name either.
+    expect(normalizeForMatch('!\u0301')).toBe('');
+  });
+
   it('handles null/undefined safely', () => {
     expect(normalizeForMatch(null)).toBe('');
     expect(normalizeForMatch(undefined)).toBe('');
@@ -155,6 +163,24 @@ describe('resolveCouncilHandle', () => {
 
     await expect(resolveCouncilHandle(db, '!!!')).rejects.toThrow(/No council matches/);
     expect((await resolveCouncilHandle(db, '🚀')).id).toBe(id);
+  });
+
+  it('does not match different emoji that share a variation selector', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id, name: '\u{1F6E1}\uFE0F Security', config: sampleConfig });
+    await councilRepo.create({ id: uuidv4(), name: '\u2764\uFE0F', config: sampleConfig });
+    await councilRepo.create({ id: uuidv4(), name: 'Security Audit', config: sampleConfig });
+
+    await expect(resolveCouncilHandle(db, '\u26A0\uFE0F')).rejects.toThrow(/No council matches/);
+    expect((await resolveCouncilHandle(db, 'security')).id).toBe(id);
+  });
+
+  it('matches an exact name whether its accents are composed or not', async () => {
+    const id = uuidv4();
+    await councilRepo.create({ id, name: 'Caf\u00e9', config: sampleConfig });
+    await councilRepo.create({ id: uuidv4(), name: 'Caf\u00e9!', config: sampleConfig });
+
+    expect((await resolveCouncilHandle(db, 'Cafe\u0301')).id).toBe(id);
   });
 
   it('lets an exact name win over an id prefix', async () => {

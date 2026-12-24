@@ -9,15 +9,27 @@
 const { query, CouncilRepository } = require('../database');
 
 /**
- * Normalize a string for fuzzy name matching: lowercase, collapse any run of
- * characters that are not letters, marks or digits (of any script) to a single
- * dash, and strip leading/trailing dashes. A name without any gives '', which
- * callers must not treat as a match.
+ * Fold case and accent encoding, so equal-looking names compare equal.
+ * @param {string} s - Input string
+ * @returns {string} Lowercase, NFC-normalized string
+ */
+function foldName(s) {
+  return String(s || '').normalize('NFC').toLowerCase();
+}
+
+/**
+ * Normalize a string for fuzzy name matching: its words (letters, marks and
+ * digits of any script), lowercase and joined with dashes. Emoji are not words,
+ * nor are the invisible variation selectors and keycap marks they carry. A name
+ * without any words gives '', which callers must not treat as a match.
  * @param {string} s - Input string
  * @returns {string} Normalized slug-like string
  */
 function normalizeForMatch(s) {
-  return String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  const words = foldName(s)
+    .replace(/[\p{Variation_Selector}\p{Me}]/gu, '')
+    .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu);
+  return words ? words.join('-') : '';
 }
 
 /**
@@ -78,7 +90,7 @@ async function resolveCouncilHandle(db, handle) {
 
   // 2. Exact name (case-insensitive)
   {
-    const m = all.filter(c => c.name.toLowerCase() === handle.toLowerCase());
+    const m = all.filter(c => foldName(c.name) === foldName(handle));
     if (m.length === 1) return m[0];
     if (m.length > 1) throw _ambiguityError(handle, m);
   }
@@ -103,11 +115,11 @@ async function resolveCouncilHandle(db, handle) {
   // the normalized handle. Union both, de-duplicated by id so a council matched
   // both ways isn't double-counted.
   {
-    const hl = handle.toLowerCase();
+    const hl = foldName(handle);
     const seen = new Set();
     const m = [];
     for (const c of all) {
-      const byName = String(c.name || '').toLowerCase().includes(hl);
+      const byName = foldName(c.name).includes(hl);
       const byNorm = hn !== '' && normalizeForMatch(c.name).includes(hn);
       if ((byName || byNorm) && !seen.has(c.id)) {
         seen.add(c.id);
