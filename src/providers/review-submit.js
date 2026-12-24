@@ -5,7 +5,7 @@
  * runs. The caller decides which pull request, which credential and which diff.
  */
 
-const { query, run, ReviewRepository, CommentRepository, canonicalCommentRow } = require('../database');
+const { query, ReviewRepository, CommentRepository, canonicalCommentRow } = require('../database');
 const { GitHubClient } = require('../github/client');
 const { buildSubmitPrContext } = require('../github/submit-pr-context');
 const { recordReviewSubmission, recordRetainedSubmission } = require('../github/record-submission');
@@ -18,7 +18,7 @@ const defaults = { GitHubClient };
 /** Reviews being submitted, by database: a second submit would send the same comments. */
 const submitting = new WeakMap();
 
-/** The four review events both routes accept. */
+/** The review events that can be submitted. */
 const SUBMIT_EVENTS = Object.freeze(['APPROVE', 'REQUEST_CHANGES', 'COMMENT', 'DRAFT']);
 
 /** A refusal this module decides, with the HTTP status and code to answer with. */
@@ -54,8 +54,8 @@ async function loadSubmittableComments(db, reviewId) {
  * is not. When the GitHub write fails part way, the comments that reached a
  * review still on GitHub are recorded, so that a retry does not send them again.
  *
- * One submit per review at a time. Throws `SubmitReviewError` for its own refusals; GitHub and database errors
- * pass through for the caller to classify.
+ * One submit per review at a time. Throws `SubmitReviewError` for its own
+ * refusals; GitHub and database errors pass through for the caller to classify.
  *
  * @param {Object} params
  * @param {Object} params.db
@@ -72,6 +72,7 @@ async function loadSubmittableComments(db, reviewId) {
  * @param {Array<Object>} [params.comments] - Rows to send instead of the
  *   reviewer's own comments (headless runs send AI suggestions)
  * @param {(row: Object) => string} [params.formatBody] - See buildReviewComments
+ * @param {string} [params.hostName] - Display name of the host, for the message
  * @param {string} [params.sourceClientId] - The submitting tab
  * @param {Object} [params._deps] - Test overrides for `{ GitHubClient }`
  * @returns {Promise<{success: true, message: string, github_url: string,
@@ -93,11 +94,12 @@ async function submitReview(params) {
 }
 
 async function writeReview({
-  db, reviewId, owner, repo, prNumber, event, body = '', credential, prData, diffContent = '',
+  db, reviewId, owner, repo, prNumber, event, body: summary, credential, prData, diffContent = '',
   comments: suppliedComments, formatBody, hostName = 'GitHub', sourceClientId, _deps
 }) {
   const deps = { ...defaults, ..._deps };
   const isDraft = event === 'DRAFT';
+  const body = summary || '';
   const githubClient = new deps.GitHubClient(credential);
   const comments = suppliedComments || await loadSubmittableComments(db, reviewId);
 
@@ -143,9 +145,8 @@ async function writeReview({
     githubReview.comments_count += existingDraft.comments?.totalCount || 0;
   }
 
-  await run(db, 'BEGIN TRANSACTION');
-  try {
-    await new ReviewRepository(db).updateAfterSubmission(reviewId, {
+  db.transaction(() => {
+    new ReviewRepository(db).updateAfterSubmission(reviewId, {
       event,
       reviewData: {
         github_node_id: String(githubReview.id),
@@ -156,15 +157,11 @@ async function writeReview({
         [isDraft ? 'created_at' : 'submitted_at']: new Date().toISOString()
       }
     });
-    await recordReviewSubmission(db, {
+    recordReviewSubmission(db, {
       reviewId, event, body, githubReview, existingDraft,
       sourceRows: comments, sentComments, postedComments: githubReview.postedComments
     });
-    await run(db, 'COMMIT');
-  } catch (error) {
-    await run(db, 'ROLLBACK');
-    throw error;
-  }
+  }).immediate();
   // After COMMIT, so that no other tab reloads rolled-back state. The
   // submitting tab reloads by itself and skips its own echo.
   broadcastReviewEvent(reviewId, { type: 'review:comments_changed' }, { sourceClientId });
