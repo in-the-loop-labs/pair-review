@@ -7,6 +7,8 @@ class AnalysisConfigModal {
   constructor() {
     this.modal = null;
     this.isVisible = false;
+    // Which show() is current: _initializeContent of an earlier one is stale.
+    this._showGen = 0;
     this.onSubmit = null;
     this.onCancel = null;
     this.escapeHandler = null;
@@ -450,7 +452,9 @@ class AnalysisConfigModal {
 
     // Escape key handler - bound function for add/remove symmetry
     this.escapeHandler = (e) => {
-      if (e.key === 'Escape' && this.isVisible) {
+      // An Escape that a prompt or menu on top of this dialog took is not ours.
+      const taken = e.defaultPrevented || window.confirmDialog?.isVisible || window.textInputDialog?.isVisible;
+      if (e.key === 'Escape' && this.isVisible && !taken) {
         this.hide();
       }
     };
@@ -778,49 +782,40 @@ class AnalysisConfigModal {
    * Handle form submission
    */
   async handleSubmit() {
-    if (this.activeTab === 'council') {
-      // Voice-centric council tab
-      if (!this.councilTab || !this.councilTab.validate()) return;
-
-      await this.councilTab.autoSaveIfDirty();
-
-      const councilConfig = this.councilTab.getCouncilConfig();
-      const councilId = this.councilTab.getSelectedCouncilId();
-      const selectedCouncil = this.councilTab.councils.find(c => c.id === councilId);
-
-      const config = {
-        isCouncil: true,
-        configType: 'council',
-        councilId: councilId,
-        councilName: selectedCouncil?.name || null,
-        councilConfig: councilConfig,
-        customInstructions: this.modal.querySelector('#vc-custom-instructions')?.value?.trim() || '',
-        repoInstructions: this.repoInstructions,
-        excludePrevious: this._getAndSaveExcludePrevious()
-      };
-
-      if (this.onSubmit) this.onSubmit(config);
-      this.hide(true);
-      return;
+    // Saving a council first takes a moment; a second click must not start a second run.
+    // Another opening or tab is another run, whatever the first one still waits for.
+    const run = `${this._showGen}:${this.activeTab}`;
+    if (this._submitting === run) return;
+    this._submitting = run;
+    try {
+      await this._submit(this._showGen);
+    } finally {
+      if (this._submitting === run) this._submitting = null;
     }
+  }
 
-    if (this.activeTab === 'advanced') {
-      // Level-centric (advanced) council tab
-      if (!this.advancedTab || !this.advancedTab.validate()) return;
+  /** @param {number} gen - the show() that is being submitted */
+  async _submit(gen) {
+    const { activeTab } = this;
+    const tab = { council: this.councilTab, advanced: this.advancedTab }[activeTab];
+    if (activeTab !== 'single') {
+      if (!tab) return;
+      // Closed, opened again or on another tab while waiting: no longer what was asked for.
+      const stale = () => gen !== this._showGen || !this.isVisible || this.activeTab !== activeTab;
+      await tab.whenIdle();
+      if (stale() || !tab.validate()) return;
+      await tab.autoSaveIfDirty();
+      if (stale()) return;
 
-      await this.advancedTab.autoSaveIfDirty();
-
-      const councilConfig = this.advancedTab.getCouncilConfig();
-      const councilId = this.advancedTab.getSelectedCouncilId();
-      const selectedCouncil = this.advancedTab.councils.find(c => c.id === councilId);
-
+      // Given an id, the server runs the stored council, which lacks edits that could not be saved.
+      const council = tab.isDirty ? null : tab.councils.find(c => c.id === tab.getSelectedCouncilId());
       const config = {
         isCouncil: true,
-        configType: 'advanced',
-        councilId: councilId,
-        councilName: selectedCouncil?.name || null,
-        councilConfig: councilConfig,
-        customInstructions: this.modal.querySelector('#council-custom-instructions')?.value?.trim() || '',
+        configType: activeTab,
+        councilId: council?.id || null,
+        councilName: council?.name || null,
+        councilConfig: tab.getCouncilConfig(),
+        customInstructions: this.modal.querySelector(tab._id('text', 'custom-instructions'))?.value?.trim() || '',
         repoInstructions: this.repoInstructions,
         excludePrevious: this._getAndSaveExcludePrevious()
       };
@@ -891,7 +886,8 @@ class AnalysisConfigModal {
       document.addEventListener('keydown', this.escapeHandler);
 
       // Load providers and populate content in the background
-      this._initializeContent(options);
+      this._showGen += 1;
+      this._initializeContent(options, this._showGen);
     });
   }
 
@@ -901,19 +897,22 @@ class AnalysisConfigModal {
    * @param {Object} options - Configuration options passed to show()
    * @private
    */
-  async _initializeContent(options) {
+  async _initializeContent(options, gen = this._showGen) {
     try {
       await this.loadProviders();
     } catch (error) {
       console.error('Error loading providers:', error);
     }
 
+    // Hidden or shown again while the providers loaded: stale.
+    if (gen !== this._showGen || !this.isVisible) return;
+
     // Render provider buttons and model cards now that we have provider data
     this.renderProviderButtons();
     this.renderModelCards();
 
     // Build three-tab layout
-    this._injectTabLayout(options);
+    this._injectTabLayout();
 
     // Re-baseline council-tab state every open. The modal is reused across runs
     // (and across repositories in the bulk flow), so always reset selection and
@@ -927,8 +926,8 @@ class AnalysisConfigModal {
     // reset(), because reset() repaints the UI from _defaultConfig(), which reads
     // _defaultProvider/_defaultModel and the provider dropdown data. Calling reset()
     // first would paint stale (previous-open) provider/model values on the reused
-    // modal. setDefaultCouncilId() runs last so any saved/default council is applied
-    // on top of the freshly reset defaults — including on cached reopens.
+    // modal. setDefaultCouncilId() must follow reset(), which clears it; the council is
+    // selected once the councils have loaded.
     if (this.councilTab) {
       const councilPanel = this.modal.querySelector('#tab-panel-council');
       this.councilTab.inject(councilPanel);
@@ -951,6 +950,9 @@ class AnalysisConfigModal {
       this.advancedTab.setLastInstructions(options.lastInstructions || '');
       this.advancedTab.setDefaultCouncilId(councilDefault);
     }
+
+    // selectProvider() shows or hides sections depending on the tab that will be open.
+    this.activeTab = options.defaultTab || 'single';
 
     // Set initial provider and model
     if (options.currentProvider && this.providers[options.currentProvider]) {
@@ -991,6 +993,10 @@ class AnalysisConfigModal {
       }
     }
 
+    // Open on the remembered tab: hide() goes back to 'single'. Only now, because
+    // switching loads the councils and copies the instructions filled in above.
+    this._switchTab(this.activeTab, true);
+
     // Restore exclude-previous checkbox state from localStorage
     this._restoreExcludePrevious(options);
 
@@ -1015,10 +1021,9 @@ class AnalysisConfigModal {
    * Build the three-tab layout in the modal body.
    * Wraps existing single-model content into the first tab panel,
    * then creates council and advanced panels.
-   * @param {Object} options - show() options (for defaultTab)
    * @private
    */
-  _injectTabLayout(options) {
+  _injectTabLayout() {
     const modalBody = this.modal.querySelector('.analysis-config-body');
     if (!modalBody) return;
 
@@ -1076,11 +1081,6 @@ class AnalysisConfigModal {
         });
       });
     }
-
-    // Always apply the default tab — hide() resets to 'single', so on re-open
-    // we must restore the remembered tab from localStorage / repo settings.
-    const defaultTab = options.defaultTab || 'single';
-    this._switchTab(defaultTab, true);
   }
 
   /**
@@ -1251,6 +1251,8 @@ class AnalysisConfigModal {
 
     // Remove escape key listener when modal is hidden
     document.removeEventListener('keydown', this.escapeHandler);
+    this.councilTab?.detach();
+    this.advancedTab?.detach();
 
     // Resolve the promise with null if cancelled (not submitted)
     if (!wasSubmitted && this.onCancel) {
