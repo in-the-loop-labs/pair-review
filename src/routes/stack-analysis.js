@@ -25,7 +25,7 @@ const { setupStackPR } = require('../setup/stack-setup');
 const Analyzer = require('../ai/analyzer');
 const { getProviderClass, createProvider } = require('../ai/provider');
 const { VALID_TIERS, resolveTier } = require('../ai/prompts/config');
-const { validateCouncilConfig, normalizeCouncilConfig } = require('../councils/council-validation');
+const { validateCouncilConfig, normalizeCouncilConfig, resolveCouncilType } = require('../councils/council-validation');
 const ws = require('../ws');
 const {
   query,
@@ -673,7 +673,7 @@ async function launchStackCouncilAnalysis(deps, db, config, {
       throw new Error(`Council ${councilId} not found`);
     }
     councilConfig = council.config;
-    resolvedConfigType = configType || council.type || 'advanced';
+    resolvedConfigType = resolveCouncilType(council, configType);
   } else if (rawCouncilConfig) {
     councilConfig = rawCouncilConfig;
   } else {

@@ -67,7 +67,7 @@ async function resolveCouncilHandle(db, handle) {
   }
 
   // 1. Exact id
-  const exactId = all.find(c => c.id === handle);
+  const exactId = all.find(c => c.id === handle.normalize('NFC'));
   if (exactId) return exactId;
 
   // A file council's id is never a part of a name.
