@@ -1030,7 +1030,8 @@ Perfect for:
 
 If a GitHub token is configured and the branch has an open PR, the header links to it. When several PRs are
 open for the branch, choose one from the menu there; it also links a PR by number or URL, or unlinks it.
-PRs opened from a fork are not found by themselves: link those by number.
+The PR must be in the repository that the checkout's `origin` remote points to. If it was opened from a fork, it is
+not found by itself: link it by number. In a checkout of your fork, a PR in the upstream repository cannot be linked.
 
 ## Claude Code Plugins
 
