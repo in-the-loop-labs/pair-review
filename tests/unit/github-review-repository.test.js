@@ -179,44 +179,6 @@ describe('GitHubReviewRepository', () => {
     });
   });
 
-  describe('findByGitHubNodeId', () => {
-    it('should find a record by github_node_id and review_id', async () => {
-      await githubReviewRepo.create(reviewId, {
-        github_node_id: 'PRR_kwDOxyz',
-        state: 'pending'
-      });
-
-      const record = await githubReviewRepo.findByGitHubNodeId(reviewId, 'PRR_kwDOxyz');
-
-      expect(record).toBeDefined();
-      expect(record.github_node_id).toBe('PRR_kwDOxyz');
-      expect(record.state).toBe('pending');
-    });
-
-    it('should return null if node_id not found', async () => {
-      const record = await githubReviewRepo.findByGitHubNodeId(reviewId, 'nonexistent');
-      expect(record).toBeNull();
-    });
-
-    it('should return null if node_id exists but for different review', async () => {
-      // Create another review
-      const result = await run(db, `
-        INSERT INTO reviews (pr_number, repository, status, review_type)
-        VALUES (?, ?, ?, ?)
-      `, [2, 'owner/repo', 'draft', 'pr']);
-      const otherReviewId = result.lastID;
-
-      await githubReviewRepo.create(otherReviewId, {
-        github_node_id: 'PRR_kwDOxyz',
-        state: 'pending'
-      });
-
-      // Should not find it for the first review
-      const record = await githubReviewRepo.findByGitHubNodeId(reviewId, 'PRR_kwDOxyz');
-      expect(record).toBeNull();
-    });
-  });
-
   describe('update', () => {
     it('should update github_review_id', async () => {
       const created = await githubReviewRepo.create(reviewId, {});

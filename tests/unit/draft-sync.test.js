@@ -101,12 +101,12 @@ describe('syncPendingDraft', () => {
     expect(result).toMatchObject({ pendingDraft: null, syncSucceeded: false, allGithubReviews: [{ state: 'pending' }] });
   });
 
-  it('runs once for overlapping calls, and again for the next one', async () => {
-    const draft = vi.fn(async () => DRAFT);
-    await Promise.all([sync({ draft }), sync({ draft })]);
-    expect(draft).toHaveBeenCalledOnce();
-    await sync({ draft });
-    expect(draft).toHaveBeenCalledTimes(2);
+  it('does not wait for another sync that hangs, and stores one row', async () => {
+    let answer;
+    const slow = sync({ draft: () => new Promise(resolve => { answer = resolve; }) });
+    expect((await sync()).pendingDraft).toMatchObject({ github_node_id: 'PRR_new' });
+    answer(DRAFT);
+    await slow;
     expect(await rows()).toHaveLength(1);
   });
 
@@ -237,8 +237,9 @@ describe('reconcileStalePendingRecords (no pending draft on GitHub)', () => {
   it('rolls back and sends no broadcast if an update fails', async () => {
     await addDraft(1);
     await addDraft(2);
-    const original = repo.update.bind(repo);
-    vi.spyOn(repo, 'update').mockImplementationOnce(original).mockRejectedValueOnce(new Error('write failed'));
+    db.exec(`CREATE TRIGGER fail BEFORE UPDATE ON github_reviews
+      WHEN (SELECT COUNT(*) FROM github_reviews WHERE state = 'submitted') = 1
+      BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
     await expect(reconcile({ getReviewById: vi.fn().mockResolvedValue({ state: 'COMMENTED' }) }))
       .rejects.toThrow('write failed');
     expect(linkedReviewStates()).toEqual(['pending', 'pending']);

@@ -141,7 +141,7 @@ curl -s -X POST http://localhost:{{PORT}}/api/reviews/{{REVIEW_ID}}/comments/COM
 curl -s http://localhost:{{PORT}}/api/reviews/{{REVIEW_ID}}/submissions
 \`\`\`
 
-**Response:** \`{ "submissions": [{ ...review, "postings": [...] }] }\`, newest review first. Each posting retains the sent body, anchor, host link, current \`comment_status\`, and \`kind\` (\`post\` or \`update\`). Legacy duplicate review identities are grouped; backfilled snapshots are approximate.
+**Response:** \`{ "submissions": [{ ...review, "postings": [...] }] }\`, newest review first. Each posting retains the sent body, anchor, host link, current \`comment_status\`, and \`kind\` (\`post\` or \`update\`). Backfilled snapshots are approximate.
 
 ### Delete a comment
 

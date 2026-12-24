@@ -3664,6 +3664,24 @@ describe('Review Submission Endpoint', () => {
         expect(commentsChangedCalls()[0][1].sourceClientId).toBe('tab-b');
       });
 
+      it('refuses a second submit while the first one runs', async () => {
+        await insertActiveComment();
+        let started, finish;
+        const running = new Promise(resolve => { started = resolve; });
+        GitHubClient.prototype.createReviewGraphQL.mockImplementationOnce(() => new Promise((resolve, reject) => {
+          finish = () => reject(new Error('GitHub exploded'));
+          started();
+        }));
+        const submit = () => request(server).post('/api/pr/owner/repo/1/submit-review').send({ event: 'COMMENT', body: '' });
+        const first = submit().then(response => response);
+        await running;
+        const second = await submit();
+        finish();
+        expect([second.status, second.body.code]).toEqual([409, 'submit_in_progress']);
+        expect((await first).status).toBe(500);
+        expect((await submit()).status).toBe(200);
+      });
+
       it('does not broadcast when the GitHub call fails', async () => {
         await insertActiveComment();
         GitHubClient.prototype.createReviewGraphQL.mockRejectedValueOnce(new Error('GitHub exploded'));
@@ -3680,7 +3698,7 @@ describe('Review Submission Endpoint', () => {
       it('does not broadcast when the submission transaction rolls back', async () => {
         await insertActiveComment();
         const updateSpy = vi.spyOn(ReviewRepository.prototype, 'updateAfterSubmission')
-          .mockRejectedValueOnce(new Error('disk full'));
+          .mockImplementationOnce(() => { throw new Error('disk full'); });
 
         try {
           const response = await request(server)

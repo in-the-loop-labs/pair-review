@@ -36,6 +36,17 @@ describe('posted comment updates never recreate', () => {
     assertNoCreate();
   });
 
+  it('records the edit when a draft sync folds the review row during the request', async () => {
+    const reviews = new GitHubReviewRepository(db);
+    db.prepare('UPDATE github_reviews SET github_review_id = NULL').run();
+    const newer = await reviews.create(reviewId, { state: 'submitted', github_review_id: '42' });
+    client.updateReviewComment.mockImplementation(async () => {
+      await reviews.upsertFromGitHub(reviewId, { state: 'submitted', github_review_id: '42', github_node_id: 'R' });
+    });
+    expect((await update()).publication.changed).toBe(false);
+    expect((await postings.listByComment(commentId)).map(p => [p.kind, p.github_review_row_id])).toEqual([['post', newer.id], ['update', newer.id]]);
+  });
+
   it('passes a known numeric-only id to the adapter and records its resolved node id', async () => {
     db.prepare('UPDATE comment_postings SET github_comment_node_id = NULL').run();
     client.updateReviewComment.mockResolvedValue({ github_comment_id: '123', github_comment_node_id: 'RESOLVED' });
