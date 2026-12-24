@@ -22,7 +22,7 @@ function getDbPath() {
 /**
  * Current schema version - increment this when adding new migrations
  */
-const CURRENT_SCHEMA_VERSION = 61;
+const CURRENT_SCHEMA_VERSION = 62;
 
 /**
  * Database schema SQL statements
@@ -387,6 +387,7 @@ const SCHEMA_SQL = {
       body TEXT,
       external_created_at TEXT,
       synced_at TEXT,
+      pull_request TEXT,
       FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE CASCADE,
       FOREIGN KEY (parent_id) REFERENCES external_comments(id) ON DELETE SET NULL
     )
@@ -2553,6 +2554,15 @@ const MIGRATIONS = {
       db.prepare('ALTER TABLE reviews ADD COLUMN associated_prs TEXT').run();
     }
     console.log('Migration to schema version 61 complete');
+  },
+
+  // Migration to version 62: which PR a local review's PR comment belongs to.
+  62: (db) => {
+    console.log('Running migration to schema version 62: the PR of an external comment...');
+    if (tableExists(db, 'external_comments') && !columnExists(db, 'external_comments', 'pull_request')) {
+      db.prepare('ALTER TABLE external_comments ADD COLUMN pull_request TEXT').run();
+    }
+    console.log('Migration to schema version 62 complete');
   }
 };
 
@@ -4574,6 +4584,7 @@ class ExternalCommentRepository {
    * @param {string} [mappedRow.original_commit_sha]
    * @param {string} [mappedRow.body]
    * @param {string} [mappedRow.external_created_at]
+   * @param {string} [mappedRow.pull_request] - Local reviews: the PR it belongs to
    * @returns {Promise<number>} Local id of the inserted/updated row
    */
   async upsert(reviewId, source, mappedRow) {
@@ -4608,8 +4619,8 @@ class ExternalCommentRepository {
         external_url, author, author_url,
         file, side, line_start, line_end, diff_position, commit_sha,
         is_outdated, is_file_level, original_line_start, original_line_end, original_commit_sha,
-        body, external_created_at, synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        body, external_created_at, synced_at, pull_request
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(review_id, source, external_id) DO UPDATE SET
         in_reply_to_id = excluded.in_reply_to_id,
         external_url = excluded.external_url,
@@ -4628,7 +4639,8 @@ class ExternalCommentRepository {
         original_commit_sha = excluded.original_commit_sha,
         body = excluded.body,
         external_created_at = excluded.external_created_at,
-        synced_at = excluded.synced_at
+        synced_at = excluded.synced_at,
+        pull_request = excluded.pull_request
       RETURNING id
     `, [
       reviewId,
@@ -4651,7 +4663,8 @@ class ExternalCommentRepository {
       mappedRow.original_commit_sha ?? null,
       mappedRow.body ?? null,
       mappedRow.external_created_at ?? null,
-      syncedAt
+      syncedAt,
+      mappedRow.pull_request ?? null
     ]);
 
     return row.id;
@@ -4730,6 +4743,7 @@ class ExternalCommentRepository {
    * @param {number} reviewId
    * @param {Object} [options]
    * @param {string} [options.source] - Filter by source if provided
+   * @param {string} [options.pullRequest] - Only the comments of this PR (local reviews)
    * @returns {Promise<Array<Object>>} All matching rows
    */
   async listByReview(reviewId, options = {}) {
@@ -4746,6 +4760,10 @@ class ExternalCommentRepository {
     if (options.source) {
       sql += ' AND source = ?';
       params.push(options.source);
+    }
+    if (options.pullRequest) {
+      sql += ' AND pull_request = ?';
+      params.push(options.pullRequest);
     }
     // Sort by COALESCE(line_end, original_line_end) so outdated rows (line_end
     // null because the comment's current anchor was lost upstream) still sort
@@ -4839,16 +4857,20 @@ class ExternalCommentRepository {
    * upstream removed (or that the snapshot no longer contains because they
    * lost anchors) get pruned.
    *
+   * Comments of another PR than `pullRequest` stay: a local review can be
+   * linked to that one again, and shows only those of its linked PR.
+   *
    * When `keepExternalIds` is empty, this deletes every row for that
-   * (review_id, source). Callers must wrap this in the same transaction as
+   * (review_id, source, pullRequest). Callers must wrap this in the same transaction as
    * the upserts to avoid a window where rows are missing.
    *
    * @param {number} reviewId
    * @param {string} source
    * @param {Iterable<string>} keepExternalIds - Set/Array of external_ids to keep
+   * @param {string|null} [pullRequest] - Local reviews: the PR that was read
    * @returns {Promise<number>} Count of rows deleted
    */
-  async deleteMissing(reviewId, source, keepExternalIds) {
+  async deleteMissing(reviewId, source, keepExternalIds, pullRequest = null) {
     if (!reviewId) {
       throw new Error('deleteMissing: reviewId is required');
     }
@@ -4860,8 +4882,8 @@ class ExternalCommentRepository {
 
     if (keepList.length === 0) {
       const result = await run(this.db,
-        'DELETE FROM external_comments WHERE review_id = ? AND source = ?',
-        [reviewId, source]
+        'DELETE FROM external_comments WHERE review_id = ? AND source = ? AND pull_request IS ?',
+        [reviewId, source, pullRequest]
       );
       return result.changes || 0;
     }
@@ -4871,8 +4893,9 @@ class ExternalCommentRepository {
       DELETE FROM external_comments
       WHERE review_id = ?
         AND source = ?
+        AND pull_request IS ?
         AND external_id NOT IN (${placeholders})
-    `, [reviewId, source, ...keepList]);
+    `, [reviewId, source, pullRequest, ...keepList]);
     return result.changes || 0;
   }
 
