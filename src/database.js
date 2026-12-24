@@ -22,7 +22,7 @@ function getDbPath() {
 /**
  * Current schema version - increment this when adding new migrations
  */
-const CURRENT_SCHEMA_VERSION = 59;
+const CURRENT_SCHEMA_VERSION = 60;
 
 /**
  * Database schema SQL statements
@@ -441,6 +441,9 @@ const INDEX_SQL = [
   // GitHub reviews indexes
   'CREATE INDEX IF NOT EXISTS idx_github_reviews_review_id ON github_reviews(review_id)',
   'CREATE INDEX IF NOT EXISTS idx_github_reviews_state ON github_reviews(state)',
+  // One row per GitHub review; rows without a GitHub identity stay unconstrained
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_github_reviews_node_unique ON github_reviews(review_id, github_node_id) WHERE github_node_id IS NOT NULL',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_github_reviews_id_unique ON github_reviews(review_id, github_review_id) WHERE github_review_id IS NOT NULL',
   // Council indexes
   'CREATE INDEX IF NOT EXISTS idx_councils_name ON councils(name)',
   // Voice tracking indexes
@@ -535,6 +538,29 @@ function backfillLegacyPostings(db) {
     insert.run(c.id, review?.id ?? null, c.body, c.body ?? '', c.file,
       c.line_start, c.line_end, c.side, c.is_file_level || 0, c.updated_at);
   }
+}
+
+/**
+ * Fold one github_reviews row into another row of the same GitHub review and
+ * delete it. Its comment postings move along, or they would lose their review
+ * (ON DELETE SET NULL). The kept row is the newer one and wins, except that it
+ * takes what it lacks, and that a submitted review stays submitted.
+ */
+function foldGitHubReviewRow(db, dropId, keepId) {
+  const drop = db.prepare('SELECT * FROM github_reviews WHERE id = ?').get(dropId);
+  db.prepare('UPDATE comment_postings SET github_review_row_id = ? WHERE github_review_row_id = ?').run(keepId, dropId);
+  // Before the update: the unique indexes allow an identity only once.
+  db.prepare('DELETE FROM github_reviews WHERE id = ?').run(dropId);
+  db.prepare(`UPDATE github_reviews SET
+    github_node_id = COALESCE(github_node_id, @github_node_id),
+    github_review_id = COALESCE(github_review_id, @github_review_id),
+    state = CASE WHEN state IN ('local', 'pending') AND @state = 'submitted' THEN @state ELSE state END,
+    event = COALESCE(event, @event), body = COALESCE(body, @body),
+    submitted_at = COALESCE(submitted_at, @submitted_at), github_url = COALESCE(github_url, @github_url)
+    WHERE id = @keepId`).run({
+    keepId, github_node_id: drop.github_node_id, github_review_id: drop.github_review_id, state: drop.state,
+    event: drop.event, body: drop.body, submitted_at: drop.submitted_at, github_url: drop.github_url
+  });
 }
 
 const MIGRATIONS = {
@@ -2482,6 +2508,34 @@ const MIGRATIONS = {
       }
     }).immediate();
     console.log('Migration to schema version 59 complete');
+  },
+
+  // Migration to version 60: one github_reviews row per GitHub review.
+  // Overlapping draft syncs could store one draft twice. Duplicates are folded
+  // into the newest row before the unique indexes go on.
+  60: (db) => {
+    console.log('Running migration to schema version 60: one github_reviews row per GitHub review...');
+    if (!tableExists(db, 'github_reviews')) return;
+    const columns = ['github_node_id', 'github_review_id'];
+    db.transaction(() => {
+      // Older versions stored a missing id as text, which unrelated reviews
+      // share. Both columns first: folding keeps the id of the newest row.
+      for (const column of columns) {
+        db.exec(`UPDATE github_reviews SET ${column} = NULL WHERE TRIM(${column}) IN ('', 'null', 'undefined')`);
+      }
+      for (const column of columns) {
+        const groups = db.prepare(`SELECT json_group_array(id) AS ids FROM github_reviews
+          WHERE ${column} IS NOT NULL GROUP BY review_id, ${column} HAVING COUNT(*) > 1`).all();
+        for (const group of groups) {
+          const ids = JSON.parse(group.ids).sort((a, b) => a - b);
+          const keepId = ids.pop();
+          for (const dropId of ids.reverse()) foldGitHubReviewRow(db, dropId, keepId);
+        }
+      }
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_github_reviews_node_unique ON github_reviews(review_id, github_node_id) WHERE github_node_id IS NOT NULL');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_github_reviews_id_unique ON github_reviews(review_id, github_review_id) WHERE github_review_id IS NOT NULL');
+    }).immediate();
+    console.log('Migration to schema version 60 complete');
   }
 };
 
@@ -5985,6 +6039,12 @@ class CommentPostingRepository {
   }
 }
 
+/** An id column's value: a missing id is NULL, not the text of `String(null)`. */
+function githubReviewIdOrNull(value) {
+  const text = value == null ? '' : String(value).trim();
+  return ['', 'null', 'undefined'].includes(text) ? null : text;
+}
+
 class GitHubReviewRepository {
   /**
    * Create a new GitHubReviewRepository instance
@@ -5992,6 +6052,44 @@ class GitHubReviewRepository {
    */
   constructor(db) {
     this.db = db;
+  }
+
+  /**
+   * Store what GitHub says about one review: one row per review, found by either
+   * identifier, because a host may report only one of them. Rows that turn out
+   * to be the same review are folded together. A known node id is kept, because
+   * a host without node ids reports the number in its place. A submitted review
+   * never becomes a draft again: a draft answer that arrives after the
+   * submission is old.
+   *
+   * Without awaits and in one transaction (a savepoint inside the caller's), so
+   * no other sync or process can write in between.
+   *
+   * @param {number} reviewId - Review ID (from reviews table)
+   * @param {Object} data - Same fields as `create`
+   * @returns {Promise<Object>} The stored record
+   */
+  async upsertFromGitHub(reviewId, data) {
+    const id = this.db.transaction(() => {
+      const nodeId = githubReviewIdOrNull(data.github_node_id);
+      const databaseId = githubReviewIdOrNull(data.github_review_id);
+      const rows = this.db.prepare(`SELECT id FROM github_reviews WHERE review_id = ?
+        AND (github_node_id = ? OR github_review_id = ?) ORDER BY id DESC`).all(reviewId, nodeId, databaseId);
+      if (rows.length === 0) return this._insert(reviewId, data);
+      const [{ id: keepId }, ...older] = rows;
+      for (const row of older) foldGitHubReviewRow(this.db, row.id, keepId);
+
+      const stored = this.db.prepare('SELECT * FROM github_reviews WHERE id = ?').get(keepId);
+      const outdated = stored.state === 'submitted' && data.state === 'pending';
+      this._update(keepId, {
+        ...(outdated ? {} : data),
+        github_node_id: stored.github_node_id ?? nodeId,
+        github_review_id: databaseId ?? stored.github_review_id,
+        github_url: data.github_url || undefined
+      });
+      return keepId;
+    }).immediate();
+    return this.getById(id);
   }
 
   /**
@@ -6007,34 +6105,13 @@ class GitHubReviewRepository {
    * @param {string} [data.github_url] - GitHub URL for the review
    * @returns {Promise<Object>} Created github_review record
    */
-  async findByGitHubIdentity(reviewId, { nodeId = null, databaseId = null } = {}) {
-    return queryOne(this.db, `SELECT * FROM github_reviews WHERE review_id = ?
-      AND ((? IS NOT NULL AND github_node_id = ?) OR (? IS NOT NULL AND github_review_id = ?))
-      ORDER BY id DESC LIMIT 1`, [reviewId, nodeId, nodeId, databaseId, databaseId]);
-  }
-
-  async upsertForSubmission(reviewId, data) {
-    const identity = { nodeId: data.github_node_id, databaseId: data.github_review_id };
-    const existing = await this.findByGitHubIdentity(reviewId, identity);
-    if (!existing) return this.create(reviewId, data);
-    const update = { ...data };
-    if (!update.github_url) delete update.github_url;
-    if (data.state === 'pending') delete update.body; // GitHub ignores a replacement draft body.
-    await this.update(existing.id, update);
-    // Preserve legacy duplicate rows, but never leave their linked postings in
-    // an obsolete pending state after the identity has been submitted.
-    await run(this.db, `UPDATE github_reviews SET state = ?, submitted_at = ?, event = ?
-      WHERE review_id = ? AND id != ? AND
-      ((? IS NOT NULL AND github_node_id = ?) OR (? IS NOT NULL AND github_review_id = ?))`,
-    [data.state, data.submitted_at ?? null, data.event ?? null, reviewId, existing.id,
-      identity.nodeId ?? null, identity.nodeId ?? null, identity.databaseId ?? null, identity.databaseId ?? null]);
-    return this.getById(existing.id);
-  }
-
   async create(reviewId, data = {}) {
+    return this.getById(this._insert(reviewId, data));
+  }
+
+  /** The synchronous insert behind `create`. @returns {number} Row id */
+  _insert(reviewId, data) {
     const {
-      github_review_id = null,
-      github_node_id = null,
       state = 'local',
       event = null,
       body = null,
@@ -6046,12 +6123,10 @@ class GitHubReviewRepository {
       ? submitted_at.toISOString()
       : submitted_at;
 
-    const result = await run(this.db, `
+    return Number(this.db.prepare(`
       INSERT INTO github_reviews (review_id, github_review_id, github_node_id, state, event, body, submitted_at, github_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `, [reviewId, github_review_id, github_node_id, state, event, body, submittedAtStr, github_url]);
-
-    return this.getById(result.lastID);
+    `).run(reviewId, githubReviewIdOrNull(data.github_review_id), githubReviewIdOrNull(data.github_node_id), state, event, body, submittedAtStr, github_url).lastInsertRowid);
   }
 
   /**
@@ -6127,17 +6202,22 @@ class GitHubReviewRepository {
    * @returns {Promise<boolean>} True if record was updated
    */
   async update(id, data) {
+    return this._update(id, data);
+  }
+
+  /** The synchronous write behind `update`. */
+  _update(id, data) {
     const setClauses = [];
     const params = [];
 
     if (data.github_review_id !== undefined) {
       setClauses.push('github_review_id = ?');
-      params.push(data.github_review_id);
+      params.push(githubReviewIdOrNull(data.github_review_id));
     }
 
     if (data.github_node_id !== undefined) {
       setClauses.push('github_node_id = ?');
-      params.push(data.github_node_id);
+      params.push(githubReviewIdOrNull(data.github_node_id));
     }
 
     if (data.state !== undefined) {
@@ -6174,11 +6254,11 @@ class GitHubReviewRepository {
 
     params.push(id);
 
-    const result = await run(this.db, `
+    const result = this.db.prepare(`
       UPDATE github_reviews
       SET ${setClauses.join(', ')}
       WHERE id = ?
-    `, params);
+    `).run(...params);
 
     return result.changes > 0;
   }

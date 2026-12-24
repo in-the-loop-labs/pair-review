@@ -7,14 +7,16 @@ async function recordReviewSubmission(db, {
   reviewId, event, body, githubReview, existingDraft = null,
   sourceRows, sentComments, postedComments, postedAt = new Date().toISOString()
 }) {
-  const review = await new GitHubReviewRepository(db).upsertForSubmission(reviewId, {
+  const review = await new GitHubReviewRepository(db).upsertFromGitHub(reviewId, {
     github_node_id: githubReview.id == null ? null : String(githubReview.id),
     github_review_id: githubReview.databaseId == null
       ? (existingDraft?.databaseId == null ? null : String(existingDraft.databaseId))
       : String(githubReview.databaseId),
     state: event === 'DRAFT' ? 'pending' : 'submitted',
     event: event === 'DRAFT' ? null : event,
-    body: body || '', submitted_at: event === 'DRAFT' ? null : postedAt,
+    // GitHub keeps the body of a draft that already exists.
+    body: event === 'DRAFT' && existingDraft ? undefined : body || '',
+    submitted_at: event === 'DRAFT' ? null : postedAt,
     github_url: githubReview.html_url || existingDraft?.url || null
   });
   // A successful submission with unknown per-comment accounting keeps the

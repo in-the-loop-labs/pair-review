@@ -38,21 +38,20 @@ describe('comment posting storage and legacy upgrade', () => {
     expect(db.prepare('SELECT * FROM comment_postings').all().every(p => p.backfilled === 1 && p.body === p.comment_body)).toBe(true);
   });
 
-  it('upserts one GitHub identity, preserves draft body/url, and propagates state to legacy duplicates', async () => {
+  it('upserts one GitHub identity, and preserves the draft body and url', async () => {
     const review = await seedTestReview(db);
     const repo = new GitHubReviewRepository(db);
     const a = await repo.create(review, { github_node_id: 'NODE', state: 'pending', body: 'original', github_url: 'https://example.test/review' });
-    const b = await repo.create(review, { github_node_id: 'NODE', state: 'pending', body: 'original', github_url: 'https://example.test/review' });
-    const draft = await repo.upsertForSubmission(review, { github_node_id: 'NODE', state: 'pending', body: 'ignored', github_url: null });
-    expect(draft.id).toBe(b.id);
+    const draft = await repo.upsertFromGitHub(review, { github_node_id: 'NODE', state: 'pending', github_url: null });
+    expect(draft.id).toBe(a.id);
     expect(draft.body).toBe('original');
     expect(draft.github_url).toBe('https://example.test/review');
-    await repo.upsertForSubmission(review, { github_node_id: 'NODE', state: 'submitted', event: 'APPROVE', submitted_at: '2026-01-04' });
+    await repo.upsertFromGitHub(review, { github_node_id: 'NODE', state: 'submitted', event: 'APPROVE', submitted_at: '2026-01-04' });
     expect((await repo.getById(a.id)).state).toBe('submitted');
-    expect((await repo.findByReviewId(review))).toHaveLength(2);
+    expect((await repo.findByReviewId(review))).toHaveLength(1);
   });
 
-  it('upgrades a real v55 database through v57 and publishes every legacy duplicate immediately', async () => {
+  it('upgrades a real v55 database and publishes the comments of every legacy duplicate', async () => {
     db.close();
     db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
@@ -67,12 +66,11 @@ describe('comment posting storage and legacy upgrade', () => {
       (3, ?, 'user', 'inactive', 'dismissed')`).run(review, review, review);
     // Exercise the real startup CREATE IF NOT EXISTS loop before migrations.
     setupSchema(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(59);
+    expect(db.pragma('user_version', { simple: true })).toBe(60);
     expect(db.prepare('SELECT status FROM comments ORDER BY id').all().map(c => c.status)).toEqual(['active', 'submitted', 'inactive']);
-    // Link one legacy posting to each duplicate before Approve.
-    db.prepare('UPDATE comment_postings SET github_review_row_id = 1 WHERE comment_id = 1').run();
+    expect(db.prepare('SELECT id FROM github_reviews').all()).toEqual([{ id: 2 }]);
     const repo = new GitHubReviewRepository(db);
-    await repo.upsertForSubmission(review, { github_node_id: 'NODE', state: 'submitted', event: 'APPROVE' });
+    await repo.upsertFromGitHub(review, { github_node_id: 'NODE', state: 'submitted', event: 'APPROVE' });
     const commentRepo = new CommentRepository(db);
     expect((await commentRepo.getComment(1)).publication.state).toBe('posted');
     expect((await commentRepo.getComment(2)).publication.state).toBe('posted');
