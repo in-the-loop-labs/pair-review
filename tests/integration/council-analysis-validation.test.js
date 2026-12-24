@@ -233,7 +233,9 @@ describe('Council analysis config validation in analysis routes', () => {
       const response = await request(server)
         .post('/api/pr/test-owner/test-repo/42/analyses/council')
         .send({ councilId: 'file:team', configType: 'advanced' });
+      // Past the council lookup and its validation
       expect(response.status).toBe(404);
+      expect(response.body.error).toContain('Pull request #42 not found');
     });
 
     it('should normalize and accept saved advanced config when configType overridden to council', async () => {

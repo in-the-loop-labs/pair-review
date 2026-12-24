@@ -359,6 +359,28 @@ describe('executeStackAnalysis', () => {
     expect(passedTimeout).toBe(1_920_000);
   });
 
+  it("runs a council file as the file's own type, whatever type the request names", async () => {
+    vi.spyOn(databaseModule.CouncilRepository.prototype, 'getById').mockResolvedValue({
+      id: 'file:team',
+      config: { voices: [{ provider: 'claude', model: 'opus' }], levels: { 1: true } },
+      type: 'council',
+      source: 'file',
+    });
+    const deps = createMockDeps({
+      launchCouncilAnalysis: vi.fn().mockResolvedValue({ analysisId: 'a1', runId: 'r1' }),
+    });
+    const params = createDefaultParams(deps, {
+      prNumbers: [10],
+      analysisConfig: { configType: 'advanced', councilId: 'file:team' },
+    });
+    initActiveState(params.stackAnalysisId, params.prNumbers);
+
+    await executeStackAnalysis(params);
+
+    expect(deps.launchCouncilAnalysis).toHaveBeenCalledOnce();
+    expect(deps.launchCouncilAnalysis.mock.calls[0].at(-1)).toBe('council');
+  });
+
   it('creates per-PR worktrees via createWorktreeForPR', async () => {
     const deps = createMockDeps();
     const params = createDefaultParams(deps, { prNumbers: [10, 11, 12] });
