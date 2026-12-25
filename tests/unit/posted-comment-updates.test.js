@@ -54,7 +54,10 @@ describe('edited-since-posted helpers', () => {
     expect(PostedComment.canUpdateOnHost({ id: 1, status: 'active', publication: null })).toBe(false);
     window.PAIR_REVIEW_LOCAL_MODE = true;
     expect(PostedComment.canUpdateOnHost(edited())).toBe(false);
-    expect(PostedComment.getEditedSincePostedHtml(edited())).toBe('');
+    const note = PostedComment.getEditedSincePostedHtml(edited());
+    expect(note).toContain('Edited locally, not updated on GitHub');
+    expect(note).not.toContain('btn-update-on-host');
+    expect(PostedComment.getEditedSincePostedHtml(unchanged())).toBe('');
   });
 
   it('counts only updatable comments, never pending ones', () => {
@@ -151,7 +154,9 @@ describe('diff renderers show the update action only for edited posted comments'
     expect(render(unchanged()).querySelector('.posted-comment-edited')).toBeNull();
     expect(render({ ...edited(), publication: null }).querySelector('.posted-comment-edited')).toBeNull();
     window.PAIR_REVIEW_LOCAL_MODE = true;
-    expect(render(edited()).querySelector('.posted-comment-edited')).toBeNull();
+    const local = render(edited()).querySelector('.posted-comment-edited');
+    expect(local.textContent.trim()).toBe('Edited locally, not updated on GitHub');
+    expect(local.querySelector('button')).toBeNull();
   });
 });
 

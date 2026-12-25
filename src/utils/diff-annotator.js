@@ -723,10 +723,13 @@ function postedCommentBody(comment, posting) {
  * @param {Object} [options]
  * @param {(row: Object) => string} [options.formatBody] - Comment text for a
  *   row, before any line reference prefix. Defaults to `row.body`.
+ * @param {(row: Object) => boolean} [options.trustAnchor] - Whether a row's line
+ *   numbers count in the version of the file that `diffContent` shows. If not,
+ *   the row is sent file-level with its line reference. Defaults to yes.
  * @returns {Array<{path: string, body: string, isFileLevel: boolean,
  *   line?: number, side?: string, start_line?: number, start_side?: string}>}
  */
-function buildReviewComments(rows, diffContent, { formatBody = row => row.body } = {}) {
+function buildReviewComments(rows, diffContent, { formatBody = row => row.body, trustAnchor = () => true } = {}) {
   const diffLineSet = buildDiffLineSet(diffContent);
 
   return (rows || []).map(comment => {
@@ -741,6 +744,10 @@ function buildReviewComments(rows, diffContent, { formatBody = row => row.body }
         body,
         isFileLevel: true
       };
+    }
+
+    if (!trustAnchor(comment)) {
+      return { path: comment.file, body: withLineRef(comment, body), isFileLevel: true };
     }
 
     // A backwards range is the same span; order it so start < end.

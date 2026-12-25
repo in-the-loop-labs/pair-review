@@ -106,10 +106,10 @@ class PreviewModal {
     const submitBtn = this.modal.querySelector('#submit-review-btn');
     const clearBtn = this.modal.querySelector('#clear-all-comments-btn');
 
-    // Hide Submit Review in local mode or if explicitly requested
-    const isLocalMode = window.PAIR_REVIEW_LOCAL_MODE === true;
+    // Hide Submit Review in a local review without a PR or if explicitly requested
+    const noPR = window.PAIR_REVIEW_LOCAL_MODE === true && !window.prManager?.linkedPR;
     if (submitBtn) {
-      submitBtn.style.display = (isLocalMode || options.hideSubmit) ? 'none' : '';
+      submitBtn.style.display = (noPR || options.hideSubmit) ? 'none' : '';
     }
     if (clearBtn) {
       clearBtn.style.display = options.hideClearAll ? 'none' : '';
