@@ -88,7 +88,8 @@ async function addPullRequestReview(octokit, prNodeId, prContext) {
     // on github.com to an empty-summary pending review and mirrors the
     // sibling `addPullRequestReviewWithBody` (`body: body || ''`).
     // Do NOT "simplify" this away.
-    body: ''
+    body: '',
+    ...(prContext.commitSha && { commit_id: prContext.commitSha })
   });
 
   return {
@@ -114,7 +115,8 @@ async function addPullRequestReviewWithBody(octokit, prNodeId, body, prContext) 
     owner: prContext.owner,
     repo: prContext.repo,
     pull_number: prContext.prNumber,
-    body: body || ''
+    body: body || '',
+    ...(prContext.commitSha && { commit_id: prContext.commitSha })
     // No `event` -> PENDING.
   });
 

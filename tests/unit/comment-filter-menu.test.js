@@ -179,7 +179,7 @@ describe('comment filter menu', () => {
     expect(funnel().classList.contains('has-active-filter')).toBe(true);
   });
 
-  it('the dot ignores the posted setting in local mode', () => {
+  it('the browser-wide posted setting is no filter of this review, in local mode too', () => {
     window.PAIR_REVIEW_LOCAL_MODE = true;
     PostedComment.setHidePostedEnabled(true);
     const panel = makePanel();

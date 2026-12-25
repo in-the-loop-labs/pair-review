@@ -10,7 +10,7 @@ import { execFileSync } from 'child_process';
 import { createTestDatabase, closeTestDatabase } from '../utils/schema';
 import { listenOnLoopback, closeServer } from '../utils/loopback-server';
 
-const { ReviewRepository, CommentRepository } = require('../../src/database');
+const { ReviewRepository, CommentRepository, AnalysisRunRepository } = require('../../src/database');
 const { chooseLocalPR, unlinkLocalPR } = require('../../src/providers/local-pr');
 const localReview = require('../../src/local-review');
 
@@ -33,9 +33,10 @@ describe('submitting a local review to its PR', () => {
     await reviews.saveLocalDiff(id, { diff, stats, digest: 'd' });
     await reviews.updateLocalHeadSha(id, git('rev-parse', 'HEAD'));
   };
-  const add = (over = {}) => new CommentRepository(db).createLineComment({
-    review_id: id, file: 'a.txt', line_start: 30, side: 'RIGHT', body: 'a note', ...over
-  });
+  /** A comment as an agent writes it: without saying which version of the file it saw. */
+  const add = async (over = {}) => (await request(server).post(`/api/reviews/${id}/comments`)
+    .send({ file: 'a.txt', line_start: 30, side: 'RIGHT', body: 'a note', ...over })).body.commentId;
+  const EDITED = `new first line\n${numbered(1, 29)}thirty\n${numbered(31, 60)}`;
   const submit = (over = {}) => request(server).post(`/api/local/${id}/submit-review`)
     .send({ event: 'COMMENT', body: 'summary', pr: { number: 1, url: url(1) }, ...over });
   const publication = async (commentId) => (await new CommentRepository(db).getComment(commentId)).publication?.state ?? null;
@@ -55,7 +56,7 @@ describe('submitting a local review to its PR', () => {
     sent = [];
     draft = null;
     const post = (kind) => async (...args) => {
-      sent.push({ kind, comments: args.at(-3) });
+      sent.push({ kind, comments: args.at(-3), commit: args.at(-1).commitSha });
       return { id: `PRR_${sent.length}`, databaseId: sent.length, html_url: `${url(1)}#r${sent.length}`, state: 'PENDING', comments_count: args.at(-3).length };
     };
     deps = {
@@ -76,6 +77,7 @@ describe('submitting a local review to its PR', () => {
     app.set('config', {});
     app.set('localPRDeps', deps);
     app.use(require('../../src/routes/local'));
+    app.use(require('../../src/routes/reviews'));
     server = await listenOnLoopback(app);
     id = await new ReviewRepository(db).upsertLocalReview({ localPath: checkout, localHeadSha: pr.head_sha, repository: 'o/r' });
     await refresh();
@@ -93,7 +95,7 @@ describe('submitting a local review to its PR', () => {
     const comment = await add();
     const response = await submit();
     expect(response.body).toMatchObject({ success: true, event: 'COMMENT', comments_submitted: 1 });
-    expect(sent).toEqual([{ kind: 'review', comments: [{ path: 'a.txt', line: 30, side: 'RIGHT', body: 'a note', isFileLevel: false }] }]);
+    expect(sent).toEqual([{ kind: 'review', commit: pr.head_sha, comments: [{ path: 'a.txt', line: 30, side: 'RIGHT', body: 'a note', isFileLevel: false }] }]);
     expect(await publication(comment)).toBe('posted');
   });
 
@@ -107,7 +109,8 @@ describe('submitting a local review to its PR', () => {
     expect(sent).toEqual([]);
     expect(await publication(comment)).toBe(null);
 
-    expect((await submit({ allowFileLevel: true })).status).toBe(200);
+    expect(refused.body.comments).toEqual([comment]);
+    expect((await submit({ allowFileLevel: [comment] })).status).toBe(200);
     expect(sent[0].comments).toEqual([{ path: 'a.txt', body: '(Ref Line 31)\n\na note', isFileLevel: true }]);
   });
 
@@ -135,6 +138,48 @@ describe('submitting a local review to its PR', () => {
     expect((await submit()).body.code).toBe('comments_lose_line');
   });
 
+  it('does not trust a line written before the file was edited, committed and refreshed', async () => {
+    await add();
+    write('a.txt', EDITED);
+    pr.head_sha = commit('the edit');
+    await refresh();
+    expect((await submit()).body.code).toBe('comments_lose_line');
+  });
+
+  it('believes the page about the version it shows', async () => {
+    const shown = git('rev-parse', 'HEAD:a.txt');
+    write('a.txt', EDITED);
+    await refresh();
+    await add({ file_blob: shown });
+    expect((await submit()).status).toBe(200);
+    await add({ file_blob: null });
+    expect((await submit()).body.code).toBe('comments_lose_line');
+  });
+
+  it('asks again when another comment loses its line after the question', async () => {
+    const first = await add({ side: 'LEFT' });
+    expect((await submit()).body.comments).toEqual([first]);
+    const second = await add({ side: 'LEFT', line_start: 31 });
+    const again = await submit({ allowFileLevel: [first] });
+    expect([again.status, again.body.comments]).toEqual([409, [first, second]]);
+    expect(sent).toEqual([]);
+  });
+
+  it('gives an adopted suggestion the version its analysis read', async () => {
+    const analyze = async (runId, diff) => {
+      await new AnalysisRunRepository(db).create({ id: runId, reviewId: id, headSha: pr.head_sha, diff });
+      await new CommentRepository(db).bulkInsertAISuggestions(id, runId, [{ file: 'a.txt', line_start: 30, line_end: 30, old_or_new: 'NEW', type: 'bug', title: 't', description: 'd' }]);
+      const { id: suggestion } = db.prepare('SELECT id FROM comments WHERE ai_run_id = ?').get(runId);
+      const { userCommentId } = (await request(server).post(`/api/reviews/${id}/suggestions/${suggestion}/adopt`)).body;
+      return db.prepare('SELECT file_blob FROM comments WHERE id = ?').get(userCommentId).file_blob;
+    };
+    expect(await analyze('clean', '')).toBe(git('rev-parse', 'HEAD:a.txt'));
+    write('a.txt', EDITED);
+    const edited = git('hash-object', 'a.txt');
+    expect(await analyze('dirty', `${git('diff', '--full-index', 'HEAD')}\n`)).toBe(edited);
+    expect(await analyze('unknown', null)).toBe(null);
+  });
+
   it('posts a comment on a deleted line at file level', async () => {
     await add({ side: 'LEFT' });
     expect((await submit()).body.code).toBe('comments_lose_line');
@@ -150,15 +195,17 @@ describe('submitting a local review to its PR', () => {
 
   it('refuses to approve commits the page does not show', async () => {
     write('a.txt', 'x\n');
+    const shownHead = pr.head_sha;
     pr.head_sha = commit('pulled');
+    await refresh(); // in another tab
+    expect((await submit({ event: 'APPROVE', shownHead })).body.code).toBe('diff_outdated');
     expect((await submit({ event: 'APPROVE' })).body.code).toBe('diff_outdated');
-    await refresh();
-    expect((await submit({ event: 'APPROVE' })).status).toBe(200);
+    expect((await submit({ event: 'APPROVE', shownHead: pr.head_sha })).status).toBe(200);
   });
 
   it('names the files the PR does not change', async () => {
-    await add({ file: 'other.txt', line_start: 1 });
-    const { status, body } = await submit({ allowFileLevel: true });
+    const comment = await new CommentRepository(db).createLineComment({ review_id: id, file: 'other.txt', line_start: 1, body: 'x' });
+    const { status, body } = await submit({ allowFileLevel: [comment] });
     expect([status, body.code]).toEqual([409, 'files_not_in_pr']);
     expect(body.error).toContain('other.txt');
     expect(sent).toEqual([]);

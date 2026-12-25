@@ -161,6 +161,24 @@ describe('ConfirmDialog', () => {
     });
   });
 
+  describe('keyboard', () => {
+    const press = (key, target) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+    it('leaves Enter to a focused button, and confirms from elsewhere', async () => {
+      const answer = dialog.show({ focusCancel: true });
+      const cancel = dialog.modal.querySelector('.modal-footer [data-action="cancel"]');
+      expect(document.activeElement).toBe(cancel);
+      press('Enter', cancel);
+      expect(dialog.isVisible).toBe(true);
+      cancel.click();
+      expect(await answer).toBe('cancel');
+
+      const second = dialog.show();
+      press('Enter', document.body);
+      expect(await second).toBe('confirm');
+    });
+  });
+
   describe('unchanged behaviour for existing callers', () => {
     it('resolves to the string "confirm"', async () => {
       const promise = dialog.show({ message: 'M' });

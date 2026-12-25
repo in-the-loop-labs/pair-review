@@ -16,8 +16,8 @@
  *   with the note: committed on 15-16, the block (written for 15-17) would
  *   duplicate line 17 in the author's branch.
  *
- * PR mode only: the change is in the submit mapping, and Local mode has no
- * GitHub submit (src/routes/local.js). What a Local-mode drag saves is
+ * PR mode only: Local mode uses the same submit mapping
+ * (tests/integration/local-pr-submit.test.js). What a Local-mode drag saves is
  * covered by tests/e2e/line-selection-cut.spec.js, which this change does
  * not touch.
  *
