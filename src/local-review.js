@@ -496,7 +496,8 @@ function generateUntrackedDiffs(repoPath, untrackedFiles, options = {}) {
  * @param {boolean} [options.hideWhitespace] - Whether to hide whitespace changes
  * @param {number} [options.contextLines=25] - Number of unified context lines (--unified=N). Defaults to 25.
  * @param {string[]} [options.extraArgs=[]] - Additional git diff flags appended to each diff command
- * @returns {Promise<{diff: string, stats: Object, mergeBaseSha: string|null}>}
+ * @returns {Promise<{diff: string, stats: Object, mergeBaseSha: string|null}>} `stats.headSha`: the
+ *   commit the diff was made on, null when HEAD moved meanwhile. It is stored with the diff.
  */
 async function generateScopedDiff(repoPath, scopeStart, scopeEnd, baseBranch, options = {}) {
   const wFlag = options.hideWhitespace ? ' -w' : '';
@@ -520,6 +521,9 @@ async function generateScopedDiff(repoPath, scopeStart, scopeEnd, baseBranch, op
   if (!hasUnstaged) {
     throw new Error(`Invalid scope ${scopeStart}..${scopeEnd}: scope must include 'unstaged'`);
   }
+
+  const readHead = () => getHeadSha(repoPath).catch(() => null);
+  const headSha = await readHead();
 
   let mergeBaseSha = null;
   let diff = '';
@@ -601,6 +605,7 @@ async function generateScopedDiff(repoPath, scopeStart, scopeEnd, baseBranch, op
     }
   }
 
+  stats.headSha = await readHead() === headSha ? headSha : null;
   return { diff, stats, mergeBaseSha };
 }
 

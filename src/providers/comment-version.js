@@ -5,7 +5,10 @@
  * Null when that is not certain.
  */
 
-const { ReviewRepository, AnalysisRunRepository } = require('../database');
+const fs = require('fs');
+const path = require('path');
+const { query, run, canonicalCommentRow, ReviewRepository } = require('../database');
+const logger = require('../utils/logger');
 const { parseUnifiedDiffPatches } = require('../utils/diff-file-list');
 const { blobAt, workingBlobs } = require('./local-pr-comments');
 
@@ -32,13 +35,46 @@ async function currentVersion({ db, review, file }) {
   return blob && working.startsWith(blob) ? working : null;
 }
 
-/** For an adopted suggestion: the version its analysis read. The run stores `git diff HEAD`. */
-async function analyzedVersion({ db, review, suggestion }) {
-  if (!isLocal(review) || !suggestion.ai_run_id) return null;
-  const run = await new AnalysisRunRepository(db).getById(suggestion.ai_run_id, { includeDiff: true });
-  if (!run || run.diff === null || !run.head_sha) return null;
-  const changed = rightBlobs(run.diff);
-  return changed.has(suggestion.file) ? changed.get(suggestion.file) : blobAt(review.local_path, `${run.head_sha}:${suggestion.file}`);
+/** The working files as they are now: blob id, and when each was last written. */
+async function readVersions(localPath, files) {
+  const blobs = await workingBlobs(localPath, files);
+  return new Map([...blobs].map(([file, blob]) => [file, { blob, written: fs.statSync(path.join(localPath, file)).mtimeMs }]));
 }
 
-module.exports = { currentVersion, analyzedVersion };
+/**
+ * Run an analysis. In a local review, store with each suggestion the version of
+ * its file, unless the file was written while the models could be reading it.
+ * An adopted suggestion passes its version on. This never fails the analysis.
+ *
+ * @param {Object} db
+ * @param {{worktreePath: string, prMetadata: Object, changedFiles: Array<string>|null}} context
+ * @param {() => Promise<{runId: string}>} analyze
+ */
+async function withFileVersions(db, { worktreePath, prMetadata, changedFiles }, analyze) {
+  if (prMetadata?.reviewType !== 'local' || !changedFiles?.length) return analyze();
+  const read = () => readVersions(worktreePath, changedFiles).catch((error) => {
+    logger.warn(`Could not read the file versions of an analysis: ${error.message}`);
+    return new Map();
+  });
+  const before = await read();
+  const result = await analyze();
+  const after = await read();
+  try {
+    const suggestions = await query(db, `
+      SELECT id, file FROM comments
+      WHERE source = 'ai' AND side = 'RIGHT' AND is_file_level = 0 AND file_blob IS NULL
+        AND (ai_run_id = ? OR ai_run_id IN (SELECT id FROM analysis_runs WHERE parent_run_id = ?))
+    `, [result.runId, result.runId]);
+    for (const { id, file } of suggestions.map(canonicalCommentRow)) {
+      const [was, is] = [before.get(file), after.get(file)];
+      if (was && is && was.blob === is.blob && was.written === is.written) {
+        await run(db, 'UPDATE comments SET file_blob = ? WHERE id = ?', [is.blob, id]);
+      }
+    }
+  } catch (error) {
+    logger.warn(`Could not store the file versions of an analysis: ${error.message}`);
+  }
+  return result;
+}
+
+module.exports = { currentVersion, withFileVersions };

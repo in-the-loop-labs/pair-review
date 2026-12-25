@@ -4166,7 +4166,7 @@ class CommentRepository {
    * @param {string} editedBody - The adopted/edited comment body
    * @returns {Promise<number>} Created user comment ID
    */
-  async adoptSuggestion(suggestionId, editedBody, { fileBlob = null } = {}) {
+  async adoptSuggestion(suggestionId, editedBody) {
     // Validate inputs
     if (!suggestionId || !editedBody || !editedBody.trim()) {
       throw new Error('Missing required fields: suggestionId, editedBody');
@@ -4210,7 +4210,7 @@ class CommentRepository {
       'active',
       suggestionId,
       suggestion.is_file_level || 0,
-      fileBlob
+      suggestion.file_blob
     ]);
 
     return result.lastID;

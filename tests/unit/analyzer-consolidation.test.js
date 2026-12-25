@@ -195,7 +195,7 @@ describe('runReviewerCentricCouncil below-threshold skip removal (source verific
    * Extract the body of runReviewerCentricCouncil for focused assertions.
    */
   const methodMatch = analyzerSource.match(
-    /async runReviewerCentricCouncil\([^)]*\)\s*\{([\s\S]*?)\n  async runCouncilAnalysis/
+    /async _runReviewerCentricCouncil\([^)]*\)\s*\{([\s\S]*?)\n  async runCouncilAnalysis/
   );
   const methodBody = methodMatch ? methodMatch[1] : '';
 
@@ -222,7 +222,7 @@ describe('runReviewerCentricCouncil below-threshold skip removal (source verific
 
 describe('runCouncilAnalysis below-threshold skip removal (source verification)', () => {
   const methodMatch = analyzerSource.match(
-    /async runCouncilAnalysis\([^)]*\)\s*\{([\s\S]*?)\n  async /
+    /async _runCouncilAnalysis\([^)]*\)\s*\{([\s\S]*?)\n  async /
   );
   const methodBody = methodMatch ? methodMatch[1] : '';
 
@@ -484,7 +484,7 @@ describe('Consolidation prompt templates (direct tests)', () => {
     // before cross-voice consolidation can see overlap between voices. The
     // single-voice council shortcut deliberately does NOT skip (that voice's
     // orchestration is the flow's final merge stage).
-    const councilBody = Analyzer.prototype.runReviewerCentricCouncil.toString();
+    const councilBody = Analyzer.prototype._runReviewerCentricCouncil.toString();
     expect(councilBody).toContain('skipAdversarialVerification: true');
     expect((councilBody.match(/skipAdversarialVerification: true/g) || []).length).toBe(1);
   });

@@ -13,6 +13,7 @@ import { listenOnLoopback, closeServer } from '../utils/loopback-server';
 const { ReviewRepository, CommentRepository, AnalysisRunRepository } = require('../../src/database');
 const { chooseLocalPR, unlinkLocalPR } = require('../../src/providers/local-pr');
 const localReview = require('../../src/local-review');
+const Analyzer = require('../../src/ai/analyzer');
 
 const numbered = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `line ${from + i}\n`).join('');
 
@@ -165,19 +166,66 @@ describe('submitting a local review to its PR', () => {
     expect(sent).toEqual([]);
   });
 
-  it('gives an adopted suggestion the version its analysis read', async () => {
-    const analyze = async (runId, diff) => {
-      await new AnalysisRunRepository(db).create({ id: runId, reviewId: id, headSha: pr.head_sha, diff });
-      await new CommentRepository(db).bulkInsertAISuggestions(id, runId, [{ file: 'a.txt', line_start: 30, line_end: 30, old_or_new: 'NEW', type: 'bug', title: 't', description: 'd' }]);
-      const { id: suggestion } = db.prepare('SELECT id FROM comments WHERE ai_run_id = ?').get(runId);
-      const { userCommentId } = (await request(server).post(`/api/reviews/${id}/suggestions/${suggestion}/adopt`)).body;
-      return db.prepare('SELECT file_blob FROM comments WHERE id = ?').get(userCommentId).file_blob;
+  describe.each([
+    ['analyzeAllLevels', (analyzer, context, runId) => analyzer.analyzeAllLevels(context.reviewId, context.worktreePath, context.prMetadata, null, null, context.changedFiles, { runId })],
+    ['runCouncilAnalysis', (analyzer, context, runId) => analyzer.runCouncilAnalysis(context, {}, { runId })],
+    ['runReviewerCentricCouncil', (analyzer, context, runId) => analyzer.runReviewerCentricCouncil(context, {}, { runId })]
+  ])('a suggestion of %s', (method, start) => {
+    /** Adopt a suggestion on line 30 of an analysis during which `meanwhile` happens. */
+    const adopt = async (meanwhile = () => {}) => {
+      const analyzer = new Analyzer(db, 'sonnet', 'claude');
+      vi.spyOn(analyzer, `_${method}`).mockImplementation(async () => {
+        await new AnalysisRunRepository(db).create({ id: 'run', reviewId: id });
+        await meanwhile();
+        await new CommentRepository(db).bulkInsertAISuggestions(id, 'run', [{ file: './a.txt', line_start: 30, line_end: 30, old_or_new: 'NEW', type: 'bug', title: 't', description: 'd' }]);
+        return { runId: 'run', suggestions: [] };
+      });
+      // A deleted file is among the changed ones, and has no version.
+      await start(analyzer, { reviewId: id, worktreePath: checkout, prMetadata: { reviewType: 'local' }, changedFiles: ['a.txt', 'deleted.txt'] }, 'run');
+      const { id: suggestion } = db.prepare("SELECT id FROM comments WHERE ai_run_id = 'run'").get();
+      expect((await request(server).post(`/api/reviews/${id}/suggestions/${suggestion}/adopt`)).status).toBe(200);
     };
-    expect(await analyze('clean', '')).toBe(git('rev-parse', 'HEAD:a.txt'));
-    write('a.txt', EDITED);
-    const edited = git('hash-object', 'a.txt');
-    expect(await analyze('dirty', `${git('diff', '--full-index', 'HEAD')}\n`)).toBe(edited);
-    expect(await analyze('unknown', null)).toBe(null);
+
+    it('keeps its line when its file stayed the same', async () => {
+      await adopt();
+      expect((await submit()).status).toBe(200);
+      expect(sent[0].comments[0]).toMatchObject({ line: 30, isFileLevel: false });
+    });
+
+    it('is asked about when its file was edited meanwhile, even if that was undone later', async () => {
+      await adopt(() => write('a.txt', EDITED));
+      expect((await submit()).body.code).toBe('comments_lose_line');
+      git('checkout', '-q', '--', 'a.txt');
+      expect((await submit()).body.code).toBe('comments_lose_line');
+    });
+
+    it('is asked about when its file was edited and put back meanwhile', async () => {
+      await adopt(async () => {
+        const original = fs.readFileSync(path.join(checkout, 'a.txt'), 'utf8');
+        write('a.txt', EDITED);
+        await new Promise((resolve) => { setTimeout(resolve, 20); });
+        write('a.txt', original);
+      });
+      expect((await submit()).body.code).toBe('comments_lose_line');
+    });
+  });
+
+  it('names the commit a diff was made on, not a newer one of the review', async () => {
+    const shown = async (query = '') => (await request(server).get(`/api/local/${id}/diff${query}`)).body.head_sha;
+    const old = pr.head_sha;
+    expect(await shown()).toBe(old);
+    write('a.txt', 'x\n');
+    pr.head_sha = commit('pulled');
+    // As a Refresh does that then fails to make its diff.
+    await new ReviewRepository(db).updateLocalHeadSha(id, pr.head_sha);
+    expect(await shown()).toBe(old);
+    expect((await submit({ event: 'APPROVE', shownHead: old })).body.code).toBe('diff_outdated');
+    expect(await shown('?base=main')).toBe(pr.head_sha);
+  });
+
+  it('stores no version for a comment on a deleted line', async () => {
+    const comment = await add({ side: 'LEFT', file_blob: git('rev-parse', 'HEAD:a.txt') });
+    expect((await new CommentRepository(db).getComment(comment)).file_blob).toBe(null);
   });
 
   it('posts a comment on a deleted line at file level', async () => {

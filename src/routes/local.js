@@ -1058,7 +1058,8 @@ router.get('/api/local/:reviewId/diff', async (req, res) => {
     }
     res.json({
       diff: diffContent || '',
-      head_sha: review.local_head_sha,
+      // The commit this diff was made on; the review's own can be newer.
+      head_sha: stats?.headSha || null,
       generated_files: generatedFiles,
       hunk_hashes_by_file: hunkHashesByFile,
       stats: {

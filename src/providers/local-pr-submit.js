@@ -36,7 +36,7 @@ async function prepare({ event, shownHead, allowFileLevel, link, client, generat
       `Your checkout is not on the latest commit of PR #${number}. Push or pull so that both are the same, then submit again.`);
   }
   if (event === 'APPROVE' && shownHead !== head) {
-    throw refuse('diff_outdated', 'There are commits this page does not show yet. Refresh the diff before you approve.');
+    throw refuse('diff_outdated', 'This page may not show the latest commit. Refresh the diff before you approve.');
   }
   if (comments.length === 0) return { prData, commitSha: head };
 
