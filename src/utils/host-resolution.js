@@ -9,6 +9,7 @@
  * here stops the copies from drifting.
  */
 
+const { execFileSync } = require('child_process');
 const { getRepoConfig, isExclusiveAltHost, resolveHostBinding, resolveBindingRepositoryFromPR } = require('../config');
 const logger = require('./logger');
 
@@ -293,7 +294,65 @@ function resolvePreflightBinding(bindingRepository, config, host) {
   return primary;
 }
 
+/** A hostname from an `api_host`, which may be a URL or a bare host. */
+function apiHostToHostname(apiHost) {
+  for (const candidate of [apiHost, `https://${apiHost}`]) {
+    try {
+      const { hostname } = new URL(candidate);
+      if (hostname) return hostname.toLowerCase();
+    } catch { /* try the next form */ }
+  }
+  return null;
+}
+
+/**
+ * Does a git remote's hostname denote the configured `api_host`? The API may
+ * sit on an `api.` subdomain of the git host.
+ */
+function hostnameMatchesApiHost(remoteHostname, apiHost) {
+  if (!remoteHostname || !apiHost) return false;
+  const bare = (hostname) => hostname?.replace(/^api\./, '');
+  return bare(remoteHostname) === bare(apiHostToHostname(apiHost));
+}
+
+/** github.com itself, `ssh.github.com`, or an SSH alias like `github.com-work`. */
+function isGitHubHostname(hostname) {
+  return /^(.+\.)?github\.com(-.+)?$/.test(hostname || '');
+}
+
+/**
+ * Host and repository of a git URL: `scheme://[user@]host[:port]/owner/repo` or
+ * `[user@]host:owner/repo`. The hostname may be an SSH alias.
+ * @returns {{hostname: string, repository: string}|null} Null for a path without a host
+ */
+function parseGitUrl(url) {
+  if (typeof url !== 'string') return null;
+  let hostname, path;
+  if (url.includes('://')) {
+    try { ({ hostname, pathname: path } = new URL(url)); } catch { return null; }
+  } else {
+    [, hostname, path] = url.match(/^(?:[^@/]+@)?([^@/:]+):(?!\/)(.*)$/) || [];
+  }
+  if (!hostname) return null;
+  return { hostname: hostname.toLowerCase(), repository: path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') };
+}
+
+/** Host and repository of a checkout's `origin` remote, or null when it has none. */
+function getOrigin(repoPath) {
+  try {
+    return parseGitUrl(execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+      cwd: repoPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+    }).trim());
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
+  hostnameMatchesApiHost,
+  isGitHubHostname,
+  parseGitUrl,
+  getOrigin,
   storedHostToOption,
   explicitHostForBinding,
   resolveRecordedHost,

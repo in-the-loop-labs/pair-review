@@ -129,6 +129,148 @@
             flex-shrink: 0;
         }
 
+        /* The GitHub PR of the review */
+        .local-header-info .info-item[hidden] {
+            display: none;
+        }
+
+        .local-pr-pill {
+            display: inline-flex;
+            align-items: center;
+            min-width: 0;
+            max-width: 340px;
+            background-color: var(--color-bg-tertiary);
+            border: 1px solid var(--color-border-primary);
+            border-radius: 6px;
+            font-size: 12px;
+            color: var(--color-text-primary);
+        }
+
+        @media (max-width: 1200px) {
+            .local-pr-title {
+                display: none;
+            }
+        }
+
+        .local-pr-pill.empty {
+            flex-shrink: 0;
+            color: var(--color-text-secondary);
+        }
+
+        .local-pr-menu p {
+            margin: 0;
+            padding: 8px 12px;
+            color: var(--color-text-secondary);
+            font-size: 13px;
+        }
+
+        .local-pr-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            padding: 2px 4px 2px 8px;
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .local-pr-link[href]:hover .local-pr-title {
+            text-decoration: underline;
+        }
+
+        .local-pr-link svg {
+            flex-shrink: 0;
+            color: #1a7f37;
+        }
+
+        .local-pr-link.state-closed svg {
+            color: #cf222e;
+        }
+
+        .local-pr-link.state-merged svg {
+            color: #8250df;
+        }
+
+        [data-theme="dark"] .local-pr-link svg {
+            color: #3fb950;
+        }
+
+        [data-theme="dark"] .local-pr-link.state-closed svg {
+            color: #f85149;
+        }
+
+        [data-theme="dark"] .local-pr-link.state-merged svg {
+            color: #a371f7;
+        }
+
+        .local-pr-number {
+            font-weight: 600;
+        }
+
+        .local-pr-title,
+        .local-pr-state {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* The title gives way before the state does. */
+        .local-pr-title {
+            flex-shrink: 1000;
+        }
+
+        .local-pr-state {
+            color: var(--color-text-secondary);
+        }
+
+        .local-pr-menu-button {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+            padding: 2px 6px;
+            border: none;
+            background: none;
+            color: inherit;
+            font: inherit;
+            line-height: 20px;
+            cursor: pointer;
+        }
+
+        .local-pr-menu {
+            position: fixed;
+            z-index: 200;
+            width: max-content;
+            max-width: min(420px, calc(100vw - 16px));
+            padding: 4px 0;
+            background: var(--color-bg-elevated, var(--color-bg-primary));
+            border: 1px solid var(--color-border-primary);
+            border-radius: 6px;
+            box-shadow: 0 4px 16px var(--color-shadow);
+        }
+
+        .local-pr-menu button {
+            display: block;
+            width: 100%;
+            padding: 8px 12px;
+            border: none;
+            background: none;
+            color: var(--color-text-primary);
+            font: inherit;
+            font-size: 13px;
+            text-align: left;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .local-pr-menu button:hover,
+        .local-pr-menu button:focus-visible {
+            background: var(--color-bg-tertiary);
+        }
+
         /* Dark mode improvements for header icon buttons */
         [data-theme="dark"] .header-icon-group {
             background: var(--color-bg-tertiary);
@@ -300,6 +442,7 @@
                             <span id="local-base-branch-text">--</span>
                         </span>
                     </div>
+                    <div class="info-item" id="local-pr-info" hidden></div>
                 </div>
                 <span id="stale-badge" class="stale-badge" style="display: none" title="Working directory has changed">
                     <span class="stale-badge-text">STALE</span>
@@ -541,8 +684,15 @@
                     <div class="findings-summary" id="findings-summary">
                         <div class="findings-header">
                             <!-- Nav controls (prev | n of N | next) are injected by AIPanel.updateFindingsHeader.
-                                 Local mode has no external comments, so the actions slot stays empty. -->
+                                 The refresh button shows while the review has a PR (LocalManager). -->
                             <div class="findings-nav" id="findings-nav"></div>
+                            <div class="findings-header-actions">
+                                <button class="findings-nav-btn btn-refresh-external-comments external-comments-only" id="refresh-external-comments-btn-panel" hidden title="Refresh GitHub comments" aria-label="Refresh GitHub comments">
+                                    <svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12" aria-hidden="true">
+                                        <path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/>
+                                    </svg>
+                                </button>
+                            </div>
                         </div>
                         <div class="findings-list" id="findings-list">
                             <div class="findings-empty">
@@ -611,6 +761,7 @@
 
     <!-- Components -->
     <script src="/js/components/TabTitle.js"></script>
+    <script src="/js/components/LocalPRPill.js"></script>
     <script src="/js/components/Toast.js"></script>
     <script src="/js/components/UpdateBanner.js"></script>
     <script src="/js/components/ConfirmDialog.js"></script>
@@ -664,6 +815,8 @@
 
     <!-- Panel Group Component -->
     <script src="/js/components/PanelGroup.js"></script>
+
+    <script src="/js/modules/external-comment-manager.js"></script>
 
     <!-- Local Mode Configuration -->
     <script>

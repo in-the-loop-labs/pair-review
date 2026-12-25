@@ -25,6 +25,7 @@ const {
 const { resolveTier } = require('./prompts/config');
 const { registerProcess, isAnalysisCancelled, CancellationError } = require('../routes/shared');
 const { AnalysisRunRepository, CommentRepository } = require('../database');
+const { withFileVersions } = require('../providers/comment-version');
 const { mergeInstructions } = require('../utils/instructions');
 const { GitWorktreeManager } = require('../git/worktree');
 const { buildSparseCheckoutGuidance } = require('./prompts/sparse-checkout-guidance');
@@ -458,6 +459,12 @@ class Analyzer {
    * @returns {Promise<Object>} Analysis results
    */
   async analyzeAllLevels(prId, worktreePath, prMetadata, progressCallback = null, instructions = null, changedFiles = null, options = {}) {
+    return withFileVersions(this.db, { worktreePath, prMetadata, changedFiles },
+      () => this._analyzeAllLevels(prId, worktreePath, prMetadata, progressCallback, instructions, changedFiles, options));
+  }
+
+  /** @private */
+  async _analyzeAllLevels(prId, worktreePath, prMetadata, progressCallback, instructions, changedFiles, options) {
     const runId = options.runId || uuidv4();
     const { analysisId, skipRunCreation, skipLevel3, reviewerNum, excludePrevious, serverPort, githubClient } = options;
     const logPrefix = options.logPrefix || '';
@@ -3072,6 +3079,11 @@ File-level suggestions should NOT have a line number. They apply to the entire f
    * @returns {Promise<Object>} Analysis results { runId, suggestions, summary }
    */
   async runReviewerCentricCouncil(reviewContext, councilConfig, options = {}) {
+    return withFileVersions(this.db, reviewContext, () => this._runReviewerCentricCouncil(reviewContext, councilConfig, options));
+  }
+
+  /** @private */
+  async _runReviewerCentricCouncil(reviewContext, councilConfig, options) {
     const { reviewId, worktreePath, prMetadata, changedFiles, instructions } = reviewContext;
     const { analysisId, progressCallback, excludePrevious, serverPort, githubClient } = options;
     const parentRunId = options.runId || uuidv4();
@@ -3645,6 +3657,11 @@ File-level suggestions should NOT have a line number. They apply to the entire f
    * @returns {Promise<Object>} Analysis results
    */
   async runCouncilAnalysis(reviewContext, councilConfig, options = {}) {
+    return withFileVersions(this.db, reviewContext, () => this._runCouncilAnalysis(reviewContext, councilConfig, options));
+  }
+
+  /** @private */
+  async _runCouncilAnalysis(reviewContext, councilConfig, options) {
     const { reviewId, worktreePath, prMetadata, changedFiles, instructions } = reviewContext;
     const { analysisId, progressCallback, excludePrevious, serverPort, githubClient } = options;
     const runId = options.runId || uuidv4();

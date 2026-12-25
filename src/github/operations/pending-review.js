@@ -65,16 +65,15 @@ async function getPendingReviewForUser(octokit, features, owner, repo, prNumber)
  *   REQUIRED when `features.pending_review_check === "rest"` because the
  *   REST endpoint identifies a review by (owner, repo, pull_number,
  *   review_id) rather than by node id. Optional for the GraphQL path.
- * @param {Object} [options] - { strict?: boolean }, propagate non-not-found failures
- * @returns {Promise<Object|null>}
+ * @returns {Promise<Object|null>} null only when the host says there is no such review
  */
-async function getReviewById(octokit, features, nodeId, prContext, options) {
+async function getReviewById(octokit, features, nodeId, prContext) {
   const mode = selectFeature(features);
   if (mode === 'graphql') {
-    return graphqlImpl.getReviewById(octokit, nodeId, options);
+    return graphqlImpl.getReviewById(octokit, nodeId);
   }
   if (mode === 'rest') {
-    return restImpl.getReviewById(octokit, nodeId, prContext, options);
+    return restImpl.getReviewById(octokit, nodeId, prContext);
   }
   if (mode === 'host') {
     throw new Error('Host implementation for pending_review_check not yet available (Phase 5)');

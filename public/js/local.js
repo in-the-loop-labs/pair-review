@@ -508,9 +508,8 @@ class LocalManager {
       }
     };
 
-    // Note: initSplitButton is NOT patched - it will use the standard SplitButton
-    // which automatically detects local mode via window.PAIR_REVIEW_LOCAL_MODE
-    // and hides the Submit Review option accordingly.
+    // Note: initSplitButton is NOT patched - it offers Submit Review while a PR
+    // is linked (manager.linkedPR).
 
     // Note: openPreviewModal is NOT patched - PreviewModal now automatically
     // detects local mode and uses the correct API endpoint.
@@ -538,8 +537,7 @@ class LocalManager {
       await self.loadLocalDiff();
 
       // Re-anchor comments and suggestions on the fresh diff, through the
-      // helper every whole-diff re-render shares (external comments are a
-      // no-op in local mode).
+      // helper every whole-diff re-render shares.
       await manager._rerenderAllOverlays({ analysisRunId: manager.selectedRunId });
     };
 
@@ -593,6 +591,7 @@ class LocalManager {
             manager.currentBaseOverride = null;
           }
           await self.loadLocalDiff();
+          await manager._rerenderAllOverlays({ analysisRunId: manager.selectedRunId });
         });
       }
     };
@@ -948,6 +947,9 @@ class LocalManager {
       manager.diffOptionsDropdown.branchAvailable = result.branchAvailable;
     }
 
+    // The branch or its PR may have changed too
+    this.prPill?.lookUp();
+
     // Clear stale state after successful refresh
     manager._hideStaleBadge();
     manager._stalenessPromise = null;
@@ -1111,6 +1113,14 @@ class LocalManager {
       // Update header with local info
       this.updateLocalHeader(reviewData);
 
+      const prInfo = document.getElementById('local-pr-info');
+      if (prInfo && window.LocalPRPill) {
+        this.prPill = new window.LocalPRPill(prInfo, this.reviewId, (answer) => this._applyPR(answer));
+        manager.refreshLinkedPR = () => this.prPill.lookUp();
+        this.prPill.showStored(reviewData.associatedPR);
+        this.prPill.lookUp();
+      }
+
       // Apply per-repo header link customisation (Phase 7: alt-host support).
       // Only render the external link when the local review is associated
       // with a `repos` entry — i.e. the stored repository looks like
@@ -1144,6 +1154,7 @@ class LocalManager {
       if (window.AIPanel && !window.aiPanel) {
         window.aiPanel = new window.AIPanel();
       }
+      this._showExternalControls();
 
       // Set local context for AI Panel and Panel Group (restores per-review state from localStorage)
       if (window.aiPanel?.setPR) {
@@ -1176,6 +1187,10 @@ class LocalManager {
         await manager.loadAISuggestions();
       }
 
+      // The PR's comments: what is stored now, and what GitHub has when it answers
+      this._ready = true;
+      this._loadPRComments();
+
       // Check for running analysis
       await manager.checkRunningAnalysis();
 
@@ -1196,6 +1211,62 @@ class LocalManager {
   }
 
 
+  /** The PR of this review, as the header knows it: its comments follow. */
+  async _applyPR({ associatedPR, stored = false }) {
+    const manager = window.prManager;
+    const before = manager.linkedPR;
+    manager.linkedPR = associatedPR;
+    this._lookedUp = !stored;
+    this._showExternalControls();
+    manager.splitButton?.setSubmitAvailable(Boolean(associatedPR));
+    manager.reviewModal?.followLinkedPR();
+    const same = before && associatedPR && before.number === associatedPR.number
+      && before.repository === associatedPR.repository && before.url === associatedPR.url;
+    if (!same) this._showDraft(null);
+    if (associatedPR && !stored) this._syncDraft();
+    if (before && !same) await window.externalCommentManager?.reset();
+    // Before the first diff is there, loadLocalReview does this.
+    if (this._ready) await this._loadPRComments();
+  }
+
+  /** Show the user's draft on the PR. An answer still under way is about an older state. */
+  _showDraft(pendingDraft) {
+    const manager = window.prManager;
+    manager.draftGeneration = (manager.draftGeneration || 0) + 1;
+    if (!manager.currentPR) return;
+    manager.currentPR.pendingDraft = pendingDraft;
+    manager.updatePendingDraftIndicator(pendingDraft);
+    manager.reviewModal?.updatePendingDraftNotice();
+  }
+
+  /** Ask GitHub for the user's draft on the PR. When it cannot be asked, what is shown stays. */
+  async _syncDraft() {
+    const manager = window.prManager;
+    const generation = manager.draftGeneration = (manager.draftGeneration || 0) + 1;
+    try {
+      const response = await fetch(`/api/local/${this.reviewId}/sync-draft`, { method: 'POST' });
+      const { pendingDraft, syncSucceeded } = await response.json();
+      if (response.ok && syncSucceeded && generation === manager.draftGeneration) this._showDraft(pendingDraft);
+    } catch (error) {
+      console.warn('Could not look for a draft review:', error.message);
+    }
+  }
+
+  /** Show the stored comments; ask GitHub for new ones once the PR itself was looked up. */
+  async _loadPRComments() {
+    const manager = window.prManager;
+    if (!manager._hasExternalComments() || !window.externalCommentManager) return;
+    window.externalCommentManager.reviewId = manager.currentPR.id;
+    if (this._lookedUp) await manager._loadExternalComments();
+    else await window.externalCommentManager.loadAndRender();
+  }
+
+  _showExternalControls() {
+    const visible = window.prManager._hasExternalComments();
+    window.aiPanel?.setExternalSegmentVisible?.(visible);
+    document.getElementById('refresh-external-comments-btn-panel')?.toggleAttribute('hidden', !visible);
+  }
+
   /**
    * Initialize inline name editing for the review title in the header
    */
@@ -1205,6 +1276,7 @@ class LocalManager {
     nameEl.dataset.listenerAttached = 'true';
 
     const reviewId = this.reviewId;
+    const localData = this.localData;
 
     nameEl.addEventListener('click', () => {
       if (nameEl.querySelector('input')) return; // already editing
@@ -1234,6 +1306,8 @@ class LocalManager {
             body: JSON.stringify({ name: newName })
           });
           if (!response.ok) throw new Error('Save failed');
+          // A scope change draws the header from here again.
+          if (localData) localData.name = newName;
           nameEl.dataset.currentName = newName || '';
           nameEl.textContent = newName || 'Untitled';
           nameEl.classList.toggle('unnamed', !newName);
@@ -1488,6 +1562,8 @@ class LocalManager {
       }
 
       const data = await response.json();
+      // An approval names the commit it is about (ReviewModal.postReview).
+      manager.shownHeadSha = data.head_sha;
       const diffContent = data.diff || '';
       const stats = data.stats || {};
       const generatedFiles = new Set(data.generated_files || []);
@@ -1500,6 +1576,7 @@ class LocalManager {
         if (diffContainer) {
           // Whatever was rendered before is not this diff's.
           manager._clearDiffItems();
+          manager.filePatches = new Map();
           const reviewData = this.localData;
           const branchInfo = reviewData?.branchInfo;
           const LS = window.LocalScope;

@@ -934,7 +934,7 @@ In PR mode, editing a comment you've already posted marks it **Edited since post
 
 If pair-review cannot confidently identify the original GitHub comment, or GitHub rejects an update, it reports the failure and leaves your local edit intact. It never creates a replacement comment. Dismissing a posted comment is local-only; it does not delete it on GitHub.
 
-**Review history** lists submitted reviews newest first, with their state, date, comment/edit counts and summary preview. Open a review to read its full summary, comments as originally sent, and subsequent edits, with links back to GitHub and the diff. Use Back (or Escape) to return to the list; Escape from the list closes history. Legacy backfilled entries are approximate. Publication actions and history are not shown in local mode.
+**Review history** lists submitted reviews newest first, with their state, date, comment/edit counts and summary preview. Open a review to read its full summary, comments as originally sent, and subsequent edits, with links back to GitHub and the diff. Use Back (or Escape) to return to the list; Escape from the list closes history. Legacy backfilled entries are approximate. In local mode there is no review history, and an edited posted comment is marked **Edited locally, not updated on GitHub**: it cannot be updated from there.
 
 ### GitHub Review Comments
 
@@ -948,7 +948,7 @@ Sync runs automatically when the PR page loads (non-blocking) and on demand via 
 - **Inline (line-anchored) comments only.** The PR conversation tab (general issue comments) is not included.
 - **Outdated comments are kept.** If later commits removed the anchor line, the comment renders at its original location with an "outdated" badge so historical context isn't lost.
 - **No dedup of your own comments yet.** If you submitted a review from pair-review and later replied via the GitHub web UI, those replies may appear in the list under your GitHub username. Deduplication of pair-review-originated comments is on the roadmap.
-- **GitHub only, PR mode only.** The fetcher is built on an adapter pattern in `src/external/` so additional sources (GitLab, Linear, etc.) can be added later, but GitHub is the only supported source today. Local mode reviews don't fetch external comments.
+- **GitHub only.** The fetcher is built on an adapter pattern in `src/external/` so additional sources (GitLab, Linear, etc.) can be added later, but GitHub is the only supported source today. A local review shows the comments of the PR linked to it (see [Local Mode](#local-mode)).
 
 ### Comment Format
 
@@ -1027,6 +1027,22 @@ Perfect for:
 - Iterating with a coding agent on local changes
 - Reviewing only the unstaged files that are still changing
 - Staging the files you've already reviewed and viewing the next round of changes
+
+If a GitHub token is configured and the branch has an open PR, the header links to it. When several PRs are
+open for the branch, choose one from the menu there; it also links a PR by number or URL, or unlinks it.
+The PR must be in the repository that the checkout's `origin` remote points to. If it was opened from a fork, it is
+not found by itself: link it by number. In a checkout of your fork, a PR in the upstream repository cannot be linked.
+
+With [`external_comments`](#configuration) on, the PR's review comments appear in the local review, read-only. A comment
+is shown on its line only if the diff shows the version of the file it was written on; otherwise it is at the top of the
+file, with a note. The header also says how many commits the checkout is ahead of or behind the PR.
+
+While a PR is linked, **Submit Review** sends the local review to it, and the toolbar shows the draft review you have there.
+The checkout must be on the PR's latest commit: push or pull first. A comment keeps its line only if the PR has
+the version of the file it was written on; that is not known for comments from before this was
+recorded, and for suggestions on files that changed during the analysis or are not among the review's changed files, or
+from an external analysis tool run on its own. pair-review asks before it posts any other comment on the file, with its line
+number in the text; comments on deleted lines are always posted that way. Comments on files the PR does not change are refused.
 
 ## Claude Code Plugins
 

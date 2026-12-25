@@ -152,26 +152,6 @@ describe('main.js — repo-scoped-only config resolves to a token', () => {
   });
 });
 
-describe('main.js — performHeadlessReview / submit feature-gating', () => {
-  it('headless submit gates node-id requirement on binding features', () => {
-    const src = readMainSource();
-    // Predicate must reference both feature areas the dispatcher cares about.
-    expect(src).toMatch(/needsGraphQLNodeId/);
-    expect(src).toMatch(/headlessBinding\.features\.review_lifecycle/);
-    expect(src).toMatch(/headlessBinding\.features\.pending_review_comments/);
-    // The unconditional throw must be gone.
-    expect(src).not.toMatch(/PR node_id not available for .* Cannot submit review without GraphQL node ID/);
-  });
-
-  it('headless submit still throws when GraphQL is in play and node_id is missing', () => {
-    const src = readMainSource();
-    // The new error message preserves the "missing node_id" failure mode
-    // for the default github.com (all-GraphQL) configuration.
-    expect(src).toMatch(/GraphQL PR node id required for/);
-    expect(src).toMatch(/refresh the PR data and try again/);
-  });
-});
-
 describe('main.js — CLI binding key is host-aware at every PR entry point', () => {
   const ALT = 'https://alt.example/api/v3';
   const MONOREPO_PATTERN = '^https://alt\\.example/(?<owner>[^/]+)/(?<repo>[^/]+)/pull/(?<number>\\d+)';

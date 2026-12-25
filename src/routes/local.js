@@ -9,7 +9,9 @@
  * - Get AI suggestions
  * - User comment CRUD operations
  *
- * Note: No submit-review endpoint - GitHub submission is disabled in local mode.
+ * - Find, choose or unlink the GitHub PR of the branch
+ *
+ * A review is submitted to the GitHub PR linked to it (src/providers/local-pr-submit.js).
  */
 
 const express = require('express');
@@ -39,6 +41,9 @@ const { getDefaultBranch, tryGraphiteState } = require('../git/base-branch');
 const { CommentRepository } = require('../database');
 const { runExecutableAnalysis, getChangedFiles } = require('./executable-analysis');
 const { rejectUrlLikeLocalReviewPath } = require('../utils/local-path-input');
+const { lookUpLocalPR, chooseLocalPR, unlinkLocalPR, storedLocalPR } = require('../providers/local-pr');
+const { submitLocalReview, syncLocalDraft } = require('../providers/local-pr-submit');
+const { SubmitReviewError, SUBMIT_EVENTS } = require('../providers/review-submit');
 const reviewsRouter = require('./reviews');
 const summaryGenerator = require('../ai/summary-generator');
 const tourGenerator = require('../ai/tour-generator');
@@ -688,6 +693,9 @@ router.get('/api/local/:reviewId', async (req, res) => {
       }
     }
 
+    // Only what is stored; the page then asks POST .../associated-pr/lookup.
+    const associatedPR = await storedLocalPR({ db, review, branch: branchName });
+
     const metadataElapsed = Date.now() - tEndpoint;
     if (metadataElapsed > 200) {
       logger.debug(`[perf] metadata#${reviewId} took ${metadataElapsed}ms (threshold: 200ms)`);
@@ -710,6 +718,7 @@ router.get('/api/local/:reviewId', async (req, res) => {
       branchAvailable,
       stackData,
       shaAbbrevLength,
+      associatedPR,
       createdAt: review.created_at,
       updatedAt: review.updated_at
     });
@@ -808,6 +817,64 @@ router.get('/api/local/:reviewId', async (req, res) => {
     });
   }
 });
+
+/** The GitHub PR of a local review: all three answer with what the page shows now. */
+function associatedPRHandler(action, readParams = () => ({})) {
+  return async (req, res) => {
+    const reviewId = Number(req.params.reviewId);
+    if (!Number.isInteger(reviewId) || reviewId <= 0) return res.status(400).json({ error: 'Invalid review ID' });
+    const params = readParams(req.body || {});
+    if (params.error) return res.status(400).json(params);
+    try {
+      const db = req.app.get('db');
+      if (!await new ReviewRepository(db).getLocalReviewById(reviewId)) {
+        return res.status(404).json({ error: `Local review #${reviewId} not found` });
+      }
+      res.json(await action({ db, config: req.app.get('config') || {}, reviewId, ...params }));
+    } catch (error) {
+      logger.warn(`PR of local review ${reviewId}: ${error.message}`);
+      res.status([400, 404].includes(error.status) ? error.status : 502).json({ error: error.message, ...error.view });
+    }
+  };
+}
+
+router.post('/api/local/:reviewId/associated-pr/lookup',
+  associatedPRHandler(lookUpLocalPR, ({ reset }) => ({ reset: reset === true })));
+router.put('/api/local/:reviewId/associated-pr',
+  associatedPRHandler(chooseLocalPR, ({ number, url }) => {
+    if (typeof url === 'string' && url) return { url };
+    return Number.isInteger(number) && number > 0 ? { number } : { error: 'Give a PR number or URL' };
+  }));
+router.delete('/api/local/:reviewId/associated-pr', associatedPRHandler(unlinkLocalPR));
+
+/** Requests about the user's own review on the linked PR. */
+function linkedPRHandler(action) {
+  return async (req, res) => {
+    const reviewId = Number(req.params.reviewId);
+    if (!Number.isInteger(reviewId) || reviewId <= 0) return res.status(400).json({ error: 'Invalid review ID' });
+    try {
+      const db = req.app.get('db');
+      if (!await new ReviewRepository(db).getLocalReviewById(reviewId)) {
+        return res.status(404).json({ error: `Local review #${reviewId} not found` });
+      }
+      res.json(await action({ db, config: req.app.get('config') || {}, reviewId, _deps: req.app.get('localPRDeps') }, req));
+    } catch (error) {
+      logger.warn(`PR of local review ${reviewId}: ${error.message}`);
+      const known = error instanceof SubmitReviewError || [401, 403, 404, 409, 429].includes(error.status);
+      res.status(known ? error.status : 500).json({ error: error.message, code: error.code, comments: error.comments });
+    }
+  };
+}
+
+router.post('/api/local/:reviewId/sync-draft', linkedPRHandler(syncLocalDraft));
+router.post('/api/local/:reviewId/submit-review', linkedPRHandler((context, req) => {
+  const { event, body, pr, shownHead, allowFileLevel } = req.body || {};
+  if (!SUBMIT_EVENTS.includes(event)) {
+    throw new SubmitReviewError('Invalid review event. Must be APPROVE, REQUEST_CHANGES, COMMENT, or DRAFT');
+  }
+  return submitLocalReview({ ...context, event, body, pr, shownHead,
+    allowFileLevel: Array.isArray(allowFileLevel) ? allowFileLevel : [], sourceClientId: req.get('X-Client-Id') });
+}));
 
 /**
  * Update local review session name
@@ -991,6 +1058,8 @@ router.get('/api/local/:reviewId/diff', async (req, res) => {
     }
     res.json({
       diff: diffContent || '',
+      // The commit this diff was made on; the review's own can be newer.
+      head_sha: stats?.headSha || null,
       generated_files: generatedFiles,
       hunk_hashes_by_file: hunkHashesByFile,
       stats: {

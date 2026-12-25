@@ -184,13 +184,15 @@ async function getPendingReviewForUser(octokit, owner, repo, prNumber) {
  * `prContext.reviewId` (numeric) field is consulted first, then we fall
  * back to the `nodeId` argument when it is a numeric string.
  *
+ * Answers null only on a 404; a failed lookup throws, as in the GraphQL version.
+ *
  * @param {Object} octokit
  * @param {string|number} nodeId - GraphQL node id OR numeric review id
  * @param {Object} prContext - { owner, repo, prNumber, reviewId? }
- * @param {Object} [options] - { strict?: boolean }, propagate non-404 failures
- * @returns {Promise<Object|null>}
+ * @returns {Promise<Object|null>} Review data, or null on an authoritative 404
+ * @throws when the lookup could not be completed or could not be built
  */
-async function getReviewById(octokit, nodeId, prContext, { strict = false } = {}) {
+async function getReviewById(octokit, nodeId, prContext) {
   if (!prContext || !prContext.owner || !prContext.repo || !prContext.prNumber) {
     throw new Error(
       'REST getReviewById requires prContext={owner, repo, prNumber}. ' +
@@ -209,12 +211,13 @@ async function getReviewById(octokit, nodeId, prContext, { strict = false } = {}
     } else if (typeof nodeId === 'string' && /^\d+$/.test(nodeId)) {
       reviewId = Number(nodeId);
     } else {
-      // No usable numeric id — surface a clear error rather than calling
-      // the REST API with a GraphQL node id (which would 404).
-      const message = `REST getReviewById called with non-numeric id "${nodeId}" and no prContext.reviewId`;
-      logger.warn(message);
-      if (strict) throw new Error(message);
-      return null;
+      // No lookup is possible, which does not mean that the review is gone.
+      logger.warn(`REST getReviewById called with non-numeric id "${nodeId}" and no prContext.reviewId`);
+      throw new Error(
+        `REST getReviewById cannot build a review lookup for "${nodeId}": ` +
+        'the REST API identifies a review by its numeric id, and neither the ' +
+        'id argument nor prContext.reviewId supplied one.'
+      );
     }
   }
 
@@ -240,8 +243,7 @@ async function getReviewById(octokit, nodeId, prContext, { strict = false } = {}
       return null;
     }
     logger.warn(`Error fetching review ${reviewId} via REST: ${error.message}`);
-    if (strict) throw error;
-    return null;
+    throw error;
   }
 }
 

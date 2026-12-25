@@ -41,6 +41,11 @@ const ADD_REVIEW_WITH_BODY_MUTATION = `
   }
 `;
 
+/** The same mutation for a review of one commit, instead of the PR's latest. */
+const ofCommit = (mutation) => mutation
+  .replace('$prId: ID!', '$prId: ID!, $commit: GitObjectID!')
+  .replace('pullRequestId: $prId', 'pullRequestId: $prId\n      commitOID: $commit');
+
 const SUBMIT_REVIEW_MUTATION = `
   mutation SubmitReview($reviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
     submitPullRequestReview(input: {
@@ -77,10 +82,13 @@ const DELETE_REVIEW_MUTATION = `
  *
  * @param {Object} octokit
  * @param {string} prNodeId
+ * @param {string} [commitSha] - Review this commit
  * @returns {Promise<{id: string, databaseId: number|null}>}
  */
-async function addPullRequestReview(octokit, prNodeId) {
-  const result = await octokit.graphql(ADD_REVIEW_MUTATION, { prId: prNodeId });
+async function addPullRequestReview(octokit, prNodeId, commitSha) {
+  const result = commitSha
+    ? await octokit.graphql(ofCommit(ADD_REVIEW_MUTATION), { prId: prNodeId, commit: commitSha })
+    : await octokit.graphql(ADD_REVIEW_MUTATION, { prId: prNodeId });
   const review = result.addPullRequestReview.pullRequestReview;
   return {
     id: review.id,
@@ -95,12 +103,14 @@ async function addPullRequestReview(octokit, prNodeId) {
  * @param {Object} octokit
  * @param {string} prNodeId
  * @param {string|null} body
+ * @param {string} [commitSha] - Review this commit
  * @returns {Promise<{id: string, databaseId: number|null, url: string}>}
  */
-async function addPullRequestReviewWithBody(octokit, prNodeId, body) {
-  const result = await octokit.graphql(ADD_REVIEW_WITH_BODY_MUTATION, {
+async function addPullRequestReviewWithBody(octokit, prNodeId, body, commitSha) {
+  const result = await octokit.graphql(commitSha ? ofCommit(ADD_REVIEW_WITH_BODY_MUTATION) : ADD_REVIEW_WITH_BODY_MUTATION, {
     prId: prNodeId,
-    body: body || null
+    body: body || null,
+    ...(commitSha && { commit: commitSha })
   });
   const review = result.addPullRequestReview.pullRequestReview;
   return {

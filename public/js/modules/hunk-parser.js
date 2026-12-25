@@ -51,6 +51,17 @@ class HunkParser {
   }
 
   /**
+   * Git's ids of the two file versions a per-file patch compares.
+   * @param {string} patch - Per-file patch text
+   * @returns {{left: string, right: string}|null} Null when the patch names
+   *   none (a pure rename or mode change)
+   */
+  static blobIds(patch) {
+    const ids = (patch || '').split(/^@@/m, 1)[0].match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m);
+    return ids && { left: ids[1], right: ids[2] };
+  }
+
+  /**
    * Count added and deleted lines in a per-file patch.
    *
    * Counts only lines inside a hunk (a block from parseDiffIntoBlocks, within

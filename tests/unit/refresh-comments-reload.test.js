@@ -236,9 +236,8 @@ describe('Local mode: refreshDiff() reloads comments after diff refresh', () => 
     expect(applyBody).not.toContain('await manager.loadUserComments(');
     expect(applyBody).not.toContain('await manager.loadAISuggestions(');
 
-    // The three local re-render paths (whitespace, refresh, scope) call the
-    // helper; the base-branch change keeps main's behaviour and does not.
-    expect(localSource.match(/await manager\._rerenderAllOverlays\(\{ analysisRunId: manager\.selectedRunId \}\)/g)).toHaveLength(3);
+    // Every local re-render path calls it: whitespace, base branch, refresh, scope.
+    expect(localSource.match(/await manager\._rerenderAllOverlays\(\{ analysisRunId: manager\.selectedRunId \}\)/g)).toHaveLength(4);
 
     // Verify refreshDiff() calls _applyRefreshedDiff
     const refreshDiffMatch = localSource.match(

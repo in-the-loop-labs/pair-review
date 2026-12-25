@@ -103,11 +103,11 @@ describe('comment filter menu', () => {
     expect(menu().hidden).toBe(true);
   });
 
-  it('local mode has no "Show posted" option', () => {
+  it('local mode has the "Show posted" option too', () => {
     window.PAIR_REVIEW_LOCAL_MODE = true;
     makePanel();
     expect(option('showDismissed')).not.toBeNull();
-    expect(option('showPosted')).toBeNull();
+    expect(option('showPosted')).not.toBeNull();
   });
 
   it('persists "Show dismissed" per review and dispatches one change event', () => {
@@ -179,7 +179,7 @@ describe('comment filter menu', () => {
     expect(funnel().classList.contains('has-active-filter')).toBe(true);
   });
 
-  it('the dot ignores the posted setting in local mode', () => {
+  it('the browser-wide posted setting is no filter of this review, in local mode too', () => {
     window.PAIR_REVIEW_LOCAL_MODE = true;
     PostedComment.setHidePostedEnabled(true);
     const panel = makePanel();

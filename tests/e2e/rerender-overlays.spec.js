@@ -9,8 +9,7 @@
  * card is there once, on its line. The same for what else is drawn on the
  * diff: external review threads (PR mode) and hunk summaries, including a
  * file whose hunks no longer line up with the hashes its summaries are keyed
- * by. The Local base-branch change is the one re-render that does not put
- * cards back on main; it is characterized as it is.
+ * by. The Local base-branch change does the same.
  *
  * The diff endpoints are routed (the default fixture, with and without
  * `?w=1`): Local mode regenerates its diff with git on these paths and the
@@ -29,7 +28,7 @@ import { allCorpora, routeDiff, hunkHashes, prDiffResponse, localDiffResponse } 
 import {
   fileWrapper, filesInPane, inlineComment, inlineSuggestion, lineCards, fileSelector, rowCount,
   waitForContentUpgrade, waitForDiffSettled, waitForHighlightedDisplay, upgradeAwaitingDisplay, holdWorkerResults, isLineVisible,
-  assertNoOrphanHosts, BASE_CHANGE_KEEPS_CARDS
+  assertNoOrphanHosts
 } from './diff-dom.js';
 
 const { default: DEFAULT } = allCorpora();
@@ -273,15 +272,6 @@ test.describe('Re-rendering the whole diff: Local base-branch change', () => {
     // The counts come from data and never dropped.
     await expect(page.locator('.segment-btn[data-segment="comments"] .segment-count')).toHaveText(/^\(?2\)?$/);
 
-    if (!BASE_CHANGE_KEEPS_CARDS) {
-      // Characterization of main: this path renders the new diff and does not
-      // put anything back on it. The cards return with the next reload.
-      await waitForContentUpgrade(page, UTILS);
-      await expect(inlineComment(page, line)).toHaveCount(0);
-      await expect(inlineSuggestion(page, suggestion)).toHaveCount(0);
-      await expect(fileCard).toHaveCount(0);
-      await page.evaluate(() => Promise.all([window.prManager.loadUserComments(), window.prManager.loadAISuggestions()]));
-    }
     await expect(inlineComment(page, line)).toHaveCount(1);
     await expect(inlineComment(page, line)).toBeVisible();
     await expect(inlineComment(page, line)).toHaveAttribute('data-line-start', '6');
@@ -299,7 +289,7 @@ test.describe('Re-rendering the whole diff: Local base-branch change', () => {
 });
 
 // ---------------------------------------------------------------------------
-// External review threads (PR mode only: Local mode has no external source)
+// External review threads (PR mode; Local mode: local-pr-comments.spec.js)
 // ---------------------------------------------------------------------------
 
 test.describe('Re-rendering the whole diff: external threads (PR mode)', () => {

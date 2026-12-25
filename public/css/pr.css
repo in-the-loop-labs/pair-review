@@ -4452,6 +4452,12 @@ div.external-comment-row {
   letter-spacing: 0.04em;
 }
 
+.external-comment-anchor-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #57606a);
+}
+
 [data-theme="dark"] .external-comment {
   background: var(--ec-subtle);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
@@ -5319,6 +5325,11 @@ a.posted-comment-icon:focus-visible {
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-right: 8px;
+}
+
+/* A question asked from another dialog (z-index 10000) is above it */
+.confirm-dialog-overlay {
+  z-index: 10001;
 }
 
 /* Error message styles in modal */
@@ -8865,6 +8876,10 @@ body.resizing * {
   color: var(--color-text-secondary);
   cursor: pointer;
   transition: var(--transition-ui-fast);
+}
+
+.findings-nav-btn[hidden] {
+  display: none;
 }
 
 .findings-nav-btn:hover:not(:disabled) {

@@ -32,6 +32,26 @@ async function runWithFakeRetryDelay(promiseFactory) {
 }
 
 describe('GitHubClient', () => {
+  it.each([['createReviewGraphQL', ['COMMENT']], ['createDraftReviewGraphQL', []]])('%s names the commit only when it is given one', async (method, event) => {
+    const client = new GitHubClient('test-token');
+    client.octokit.graphql = vi.fn(async (mutation) => {
+      const review = { pullRequestReview: { id: 'r1', databaseId: 1, url: 'https://github.com/o/r/pull/1#r1', state: 'PENDING' } };
+      return { addPullRequestReview: review, submitPullRequestReview: review, mutation };
+    });
+    const create = (context) => client[method]('PR_node', ...event, 'body', [], null, { owner: 'o', repo: 'r', prNumber: 1, ...context });
+    await create({ commitSha: 'c'.repeat(40) });
+    const [pinned, variables] = client.octokit.graphql.mock.calls[0];
+    expect(pinned).toContain('$commit: GitObjectID!');
+    expect(pinned).toContain('commitOID: $commit');
+    expect(variables).toMatchObject({ prId: 'PR_node', commit: 'c'.repeat(40) });
+
+    client.octokit.graphql.mockClear();
+    await create({ headSha: 'c'.repeat(40) });
+    const [plain, plainVariables] = client.octokit.graphql.mock.calls[0];
+    expect(plain).not.toContain('commit');
+    expect(plainVariables).not.toHaveProperty('commit');
+  });
+
   describe('createReviewGraphQL', () => {
     it('should format file-level comments with subjectType: FILE', async () => {
       const client = new GitHubClient('test-token');
@@ -1538,16 +1558,19 @@ describe('GitHubClient', () => {
       expect(result).toBeNull();
     });
 
-    it('should return null when node has no id (invalid response)', async () => {
+    it('should reject when the node is not a pull request review', async () => {
+      // `node` present, inline fragment matched nothing: the id names some
+      // OTHER object. Not a not-found — and `reconcileStalePendingRecords`
+      // writes `dismissed` on a null, so guessing here throws away a live
+      // draft.
       const client = new GitHubClient('test-token');
       const mockGraphql = vi.fn().mockResolvedValue({
         node: { state: 'PENDING' }  // Missing id
       });
       client.octokit.graphql = mockGraphql;
 
-      const result = await client.getReviewById('PRR_invalid');
-
-      expect(result).toBeNull();
+      await expect(client.getReviewById('PRR_invalid'))
+        .rejects.toThrow(/not a pull request review/);
     });
 
     it('should return null on NOT_FOUND GraphQL error', async () => {
@@ -1562,15 +1585,46 @@ describe('GitHubClient', () => {
       expect(result).toBeNull();
     });
 
-    it('should return null on other errors (fail gracefully)', async () => {
+    it('should reject on a transient failure instead of answering not-found', async () => {
+      // The whole point of the null contract: `null` means "GitHub says this
+      // review does not exist". A network blip answering null let
+      // `reconcileStalePendingRecords` durably record a SUBMITTED review as
+      // dismissed, and made the provider's protective catch unreachable.
       const client = new GitHubClient('test-token');
       const networkError = new Error('Network timeout');
       const mockGraphql = vi.fn().mockRejectedValue(networkError);
       client.octokit.graphql = mockGraphql;
 
-      const result = await client.getReviewById('PRR_network_error');
+      await expect(client.getReviewById('PRR_network_error'))
+        .rejects.toThrow('Network timeout');
+    });
 
-      expect(result).toBeNull();
+    it('should reject on a rate limit', async () => {
+      const client = new GitHubClient('test-token');
+      const rateLimit = new Error('API rate limit exceeded');
+      rateLimit.status = 403;
+      client.octokit.graphql = vi.fn().mockRejectedValue(rateLimit);
+
+      await expect(client.getReviewById('PRR_ratelimited'))
+        .rejects.toThrow('API rate limit exceeded');
+    });
+
+    it('should reject on a 5xx', async () => {
+      const client = new GitHubClient('test-token');
+      const serverError = new Error('502 Bad Gateway');
+      serverError.status = 502;
+      client.octokit.graphql = vi.fn().mockRejectedValue(serverError);
+
+      await expect(client.getReviewById('PRR_bad_gateway'))
+        .rejects.toThrow('502 Bad Gateway');
+    });
+
+    it('should return null when GitHub resolves the node to nothing', async () => {
+      // The other authoritative not-found, alongside the NOT_FOUND error.
+      const client = new GitHubClient('test-token');
+      client.octokit.graphql = vi.fn().mockResolvedValue({ node: null });
+
+      expect(await client.getReviewById('PRR_gone')).toBeNull();
     });
 
     it('should return PENDING state for draft reviews', async () => {

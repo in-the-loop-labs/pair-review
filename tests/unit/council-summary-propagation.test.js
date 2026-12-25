@@ -115,12 +115,12 @@ describe('Council analysis summary propagation', () => {
     it('should NOT contain COUNCIL_CONSOLIDATION_THRESHOLD check', () => {
       // The threshold guard was removed so consolidation always runs for multi-voice councils.
       // This verifies the code change at the source level.
-      const src = Analyzer.prototype.runCouncilAnalysis.toString();
+      const src = Analyzer.prototype._runCouncilAnalysis.toString();
       expect(src).not.toContain('COUNCIL_CONSOLIDATION_THRESHOLD');
     });
 
     it('should still contain single-voice shortcut', () => {
-      const src = Analyzer.prototype.runCouncilAnalysis.toString();
+      const src = Analyzer.prototype._runCouncilAnalysis.toString();
       expect(src).toContain('voiceSuccessCount === 1');
     });
   });

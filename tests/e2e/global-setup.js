@@ -247,7 +247,7 @@ function insertTestData() {
     VALUES (2, ?, ?, ?)
   `).run(
     mockWorktreeResponses.generateUnifiedDiff,
-    JSON.stringify({ files_changed: 1, additions: 25, deletions: 10 }),
+    JSON.stringify({ headSha: 'e2e-head', files_changed: 1, additions: 25, deletions: 10 }),
     now
   );
 }

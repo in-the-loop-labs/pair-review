@@ -36,6 +36,17 @@ describe('posted comment updates never recreate', () => {
     assertNoCreate();
   });
 
+  it('records the edit when a draft sync folds the review row during the request', async () => {
+    const reviews = new GitHubReviewRepository(db);
+    db.prepare('UPDATE github_reviews SET github_review_id = NULL').run();
+    const newer = await reviews.create(reviewId, { state: 'submitted', github_review_id: '42' });
+    client.updateReviewComment.mockImplementation(async () => {
+      await reviews.upsertFromGitHub(reviewId, { state: 'submitted', github_review_id: '42', github_node_id: 'R' });
+    });
+    expect((await update()).publication.changed).toBe(false);
+    expect((await postings.listByComment(commentId)).map(p => [p.kind, p.github_review_row_id])).toEqual([['post', newer.id], ['update', newer.id]]);
+  });
+
   it('passes a known numeric-only id to the adapter and records its resolved node id', async () => {
     db.prepare('UPDATE comment_postings SET github_comment_node_id = NULL').run();
     client.updateReviewComment.mockResolvedValue({ github_comment_id: '123', github_comment_node_id: 'RESOLVED' });
@@ -265,13 +276,11 @@ describe('posted comment updates never recreate', () => {
     assertNoCreate();
   });
 
-  it('groups duplicate legacy submissions and includes edits and current dismissed lifecycle', async () => {
-    const duplicate = await new GitHubReviewRepository(db).create(reviewId, { state: 'submitted', github_node_id: 'R', github_review_id: '42' });
+  it('lists a submission with its edits and the current dismissed lifecycle', async () => {
     await update();
     db.prepare("UPDATE comments SET status = 'inactive' WHERE id = ?").run(commentId);
     const result = await listSubmissions(db, reviewId);
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe(duplicate.id);
     expect(result[0].postings.map(p => p.kind)).toEqual(['post', 'update']);
     expect(result[0].postings.every(p => p.comment_status === 'inactive')).toBe(true);
   });

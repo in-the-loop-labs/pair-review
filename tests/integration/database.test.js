@@ -4223,3 +4223,136 @@ describe('Migration 59 - holder process on worktree_pool', () => {
     });
   });
 });
+
+// ============================================================================
+// Migration 60 and upsertFromGitHub: one github_reviews row per GitHub review
+// ============================================================================
+
+describe('one github_reviews row per GitHub review', () => {
+  const { GitHubReviewRepository } = database;
+  let db, reviewId;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    reviewId = (await run(db, "INSERT INTO reviews (pr_number, repository, review_type) VALUES (1, 'o/r', 'pr')")).lastID;
+    await run(db, "INSERT INTO comments (id, review_id, source, body) VALUES (1, ?, 'user', 'c')", [reviewId]);
+  });
+  afterEach(() => closeTestDatabase(db));
+
+  /** Insert rows [node id, numeric id, state], each with a posting; row n gets id n. */
+  function insert(...rows) {
+    for (const [node, number, state = 'pending', body = null] of rows) {
+      const { lastInsertRowid } = db.prepare(`INSERT INTO github_reviews (review_id, github_node_id, github_review_id, state, body)
+        VALUES (?, ?, ?, ?, ?)`).run(reviewId, node, number, state, body);
+      db.prepare("INSERT INTO comment_postings (comment_id, github_review_row_id, body) VALUES (1, ?, 'c')").run(lastInsertRowid);
+    }
+  }
+  const stored = () => db.prepare('SELECT id, github_node_id AS node, github_review_id AS number, state, body FROM github_reviews ORDER BY id').all();
+  const links = () => db.prepare('SELECT github_review_row_id AS row FROM comment_postings ORDER BY id').all().map(p => p.row);
+
+  describe('migration 60', () => {
+    const { MIGRATIONS } = database;
+    beforeEach(() => db.exec('DROP INDEX idx_github_reviews_node_unique; DROP INDEX idx_github_reviews_id_unique'));
+
+    it('folds duplicates into the newest row, with their postings', () => {
+      insert(['A', '7', 'pending', 'old'], ['A', '7', 'pending', 'newer'], ['B', '8'], ['A', '7', 'pending']);
+      MIGRATIONS[60](db);
+      expect(stored()).toEqual([
+        { id: 3, node: 'B', number: '8', state: 'pending', body: null },
+        { id: 4, node: 'A', number: '7', state: 'pending', body: 'newer' }
+      ]);
+      expect(links()).toEqual([4, 4, 3, 4]);
+    });
+
+    it('folds rows that share only one id each, and keeps a submitted review submitted', () => {
+      insert(['A', '7', 'submitted'], ['A', null], [null, '7']);
+      MIGRATIONS[60](db);
+      expect(stored()).toEqual([{ id: 3, node: 'A', number: '7', state: 'submitted', body: null }]);
+      expect(links()).toEqual([3, 3, 3]);
+    });
+
+    it('does not take a missing id stored as text for an id', () => {
+      insert(['A', '7', 'submitted'], ['A', 'null'], ['B', 'undefined'], ['C', 'undefined']);
+      MIGRATIONS[60](db);
+      expect(stored().map(r => [r.node, r.number, r.state])).toEqual([
+        ['A', '7', 'submitted'], ['B', null, 'pending'], ['C', null, 'pending']
+      ]);
+    });
+
+    it('keeps the outcome that was recorded last', () => {
+      insert(['A', '7', 'dismissed'], ['A', '7', 'pending'], ['B', '8', 'submitted'], ['B', '8', 'dismissed']);
+      MIGRATIONS[60](db);
+      expect(stored().map(r => r.state)).toEqual(['pending', 'dismissed']);
+    });
+
+    it.each([
+      ['old draft text', 'pending', 'old draft'], ['an empty draft', 'pending', ''],
+      ['a row that a later sync marked submitted', 'submitted', 'old draft'], ['a dismissed row', 'dismissed', '']
+    ])('keeps the summary a review was submitted with: %s', (_name, state, body) => {
+      insert(['A', '7', 'submitted', 'final'], ['A', '7', state, body]);
+      db.exec("UPDATE github_reviews SET event = 'APPROVE', submitted_at = '2026-01-02' WHERE id = 1");
+      MIGRATIONS[60](db);
+      expect(db.prepare('SELECT id, state, body, event, submitted_at FROM github_reviews').all()).toEqual([
+        { id: 2, state: state === 'dismissed' ? 'dismissed' : 'submitted', body: 'final', event: 'APPROVE', submitted_at: '2026-01-02' }
+      ]);
+    });
+
+    it('prefers a real node id to a number stored in its place', () => {
+      insert(['A', '7'], ['7', '7']);
+      MIGRATIONS[60](db);
+      expect(stored().map(r => [r.node, r.number])).toEqual([['A', '7']]);
+    });
+
+    it('changes nothing when it fails half way, and can run again', () => {
+      insert(['A', '7'], ['A', '7']);
+      const before = stored();
+      db.exec("CREATE TRIGGER fail BEFORE DELETE ON github_reviews BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+      expect(() => MIGRATIONS[60](db)).toThrow('disk full');
+      expect([stored(), links()]).toEqual([before, [1, 2]]);
+      db.exec('DROP TRIGGER fail');
+      MIGRATIONS[60](db);
+      MIGRATIONS[60](db);
+      expect(stored()).toHaveLength(1);
+      expect(() => insert(['A', null])).toThrow(/UNIQUE/);
+      expect(() => insert([null, '7'])).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe('upsertFromGitHub', () => {
+    let repo;
+    beforeEach(() => { repo = new GitHubReviewRepository(db); });
+
+    it('creates a row, then updates it when the draft is submitted', async () => {
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'A', github_review_id: '7', state: 'pending', github_url: 'https://x.test/7' });
+      const row = await repo.upsertFromGitHub(reviewId, { github_node_id: 'A', github_review_id: '7', state: 'submitted', event: 'APPROVE', github_url: null });
+      expect(row).toMatchObject({ id: 1, state: 'submitted', event: 'APPROVE', github_url: 'https://x.test/7' });
+      expect(stored()).toHaveLength(1);
+    });
+
+    it('folds two rows that turn out to be one review, also inside a transaction', async () => {
+      insert(['A', null], [null, '7']);
+      await run(db, 'BEGIN TRANSACTION');
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'A', github_review_id: '7', state: 'submitted' });
+      await run(db, 'ROLLBACK');
+      expect(stored()).toHaveLength(2);
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'A', github_review_id: '7', state: 'submitted' });
+      expect(stored()).toEqual([{ id: 2, node: 'A', number: '7', state: 'submitted', body: null }]);
+      expect(links()).toEqual([2, 2]);
+    });
+
+    it('keeps a known node id, and stores a missing id as NULL', async () => {
+      insert(['A', '7']);
+      await repo.upsertFromGitHub(reviewId, { github_node_id: '7', github_review_id: '7', state: 'pending' });
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'B', github_review_id: String(undefined), state: 'pending' });
+      insert(['8', '8']);
+      await repo.upsertFromGitHub(reviewId, { github_node_id: 'C', github_review_id: '8', state: 'pending' });
+      expect(stored().map(r => [r.node, r.number])).toEqual([['A', '7'], ['B', null], ['C', '8']]);
+    });
+
+    it('does not turn a submitted review back into a draft', async () => {
+      insert(['A', '7', 'submitted', 'final']);
+      const row = await repo.upsertFromGitHub(reviewId, { github_node_id: 'A', github_review_id: '7', state: 'pending', body: 'draft' });
+      expect(row).toMatchObject({ state: 'submitted', body: 'final' });
+    });
+  });
+});

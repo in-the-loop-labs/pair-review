@@ -1,5 +1,5 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
-const { query, queryOne, run, withTransaction, CommentRepository, CommentPostingRepository } = require('../database');
+const { query, queryOne, run, CommentRepository, CommentPostingRepository } = require('../database');
 const { postedCommentBody } = require('../utils/diff-annotator');
 
 /** Exact wire identity, never a fuzzy body/line search. Replies cannot match roots. */
@@ -84,33 +84,29 @@ async function updatePostedComment(db, { commentId, githubClient, owner, repo, p
   const ids = { id: result?.github_comment_id || ref.github_comment_id,
     node: result?.github_comment_node_id || ref.github_comment_node_id,
     url: result?.github_comment_url || recovered?.url || posting.github_comment_url };
-  await withTransaction(db, async () => {
-    await run(db, `UPDATE comment_postings SET github_comment_id = ?, github_comment_node_id = ?,
-      github_comment_url = COALESCE(?, github_comment_url) WHERE comment_id = ?`,
-    [ids.id, ids.node, ids.url, commentId]);
-    await new CommentPostingRepository(db).insertMany([{ ...posting, id: undefined,
+  db.transaction(() => {
+    db.prepare(`UPDATE comment_postings SET github_comment_id = ?, github_comment_node_id = ?,
+      github_comment_url = COALESCE(?, github_comment_url) WHERE comment_id = ?`)
+      .run(ids.id, ids.node, ids.url, commentId);
+    // The review row may have been folded into another one during the request.
+    const { row } = db.prepare('SELECT github_review_row_id AS row FROM comment_postings WHERE id = ?').get(posting.id);
+    new CommentPostingRepository(db).insertManySync([{ ...posting, id: undefined, github_review_row_id: row,
       github_comment_id: ids.id, github_comment_node_id: ids.node,
       github_comment_url: ids.url,
       comment_body: comment.body, body: sent.body, kind: 'update',
       posted_at: new Date().toISOString() }]);
-  });
+  }).immediate();
   afterCommit(comment.review_id);
   return comments.getComment(commentId, 'user');
 }
 
-/** Group old duplicate review identities while retaining every posting and lifecycle. */
+/** The reviews on the host, newest first, each with its postings. */
 async function listSubmissions(db, reviewId) {
   const reviews = await query(db, 'SELECT * FROM github_reviews WHERE review_id = ? ORDER BY id DESC', [reviewId]);
   const postings = await query(db, `SELECT p.*, c.status, c.status AS comment_status FROM comment_postings p
     JOIN comments c ON c.id = p.comment_id WHERE c.review_id = ? ORDER BY p.id`, [reviewId]);
-  const groups = [];
-  for (const review of reviews) {
-    let group = groups.find(g => (review.github_node_id && g.github_node_id === review.github_node_id) ||
-      (review.github_review_id && g.github_review_id === review.github_review_id));
-    if (!group) { group = { ...review, postings: [] }; groups.push(group); }
-    group.postings.push(...postings.filter(p => p.github_review_row_id === review.id));
-  }
-  for (const group of groups) group.postings.sort((a, b) => a.id - b.id);
+  const groups = reviews.map(review => (
+    { ...review, postings: postings.filter(p => p.github_review_row_id === review.id) }));
   const unknown = postings.filter(p => p.github_review_row_id == null);
   if (unknown.length) groups.push({ id: null, state: 'submitted', event: null, body: '', postings: unknown });
   return groups;

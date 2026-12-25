@@ -310,14 +310,14 @@ test.describe('Comment filter menu (PR mode)', () => {
 });
 
 test.describe('Comment filter menu (Local mode)', () => {
-  test('has "Show dismissed" but no "Show posted"', async ({ page }) => {
+  test('has "Show dismissed" and "Show posted"', async ({ page }) => {
     await page.goto('/local/2');
     await waitForDiffToRender(page);
     await expandReviewPanel(page);
 
     await page.locator('.comment-filter-btn').click();
     await expect(page.getByRole('checkbox', { name: 'Show dismissed' })).toBeVisible();
-    await expect(page.getByRole('checkbox', { name: 'Show posted' })).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: 'Show posted' })).toBeVisible();
   });
 
   test('sorts and filters AI suggestions by severity in the panel', async ({ page }) => {

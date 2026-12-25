@@ -3764,6 +3764,7 @@ class ChatPanel {
       if (ctx.isOutdated) {
         lines.push('- Status: outdated (the diff position no longer exists in the current PR head)');
       }
+      if (ctx.note) lines.push(`- Position: ${ctx.note}`);
       if (ctx.externalUrl) {
         lines.push(`- Link: ${ctx.externalUrl}`);
       }
@@ -3876,6 +3877,7 @@ class ChatPanel {
     }
     lines.push(`- Source: ${sourceLabel}`);
     lines.push(`- Comment count: ${comments.length}`);
+    if (threadContext.note) lines.push(`- Position: ${threadContext.note}`);
 
     comments.forEach((c, idx) => {
       const author = c.author || 'unknown';
@@ -5907,6 +5909,8 @@ class ChatPanel {
     if (!window.prManager?.ensureContextFile) return;
 
     linkEl.classList.add('chat-file-link--loading');
+    // A navigation from the click on: an earlier one that is still waiting gives way.
+    window.prManager._revealGen = (window.prManager._revealGen || 0) + 1;
     try {
       const result = await window.prManager.ensureContextFile(file, lineStart, lineEnd);
 

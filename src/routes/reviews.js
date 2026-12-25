@@ -26,6 +26,8 @@ const { getPRFileContentSpecs } = require('../utils/pr-file-blob-cache');
 const validateReviewId = require('./middleware/validate-review-id');
 const { reviewScope, scopeIncludes, includesBranch } = require('../local-scope');
 const { findMergeBase } = require('../local-review');
+const { blobAt, workingBlobs } = require('../providers/local-pr-comments');
+const { currentVersion } = require('../providers/comment-version');
 
 const router = express.Router();
 
@@ -90,7 +92,7 @@ router.get('/api/reviews/:reviewId/comments', validateReviewId, async (req, res)
  */
 router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res) => {
   try {
-    const { file: rawFile, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title } = req.body;
+    const { file: rawFile, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title, file_blob } = req.body;
     // The repository-relative path the diff, the pane and GitHub use. A
     // comment posted as `./src/a.js` (an agent through the chat API) was
     // stored so: drawn on a context copy of the changed file, listed as
@@ -119,8 +121,15 @@ router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res
     let commentId;
 
     if (line_start) {
-      // Line-level comment
+      // Line-level comment. The page says which version of the file it shows.
+      // A deleted line has none.
+      let fileBlob = null;
+      if (!/^left$/i.test(side)) {
+        if (file_blob === undefined) fileBlob = await currentVersion({ db, review: req.review, file });
+        else if (/^[0-9a-f]{7,64}$/.test(file_blob)) fileBlob = file_blob;
+      }
       commentId = await commentRepo.createLineComment({
+        file_blob: fileBlob,
         review_id: req.reviewId,
         file,
         line_start,
@@ -1010,7 +1019,8 @@ router.get('/api/reviews/:reviewId/file-content/:fileName(*)', validateReviewId,
           const git = simpleGit(localPath);
           const content = await git.show([`${localHeadSha}:${fileName}`]);
           const lines = content.split('\n');
-          return res.json({ fileName, lines, totalLines: lines.length });
+          const blob = await blobAt(localPath, `${localHeadSha}:${fileName}`);
+          return res.json({ fileName, lines, totalLines: lines.length, blob });
         } catch (gitError) {
           logger.debug(`Could not read file ${fileName} from HEAD: ${gitError.message}, falling back to working directory`);
         }
@@ -1319,16 +1329,19 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
 
       // Determine old-side git ref based on scope
       const { start, end } = reviewScope(review);
+      // The base branch the page chose for its diff (GET /api/local/:id/diff?base=).
+      const baseBranch = /^[\w.\-/]+$/.test(req.query.base || '') ? req.query.base : review.local_base_branch;
+      let oldSpec = null;
 
       if (status !== 'added') {
         if (includesBranch(start)) {
-          if (!review.local_base_branch) {
+          if (!baseBranch) {
             // No base branch configured — old side unavailable
             oldContents = null;
           } else {
             try {
-              const mergeBaseSha = await findMergeBase(localPath, review.local_base_branch);
-              oldContents = await gitShow(localPath, `${mergeBaseSha}:${oldFilePath}`);
+              const mergeBaseSha = await findMergeBase(localPath, baseBranch);
+              oldSpec = `${mergeBaseSha}:${oldFilePath}`;
             } catch (mbError) {
               logger.warn(`Could not find merge-base for old file: ${mbError.message}`);
               oldContents = null;
@@ -1336,11 +1349,12 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
           }
         } else if (scopeIncludes(start, end, 'staged')) {
           // Staged is in scope but not branch — old is HEAD
-          oldContents = await gitShow(localPath, `HEAD:${oldFilePath}`);
+          oldSpec = `HEAD:${oldFilePath}`;
         } else {
           // Unstaged only — old is the index (staged version)
-          oldContents = await gitShow(localPath, `:${oldFilePath}`);
+          oldSpec = `:${oldFilePath}`;
         }
+        if (oldSpec) oldContents = await gitShow(localPath, oldSpec);
       }
 
       if (status !== 'deleted') {
@@ -1351,7 +1365,12 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
       const rejection = checkContent(oldContents, newContents);
       if (rejection) return res.json({ fileName, ...rejection });
 
-      return res.json({ fileName, oldContents, newContents });
+      // Which versions these are: the page's diff may be older than the files.
+      return res.json({
+        fileName, oldContents, newContents,
+        oldBlob: oldContents == null ? null : await blobAt(localPath, oldSpec),
+        newBlob: newContents == null ? null : (await workingBlobs(localPath, [fileName])).get(fileName) || null
+      });
     }
 
     // --- PR mode ---

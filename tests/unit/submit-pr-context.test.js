@@ -1,8 +1,7 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 /**
- * buildSubmitPrContext: the prContext both submit entry points (the web
- * submit route and headless --ai-draft / --ai-review) hand to the GitHub
- * client. Alt-hosts reject inline comments without commit_id (422), so the
+ * buildSubmitPrContext: the prContext that a review submission hands to the
+ * GitHub client. Alt-hosts reject inline comments without commit_id (422), so the
  * PR head SHA must reach the host pending-review-comments request.
  *
  * The PR record is read the way headless reads it (PRMetadataRepository.getByPR
@@ -63,11 +62,11 @@ function altHostClient() {
 describe('buildSubmitPrContext', () => {
   it('carries the head SHA from the stored PR data the way headless reads it', async () => {
     storePR({ node_id: 'PR_node', head_sha: HEAD_SHA, base_sha: 'base' });
-    const { prMetadata, prData } = await loadHeadlessPR();
+    const { prData } = await loadHeadlessPR();
 
     const ctx = buildSubmitPrContext({
       owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER,
-      existingDraft: null, prData, prMetadata
+      existingDraft: null, prData
     });
 
     expect(ctx).toEqual({
@@ -88,21 +87,13 @@ describe('buildSubmitPrContext', () => {
     expect(ctx.reviewId).toBe(88);
   });
 
-  it('falls back to prMetadata.head_sha when pr_data lacks it', () => {
-    const ctx = buildSubmitPrContext({
-      owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER,
-      prData: {}, prMetadata: { head_sha: HEAD_SHA }
-    });
-    expect(ctx.headSha).toBe(HEAD_SHA);
-  });
-
   it('sets headSha to null and warns when no head SHA is stored', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     storePR({ node_id: 'PR_node' });
-    const { prMetadata, prData } = await loadHeadlessPR();
+    const { prData } = await loadHeadlessPR();
 
     const ctx = buildSubmitPrContext({
-      owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER, prData, prMetadata
+      owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER, prData
     });
 
     expect(ctx.headSha).toBeNull();
@@ -117,7 +108,7 @@ describe('buildSubmitPrContext', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('tolerates missing prData and prMetadata', () => {
+  it('tolerates missing prData', () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const ctx = buildSubmitPrContext({ owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER });
     expect(ctx.headSha).toBeNull();
@@ -130,10 +121,10 @@ describe('buildSubmitPrContext -> alt-host inline comments carry commit_id', () 
 
   async function contextForStoredPR() {
     storePR({ node_id: 'PR_node', head_sha: HEAD_SHA });
-    const { prMetadata, prData } = await loadHeadlessPR();
+    const { prData } = await loadHeadlessPR();
     return buildSubmitPrContext({
       owner: 'acme', repo: 'widgets', prNumber: PR_NUMBER,
-      existingDraft: { id: 'PRR_node', databaseId: 88 }, prData, prMetadata
+      existingDraft: { id: 'PRR_node', databaseId: 88 }, prData
     });
   }
 

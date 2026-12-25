@@ -48,7 +48,7 @@ function notYetAvailable(mode) {
 async function addPullRequestReview(octokit, features, prNodeId, prContext) {
   const mode = selectFeature(features);
   if (mode === 'graphql') {
-    return graphqlImpl.addPullRequestReview(octokit, prNodeId);
+    return graphqlImpl.addPullRequestReview(octokit, prNodeId, prContext?.commitSha);
   }
   if (mode === 'rest') {
     return restImpl.addPullRequestReview(octokit, prNodeId, prContext);
@@ -68,7 +68,7 @@ async function addPullRequestReview(octokit, features, prNodeId, prContext) {
 async function addPullRequestReviewWithBody(octokit, features, prNodeId, body, prContext) {
   const mode = selectFeature(features);
   if (mode === 'graphql') {
-    return graphqlImpl.addPullRequestReviewWithBody(octokit, prNodeId, body);
+    return graphqlImpl.addPullRequestReviewWithBody(octokit, prNodeId, body, prContext?.commitSha);
   }
   if (mode === 'rest') {
     return restImpl.addPullRequestReviewWithBody(octokit, prNodeId, body, prContext);
