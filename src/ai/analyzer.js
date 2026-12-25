@@ -536,7 +536,7 @@ class Analyzer {
         logger.warn(`${logPrefix}Failed to create analysis_run record: ${createError.message}`);
         // Continue with analysis even if record creation fails
       }
-    } else if (diffSnapshot) {
+    } else if (diffSnapshot !== null) {
       // Run was created by caller, but we still need to store the diff snapshot
       try {
         await analysisRunRepo.update(runId, { diff: diffSnapshot });
@@ -3161,7 +3161,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
       } catch (err) {
         logger.warn(`[ReviewerCouncil] Failed to create parent run record: ${err.message}`);
       }
-    } else if (diffSnapshot) {
+    } else if (diffSnapshot !== null) {
       // Run was created by caller, but we still need to store the diff snapshot
       try {
         await analysisRunRepo.update(parentRunId, { diff: diffSnapshot });
@@ -3651,6 +3651,12 @@ File-level suggestions should NOT have a line number. They apply to the entire f
 
     logger.section('Review Council Analysis Starting');
     logger.info(`Review ID: ${reviewId}, Run ID: ${runId}`);
+
+    // Local mode: which file versions the suggestions' line numbers count in
+    if (prMetadata?.reviewType === 'local') {
+      const diff = await captureDiffSnapshot(this, worktreePath, prMetadata, '[Council] ');
+      if (diff !== null) await new AnalysisRunRepository(this.db).update(runId, { diff });
+    }
 
     // Merge instructions
     const { mergeInstructions } = require('../utils/instructions');

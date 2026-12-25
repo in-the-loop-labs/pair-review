@@ -23,7 +23,7 @@ function getDbPath() {
 /**
  * Current schema version - increment this when adding new migrations
  */
-const CURRENT_SCHEMA_VERSION = 62;
+const CURRENT_SCHEMA_VERSION = 63;
 
 /**
  * Database schema SQL statements
@@ -123,6 +123,7 @@ const SCHEMA_SQL = {
       is_raw INTEGER DEFAULT 0,
 
       severity TEXT,
+      file_blob TEXT,
 
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -2564,6 +2565,15 @@ const MIGRATIONS = {
       db.prepare('ALTER TABLE external_comments ADD COLUMN pull_request TEXT').run();
     }
     console.log('Migration to schema version 62 complete');
+  },
+
+  // Migration to version 63: the file version a local review's comment was written on.
+  63: (db) => {
+    console.log('Running migration to schema version 63: the file version of a comment...');
+    if (tableExists(db, 'comments') && !columnExists(db, 'comments', 'file_blob')) {
+      db.prepare('ALTER TABLE comments ADD COLUMN file_blob TEXT').run();
+    }
+    console.log('Migration to schema version 63 complete');
   }
 };
 
@@ -4049,6 +4059,7 @@ class CommentRepository {
    * @param {string} [commentData.title] - Comment title
    * @param {number} [commentData.parent_id] - Parent AI suggestion ID if adopted
    * @param {string} [commentData.author='Current User'] - Comment author
+   * @param {string} [commentData.file_blob] - Blob id of the file version the lines count in
    * @returns {Promise<number>} Created comment ID
    */
   async createLineComment({
@@ -4063,7 +4074,8 @@ class CommentRepository {
     type = 'comment',
     title = null,
     parent_id = null,
-    author = 'Current User'
+    author = 'Current User',
+    file_blob = null
   }) {
     // Validate required fields
     if (!review_id || !file || !line_start || !body) {
@@ -4076,8 +4088,8 @@ class CommentRepository {
     const result = await run(this.db, `
       INSERT INTO comments (
         review_id, source, author, file, line_start, line_end, diff_position, side, commit_sha,
-        type, title, body, status, parent_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        type, title, body, status, parent_id, file_blob
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       review_id,
       'user',
@@ -4092,7 +4104,8 @@ class CommentRepository {
       title,
       body.trim(),
       'active',
-      parent_id
+      parent_id,
+      file_blob
     ]);
 
     return result.lastID;
@@ -4154,7 +4167,7 @@ class CommentRepository {
    * @param {string} editedBody - The adopted/edited comment body
    * @returns {Promise<number>} Created user comment ID
    */
-  async adoptSuggestion(suggestionId, editedBody) {
+  async adoptSuggestion(suggestionId, editedBody, { fileBlob = null } = {}) {
     // Validate inputs
     if (!suggestionId || !editedBody || !editedBody.trim()) {
       throw new Error('Missing required fields: suggestionId, editedBody');
@@ -4180,8 +4193,8 @@ class CommentRepository {
       INSERT INTO comments (
         review_id, source, author, file, line_start, line_end,
         diff_position, side, commit_sha,
-        type, title, body, status, parent_id, is_file_level
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        type, title, body, status, parent_id, is_file_level, file_blob
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       suggestion.review_id,
       'user',
@@ -4197,7 +4210,8 @@ class CommentRepository {
       editedBody.trim(),
       'active',
       suggestionId,
-      suggestion.is_file_level || 0
+      suggestion.is_file_level || 0,
+      fileBlob
     ]);
 
     return result.lastID;

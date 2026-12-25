@@ -153,3 +153,19 @@ describe('POST /api/setup/local — scope/base', () => {
     expect(localReviewRow(db)).toBeUndefined();
   });
 });
+
+describe('setupLocalReview', () => {
+  it('stores the diff it shows, so that it is known after a restart', async () => {
+    const db = createTestDatabase();
+    const dir = makeRepo();
+    try {
+      const { setupLocalReview } = require('../../src/setup/local-setup');
+      const { ReviewRepository } = require('../../src/database');
+      const { reviewId } = await setupLocalReview({ db, targetPath: dir, config: {} });
+      expect((await new ReviewRepository(db).getLocalDiff(reviewId)).diff).toContain('+unstaged');
+    } finally {
+      closeTestDatabase(db);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

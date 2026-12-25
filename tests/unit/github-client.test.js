@@ -32,6 +32,26 @@ async function runWithFakeRetryDelay(promiseFactory) {
 }
 
 describe('GitHubClient', () => {
+  it.each([['createReviewGraphQL', ['COMMENT']], ['createDraftReviewGraphQL', []]])('%s names the commit only when it is given one', async (method, event) => {
+    const client = new GitHubClient('test-token');
+    client.octokit.graphql = vi.fn(async (mutation) => {
+      const review = { pullRequestReview: { id: 'r1', databaseId: 1, url: 'https://github.com/o/r/pull/1#r1', state: 'PENDING' } };
+      return { addPullRequestReview: review, submitPullRequestReview: review, mutation };
+    });
+    const create = (context) => client[method]('PR_node', ...event, 'body', [], null, { owner: 'o', repo: 'r', prNumber: 1, ...context });
+    await create({ commitSha: 'c'.repeat(40) });
+    const [pinned, variables] = client.octokit.graphql.mock.calls[0];
+    expect(pinned).toContain('$commit: GitObjectID!');
+    expect(pinned).toContain('commitOID: $commit');
+    expect(variables).toMatchObject({ prId: 'PR_node', commit: 'c'.repeat(40) });
+
+    client.octokit.graphql.mockClear();
+    await create({ headSha: 'c'.repeat(40) });
+    const [plain, plainVariables] = client.octokit.graphql.mock.calls[0];
+    expect(plain).not.toContain('commit');
+    expect(plainVariables).not.toHaveProperty('commit');
+  });
+
   describe('createReviewGraphQL', () => {
     it('should format file-level comments with subjectType: FILE', async () => {
       const client = new GitHubClient('test-token');

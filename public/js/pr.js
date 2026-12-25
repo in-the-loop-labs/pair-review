@@ -4422,7 +4422,7 @@ class PRManager {
       const fetched = await Promise.all(wanted.map(async (path) => {
         try {
           const content = await this.fetchFileContent(path);
-          return [path, content && Array.isArray(content.lines) ? content.lines.join('\n') : null];
+          return [path, content && Array.isArray(content.lines) ? content.lines.join('\n') : null, content?.blob];
         } catch (error) {
           console.error(`Error loading context file ${path}:`, error);
           return [path, null];
@@ -4432,7 +4432,7 @@ class PRManager {
 
       const previousRows = this.contextFiles || [];
       this.contextFiles = rows;
-      for (const [path, text] of fetched) {
+      for (const [path, text, blob] of fetched) {
         if (text == null) {
           // No contents: no item. The sidebar entry stays and the next load
           // tries again.
@@ -4442,7 +4442,7 @@ class PRManager {
         const cached = this._contextContents.get(path);
         if (!cached || cached.text !== text) {
           this._contextContentsSeq = (this._contextContentsSeq || 0) + 1;
-          this._contextContents.set(path, { text, seq: this._contextContentsSeq });
+          this._contextContents.set(path, { text, seq: this._contextContentsSeq, ...(blob && { blob }) });
         }
       }
       const rowPaths = new Set(rows.map(row => row.file));
@@ -5711,6 +5711,7 @@ class PRManager {
         // Anchor to the PR head commit so repositioning works if the PR is
         // updated later. Parity with CommentManager.saveComment.
         commit_sha: this.currentPR?.head_sha,
+        file_blob: data.fileBlob,
       };
 
       const response = await fetch(`/api/reviews/${this.currentPR.id}/comments`, {
@@ -5830,8 +5831,24 @@ class PRManager {
         showSuggestionBtn: true,
         // A context file's line has no position in the diff (the form warns).
         outsideDiff: this.fileKind(fileName) === 'context',
+        fileBlob: window.PAIR_REVIEW_LOCAL_MODE && side !== 'LEFT' ? this._shownFileBlob(fileName) : undefined,
       },
     });
+  }
+
+  /**
+   * Local mode: git's id of the version of a file whose lines the pane shows.
+   * Null when the diff and the contents loaded for it are of two versions;
+   * undefined when the page does not know, and the server decides.
+   * @private
+   */
+  _shownFileBlob(fileName) {
+    const patch = this.filePatches?.get?.(fileName);
+    if (!patch) return this._contextContents?.get(fileName)?.blob;
+    const right = window.HunkParser.blobIds(patch)?.right;
+    const loaded = this.pierreBridge.files.get(fileName)?.shownVersions;
+    if (!right || !loaded) return right || null;
+    return loaded.right?.startsWith(right) ? loaded.right : null;
   }
 
   /**
