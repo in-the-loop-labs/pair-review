@@ -934,7 +934,7 @@ In PR mode, editing a comment you've already posted marks it **Edited since post
 
 If pair-review cannot confidently identify the original GitHub comment, or GitHub rejects an update, it reports the failure and leaves your local edit intact. It never creates a replacement comment. Dismissing a posted comment is local-only; it does not delete it on GitHub.
 
-**Review history** lists submitted reviews newest first, with their state, date, comment/edit counts and summary preview. Open a review to read its full summary, comments as originally sent, and subsequent edits, with links back to GitHub and the diff. Use Back (or Escape) to return to the list; Escape from the list closes history. Legacy backfilled entries are approximate. Publication actions and history are not shown in local mode.
+**Review history** lists submitted reviews newest first, with their state, date, comment/edit counts and summary preview. Open a review to read its full summary, comments as originally sent, and subsequent edits, with links back to GitHub and the diff. Use Back (or Escape) to return to the list; Escape from the list closes history. Legacy backfilled entries are approximate. In local mode there is no review history, and an edited posted comment is marked **Edited locally, not updated on GitHub**: it cannot be updated from there.
 
 ### GitHub Review Comments
 
@@ -1036,6 +1036,11 @@ not found by itself: link it by number. In a checkout of your fork, a PR in the 
 With [`external_comments`](#configuration) on, the PR's review comments appear in the local review, read-only. A comment
 is shown on its line only if the diff shows the version of the file it was written on; otherwise it is at the top of the
 file, with a note. The header also says how many commits the checkout is ahead of or behind the PR.
+
+While a PR is linked, **Submit Review** sends the local review to it, and the toolbar shows the draft review you have there.
+The checkout must be on the PR's latest commit: push or pull first. A comment keeps its line only if the file is the same
+in the diff, in your checkout and in the PR. pair-review asks before it posts any other comment on the file, with its line
+number in the text; comments on deleted lines are always posted that way. Comments on files the PR does not change are refused.
 
 ## Claude Code Plugins
 

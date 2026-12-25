@@ -150,8 +150,7 @@ class AIPanel {
      * Create the filter menu: a funnel button at the right of the segment row
      * that opens a small popover of labeled options. The severity options sort
      * and filter AI suggestions in the panel; the other options affect user
-     * comments. Local mode has no posted comments, so it gets no "Show posted"
-     * option.
+     * comments.
      */
     createFilterMenu() {
         const wrapper = document.createElement('div');
@@ -170,10 +169,6 @@ class AIPanel {
         menu.setAttribute('role', 'group');
         menu.setAttribute('aria-label', 'Review filters');
         menu.hidden = true;
-        const postedOption = this._isLocalMode() ? '' : `
-            <label class="comment-filter-option">
-                <input type="checkbox" data-filter="showPosted"> Show posted
-            </label>`;
         const { SEVERITY_LEVELS, SEVERITY_LABELS } = AIPanel.severityFilter();
         const severityOptions = SEVERITY_LEVELS.map(level => `
             <label class="comment-filter-option">
@@ -194,7 +189,10 @@ class AIPanel {
             <div class="comment-filter-menu-title">User comments</div>
             <label class="comment-filter-option">
                 <input type="checkbox" data-filter="showDismissed"> Show dismissed
-            </label>${postedOption}`;
+            </label>
+            <label class="comment-filter-option">
+                <input type="checkbox" data-filter="showPosted"> Show posted
+            </label>`;
 
         wrapper.appendChild(button);
         wrapper.appendChild(menu);
@@ -293,10 +291,6 @@ class AIPanel {
         if (focusButton) this.filterMenuBtn.focus();
     }
 
-    _isLocalMode() {
-        return typeof window !== 'undefined' && !!window.PAIR_REVIEW_LOCAL_MODE;
-    }
-
     _postedComment() {
         return (typeof window !== 'undefined' && window.PostedComment) || null;
     }
@@ -327,7 +321,6 @@ class AIPanel {
     /** True when any filter option differs from its default (shows the dot on the funnel). */
     isCommentFilterNonDefault() {
         if (this.showDismissedComments) return true;
-        if (this._isLocalMode()) return false;
         return this.showPostedComments !== this._defaultShowPosted();
     }
 
@@ -346,7 +339,7 @@ class AIPanel {
             this.saveFilterState();
             changed = true;
         }
-        if ('showPosted' in updates && !this._isLocalMode()
+        if ('showPosted' in updates
             && !!updates.showPosted !== this.showPostedComments) {
             this._setShowPosted(!!updates.showPosted);
             changed = true;
@@ -699,9 +692,8 @@ class AIPanel {
         this.showDismissedComments = key ? localStorage.getItem(key) === 'true' : false;
         this.restoreSeverityState();
 
-        // "Show posted": this review's override, if any. Local mode has no
-        // posted comments and so no override.
-        const postedKey = this._isLocalMode() ? null : this.getShowPostedStorageKey();
+        // "Show posted": this review's override, if any.
+        const postedKey = this.getShowPostedStorageKey();
         const storedPosted = postedKey ? localStorage.getItem(postedKey) : null;
         const override = storedPosted === 'true' ? true : storedPosted === 'false' ? false : null;
         this._postedComment()?.setShowPostedOverride(override);

@@ -508,9 +508,8 @@ class LocalManager {
       }
     };
 
-    // Note: initSplitButton is NOT patched - it will use the standard SplitButton
-    // which automatically detects local mode via window.PAIR_REVIEW_LOCAL_MODE
-    // and hides the Submit Review option accordingly.
+    // Note: initSplitButton is NOT patched - it offers Submit Review while a PR
+    // is linked (manager.linkedPR).
 
     // Note: openPreviewModal is NOT patched - PreviewModal now automatically
     // detects local mode and uses the correct API endpoint.
@@ -1117,6 +1116,7 @@ class LocalManager {
       const prInfo = document.getElementById('local-pr-info');
       if (prInfo && window.LocalPRPill) {
         this.prPill = new window.LocalPRPill(prInfo, this.reviewId, (answer) => this._applyPR(answer));
+        manager.refreshLinkedPR = () => this.prPill.lookUp();
         this.prPill.showStored(reviewData.associatedPR);
         this.prPill.lookUp();
       }
@@ -1218,11 +1218,38 @@ class LocalManager {
     manager.linkedPR = associatedPR;
     this._lookedUp = !stored;
     this._showExternalControls();
+    manager.splitButton?.setSubmitAvailable(Boolean(associatedPR));
+    manager.reviewModal?.followLinkedPR();
     const same = before && associatedPR && before.number === associatedPR.number
       && before.repository === associatedPR.repository && before.url === associatedPR.url;
+    if (!same) this._showDraft(null);
+    if (associatedPR && !stored) this._syncDraft();
     if (before && !same) await window.externalCommentManager?.reset();
     // Before the first diff is there, loadLocalReview does this.
     if (this._ready) await this._loadPRComments();
+  }
+
+  /** Show the user's draft on the PR. An answer still under way is about an older state. */
+  _showDraft(pendingDraft) {
+    const manager = window.prManager;
+    manager.draftGeneration = (manager.draftGeneration || 0) + 1;
+    if (!manager.currentPR) return;
+    manager.currentPR.pendingDraft = pendingDraft;
+    manager.updatePendingDraftIndicator(pendingDraft);
+    manager.reviewModal?.updatePendingDraftNotice();
+  }
+
+  /** Ask GitHub for the user's draft on the PR. When it cannot be asked, what is shown stays. */
+  async _syncDraft() {
+    const manager = window.prManager;
+    const generation = manager.draftGeneration;
+    try {
+      const response = await fetch(`/api/local/${this.reviewId}/sync-draft`, { method: 'POST' });
+      const { pendingDraft, syncSucceeded } = await response.json();
+      if (response.ok && syncSucceeded && generation === manager.draftGeneration) this._showDraft(pendingDraft);
+    } catch (error) {
+      console.warn('Could not look for a draft review:', error.message);
+    }
   }
 
   /** Show the stored comments; ask GitHub for new ones once the PR itself was looked up. */

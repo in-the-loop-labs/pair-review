@@ -12,7 +12,7 @@
 const STALE_TIMEOUT = 2000;
 
 // Review submission route; the fetch interceptor tags it with X-Client-Id
-const SUBMIT_REVIEW_URL = /\/api\/pr\/[^/]+\/[^/]+\/\d+\/submit-review(?:[?#]|$)/;
+const SUBMIT_REVIEW_URL = /\/api\/(?:pr\/[^/]+\/[^/]+|local)\/\d+\/submit-review(?:[?#]|$)/;
 
 class PRManager {
   // Icons forwarded from DiffRenderer
@@ -7022,6 +7022,7 @@ class PRManager {
         });
         const buttonElement = this.splitButton.render();
         placeholder.appendChild(buttonElement);
+        if (window.PAIR_REVIEW_LOCAL_MODE) this.splitButton.setSubmitAvailable(Boolean(this.linkedPR));
         this.updateCommentCount();
 
         // Handle late config arrival — update share config when config fetch resolves
@@ -7323,7 +7324,7 @@ class PRManager {
   /** Fetch one comment's publication after an edit. Best effort. */
   async refreshCommentPublication(commentId) {
     const reviewId = this.currentPR?.id;
-    if (!reviewId || window.PAIR_REVIEW_LOCAL_MODE) return;
+    if (!reviewId) return;
     try {
       const response = await fetch(`/api/reviews/${reviewId}/comments/${commentId}`);
       if (!response.ok) return;

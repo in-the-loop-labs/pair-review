@@ -1,8 +1,8 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 /**
  * Review submission: turn a review's comments into a GitHub review. The one
- * write behind PR mode's submit route and the headless --ai-review / --ai-draft
- * runs. The caller decides which pull request, which credential and which diff.
+ * write behind the submit routes of PR and local mode and the headless
+ * --ai-review / --ai-draft runs. The caller decides which pull request, which credential and which diff.
  */
 
 const { query, ReviewRepository, CommentRepository, canonicalCommentRow } = require('../database');
@@ -65,13 +65,17 @@ async function loadSubmittableComments(db, reviewId) {
  * @param {number} params.prNumber
  * @param {string} params.event - One of `SUBMIT_EVENTS`
  * @param {string} [params.body] - Review summary
- * @param {Object|string} params.credential - Host binding or bare token
+ * @param {Object|string} [params.credential] - Host binding or bare token
+ * @param {Object} [params.client] - A GitHubClient to use instead of a credential
  * @param {Object} params.prData - The pull request: `node_id`, `head_sha`
  * @param {string} [params.diffContent] - The pull request's diff. Without one,
  *   every comment becomes file-level.
  * @param {Array<Object>} [params.comments] - Rows to send instead of the
  *   reviewer's own comments (headless runs send AI suggestions)
  * @param {(row: Object) => string} [params.formatBody] - See buildReviewComments
+ * @param {(comments: Array<Object>) => Promise<{prData: Object, diffContent?: string, trustAnchor?: Function}>} [params.prepare] -
+ *   Checks the comments about to be sent, and gives what the caller cannot know
+ *   before. Runs inside the one submit of the review; throws to refuse.
  * @param {string} [params.hostName] - Display name of the host, for the message
  * @param {string} [params.sourceClientId] - The submitting tab
  * @param {Object} [params._deps] - Test overrides for `{ GitHubClient }`
@@ -94,16 +98,17 @@ async function submitReview(params) {
 }
 
 async function writeReview({
-  db, reviewId, owner, repo, prNumber, event, body: summary, credential, prData, diffContent = '',
-  comments: suppliedComments, formatBody, hostName = 'GitHub', sourceClientId, _deps
+  db, reviewId, owner, repo, prNumber, event, body: summary, credential, client, prData, diffContent = '',
+  comments: suppliedComments, formatBody, trustAnchor, prepare, hostName = 'GitHub', sourceClientId, _deps
 }) {
   const deps = { ...defaults, ..._deps };
   const isDraft = event === 'DRAFT';
   const body = summary || '';
-  const githubClient = new deps.GitHubClient(credential);
+  const githubClient = client || new deps.GitHubClient(credential);
   const comments = suppliedComments || await loadSubmittableComments(db, reviewId);
 
-  const sentComments = buildReviewComments(comments, diffContent, { formatBody });
+  if (prepare) ({ prData, diffContent = '', trustAnchor } = await prepare(comments));
+  const sentComments = buildReviewComments(comments, diffContent, { formatBody, trustAnchor });
 
   logger.log('API', `${isDraft ? 'Creating draft review' : 'Submitting review'} for PR #${prNumber} with ${comments.length} comments`, 'cyan');
 

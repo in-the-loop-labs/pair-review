@@ -12,9 +12,11 @@ class SplitButton {
     this.dropdown = null;
     this.isOpen = false;
     this.commentCount = 0;
-    // In local mode, default to preview since submit is hidden
+    // In local mode, submit is hidden until a PR is linked (setSubmitAvailable)
     const isLocalMode = window.PAIR_REVIEW_LOCAL_MODE === true;
     this.hideSubmit = isLocalMode || options.hideSubmit === true;
+    // Local mode remembers its own choice
+    this.storageKey = SplitButton.STORAGE_KEY + (isLocalMode ? '-local' : '');
 
     // Determine default action: local mode always uses preview,
     // otherwise check localStorage for saved preference
@@ -299,7 +301,7 @@ class SplitButton {
   setDefaultAction(action) {
     if (action !== 'submit' && action !== 'preview') return;
 
-    // In local mode (hideSubmit), don't allow setting submit as default
+    // While submit is hidden, don't allow setting it as default
     if (this.hideSubmit && action === 'submit') {
       action = 'preview';
     }
@@ -309,10 +311,19 @@ class SplitButton {
     this.updateButtonText();
     this.onSetDefault(action);
 
-    // Persist to localStorage (only in PR mode where submit is available)
+    // Persist to localStorage (only while submit is available)
     if (!this.hideSubmit) {
       this.saveAction(action);
     }
+  }
+
+  /** Local mode: offer Submit Review while a PR is linked. */
+  setSubmitAvailable(available) {
+    if (this.hideSubmit === !available) return;
+    this.hideSubmit = !available;
+    this.defaultAction = (available && this.loadSavedAction()) || 'preview';
+    this.updateDropdownMenu();
+    this.updateButtonText();
   }
 
   /**
@@ -321,7 +332,7 @@ class SplitButton {
    */
   loadSavedAction() {
     try {
-      const saved = localStorage.getItem(SplitButton.STORAGE_KEY);
+      const saved = localStorage.getItem(this.storageKey);
       if (saved === 'submit' || saved === 'preview') {
         return saved;
       }
@@ -337,7 +348,7 @@ class SplitButton {
    */
   saveAction(action) {
     try {
-      localStorage.setItem(SplitButton.STORAGE_KEY, action);
+      localStorage.setItem(this.storageKey, action);
     } catch {
       // localStorage may be unavailable (private browsing, etc.)
     }
