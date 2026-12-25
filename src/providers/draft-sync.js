@@ -74,13 +74,14 @@ async function reconcileStalePendingRecords(repo, records, githubClient, prConte
  * @param {string} params.owner
  * @param {string} params.repo
  * @param {number} params.prNumber
- * @param {Object|string} params.credential - Host binding or bare token
+ * @param {Object|string} [params.credential] - Host binding or bare token
+ * @param {Object} [params.client] - A GitHubClient to use instead of a credential
  * @param {Object} [params._deps] - Test overrides for `{ GitHubClient }`
  * @returns {Promise<{pendingDraft: Object|null, allGithubReviews: Array<Object>, syncSucceeded: boolean}>}
  */
-async function syncPendingDraft({ db, reviewId, owner, repo, prNumber, credential, _deps }) {
+async function syncPendingDraft({ db, reviewId, owner, repo, prNumber, credential, client, _deps }) {
   const { GitHubClient: Client } = { ...defaults, ..._deps };
-  const githubClient = new Client(credential);
+  const githubClient = client || new Client(credential);
   const reviews = new GitHubReviewRepository(db);
   const prContext = { owner, repo, prNumber };
   let draft;

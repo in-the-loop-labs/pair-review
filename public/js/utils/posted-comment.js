@@ -135,6 +135,11 @@ function canUpdateOnHost(comment) {
   return !isLocalMode() && commentStatus(comment) === 'active' && isEditedSincePosted(comment);
 }
 
+/** True for a posted comment of a local review whose edit is only here. */
+function isEditedLocally(comment) {
+  return isLocalMode() && commentStatus(comment) === 'active' && isEditedSincePosted(comment);
+}
+
 /** Comments the submit dialog offers to update on the host. */
 function getUpdatableComments(comments) {
   return (comments || []).filter(canUpdateOnHost);
@@ -162,11 +167,17 @@ function getUpdateErrorHtml(error) {
 
 /**
  * The muted "Edited since posted" note with its "Update on GitHub" action,
- * rendered below the comment body. Empty unless canUpdateOnHost.
+ * rendered below the comment body. A local review cannot update the comment,
+ * so there the note says that the host still has the old text.
  * @param {Object} comment
- * @returns {string} HTML
+ * @returns {string} HTML, empty for a comment without unsent edits
  */
 function getEditedSincePostedHtml(comment) {
+  if (isEditedLocally(comment)) {
+    return `<div class="posted-comment-edited" data-edited-comment-id="${escapeHtml(comment.id)}">
+    <span class="posted-comment-edited-label">Edited locally, not updated on ${escapeHtml(hostName())}</span>
+  </div>`;
+  }
   if (!canUpdateOnHost(comment)) return '';
   const id = escapeHtml(comment.id);
   const error = getUpdateError(comment.id);
@@ -197,6 +208,7 @@ function syncEditedSincePosted(element, comment) {
  * when there is no note. Two equal signatures mean the note needs no change.
  */
 function editedNoteSignature(comment) {
+  if (isEditedLocally(comment)) return JSON.stringify([String(comment.id), hostName(), 'local']);
   if (!canUpdateOnHost(comment)) return '';
   const error = getUpdateError(comment.id);
   return JSON.stringify([String(comment.id), hostName(), error?.message || null, error?.review_url || null]);

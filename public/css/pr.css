@@ -5327,6 +5327,11 @@ a.posted-comment-icon:focus-visible {
   margin-right: 8px;
 }
 
+/* A question asked from another dialog (z-index 10000) is above it */
+.confirm-dialog-overlay {
+  z-index: 10001;
+}
+
 /* Error message styles in modal */
 .modal-error-message {
   color: #d1242f;

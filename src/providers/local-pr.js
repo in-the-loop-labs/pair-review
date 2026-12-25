@@ -19,6 +19,7 @@ const {
   hostnameMatchesApiHost,
   resolveBindingRepositoryForHost
 } = require('../utils/host-resolution');
+const { resolveHostName } = require('../links/repo-links');
 const { GitHubClient } = require('../github/client');
 const { PRArgumentParser } = require('../github/parser');
 const { comparePRHead } = require('./local-pr-comments');
@@ -178,7 +179,12 @@ async function answering({ db, config, reviewId, _deps }, work) {
     context = await openContext({ db, config: config || {}, reviewId, deps: { ...defaults, ..._deps } });
     const { record, candidates } = await work(context);
     const answer = view(record, candidates);
-    if (answer.associatedPR) answer.associatedPR.drift = await comparePRHead(context.localPath, record.head_sha);
+    if (answer.associatedPR) {
+      const { owner, repo } = context;
+      const key = resolveBindingRepositoryForHost(owner, repo, context.config, record.host);
+      answer.associatedPR.hostName = resolveHostName(context.config, key, record.host);
+      answer.associatedPR.drift = await comparePRHead(context.localPath, record.head_sha);
+    }
     return answer;
   } catch (error) {
     if (!(error instanceof LocalPRUnavailable)) throw error;
@@ -258,7 +264,7 @@ async function storedLocalPR({ db, review, branch }) {
 }
 
 /**
- * The PR linked to a local review, for reading its comments; null without one.
+ * The PR linked to a local review; null without one.
  * `connect()` gives the client for the PR's host, or throws an error with a `status`.
  */
 async function linkedLocalPR({ db, config, reviewId, _deps }) {
@@ -274,7 +280,7 @@ async function linkedLocalPR({ db, config, reviewId, _deps }) {
   return {
     // Names the PR in `external_comments.pull_request`.
     key: `${record.host || 'github.com'} ${record.repository.toLowerCase()}#${record.number}`,
-    owner, repo, number: record.number, host: record.host, baseSha: record.base_sha, localPath, localHeadSha,
+    owner, repo, number: record.number, url: record.url, host: record.host, baseSha: record.base_sha, localPath, localHeadSha,
     connect: () => {
       try {
         const { host, client } = connect(context);

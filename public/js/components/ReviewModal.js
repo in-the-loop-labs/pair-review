@@ -12,6 +12,9 @@ class ReviewModal {
     this.modal = null;
     this.isVisible = false;
     this.isSubmitting = false;
+    // Local mode: the linked PR the dialog was opened for
+    this.openedFor = null;
+    this.prChanged = false;
     // The pending initial focus of show() (cancelInitialFocus clears it)
     this._initialFocusTimer = null;
     this.assistedByUrl = DEFAULT_ASSISTED_BY_URL;
@@ -158,7 +161,7 @@ class ReviewModal {
             </div>
             
             <!-- Error display -->
-            <div class="modal-error-message" id="review-error-message" style="display: none;"></div>
+            <div class="modal-error-message" id="review-error-message" role="alert" style="display: none;"></div>
           </div>
         </div>
         
@@ -263,6 +266,11 @@ class ReviewModal {
    */
   show() {
     if (!this.modal) return;
+
+    this.openedFor = window.prManager?.linkedPR || null;
+    this.prChanged = false;
+    const submitBtn = this.modal.querySelector('#submit-review-btn-modal');
+    if (submitBtn) submitBtn.disabled = false;
     
     // Update comment count
     this.updateCommentCount();
@@ -383,6 +391,51 @@ class ReviewModal {
         draftRadioLabel.textContent = 'Save as Draft';
       }
     }
+  }
+
+  /**
+   * Local mode: another PR was linked, or none is any more. An open dialog
+   * must not submit there; what the user typed stays.
+   */
+  followLinkedPR() {
+    if (!this.isVisible || this.isSubmitting || !this.openedFor) return;
+    const linked = window.prManager?.linkedPR;
+    const changed = linked?.number !== this.openedFor.number || linked.url !== this.openedFor.url;
+    if (changed === this.prChanged) return;
+    this.prChanged = changed;
+    this.modal.querySelector('#submit-review-btn-modal').disabled = changed;
+    if (changed) {
+      this.showError(linked
+        ? `This review is now linked to PR #${linked.number}, not #${this.openedFor.number}. Close this dialog and open it again to submit there.`
+        : `This review is no longer linked to PR #${this.openedFor.number}.`);
+    } else {
+      this.hideError();
+    }
+  }
+
+  /** Send the review. Local mode names the PR it is meant for. */
+  async postReview(pr, review) {
+    const linked = this.openedFor;
+    const url = linked ? `/api/local/${pr.id}/submit-review`
+      : `/api/pr/${pr.owner}/${pr.repo}/${pr.number}/submit-review`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(linked ? { ...review, pr: { number: linked.number, url: linked.url } } : review)
+    });
+    if (response.ok) return response.json();
+
+    const { error, code } = await response.json();
+    if (code !== 'comments_lose_line' || review.allowFileLevel) {
+      throw new Error(error || `Failed to ${review.event === 'DRAFT' ? 'submit draft' : 'submit'} review`);
+    }
+    const choice = await window.confirmDialog.show({
+      title: 'Post without line numbers?',
+      message: error,
+      confirmText: 'Submit anyway',
+      confirmClass: 'btn-primary'
+    });
+    return choice === 'confirm' ? this.postReview(pr, { ...review, allowFileLevel: true }) : null;
   }
 
   /**
@@ -585,7 +638,7 @@ class ReviewModal {
    * Submit the review
    */
   async submitReview() {
-    if (this.isSubmitting) return;
+    if (this.isSubmitting || this.prChanged) return;
     
     const reviewBody = this.modal.querySelector('#review-body-modal').value.trim();
     const assistedByCheckbox = this.modal.querySelector('#assisted-by-checkbox');
@@ -636,23 +689,16 @@ class ReviewModal {
         throw new Error('No PR loaded');
       }
       
-      const response = await fetch(`/api/pr/${pr.owner}/${pr.repo}/${pr.number}/submit-review`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          event: reviewEvent,
-          body: finalBody
-        })
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `Failed to ${isDraft ? 'submit draft' : 'submit'} review`);
+      const result = await this.postReview(pr, { event: reviewEvent, body: finalBody });
+      if (!result) {
+        // The user went back to the dialog.
+        this.setSubmittingState(false);
+        this.followLinkedPR();
+        if (handleBeforeUnload) window.removeEventListener('beforeunload', handleBeforeUnload);
+        return;
       }
-      
-      const result = await response.json();
+      // A draft read before this submit no longer counts.
+      if (window.prManager) window.prManager.draftGeneration = (window.prManager.draftGeneration || 0) + 1;
 
       // The review is on the host now; edits to posted comments follow it
       const editedUpdates = editedIds.length > 0
@@ -754,6 +800,9 @@ class ReviewModal {
       this.showError(error.message);
       // Restore normal state on error
       this.setSubmittingState(false);
+      this.followLinkedPR();
+      // The PR or the draft may be the reason: show them as they are now.
+      if (this.openedFor) window.prManager.refreshLinkedPR?.();
       // Remove beforeunload handler on error
       if (isDraft && handleBeforeUnload) {
         window.removeEventListener('beforeunload', handleBeforeUnload);

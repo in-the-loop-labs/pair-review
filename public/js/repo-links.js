@@ -327,6 +327,8 @@
    * @returns {string}
    */
   function hostName() {
+    const linkedPR = window.prManager?.linkedPR;
+    if (linkedPR?.hostName) return linkedPR.hostName;
     if (_currentLinks && _currentLinks.external && _currentLinks.external.name) {
       return _currentLinks.external.name;
     }
@@ -342,6 +344,9 @@
    * @returns {string|null}
    */
   function externalUrl() {
+    // The PR linked to a local review: the page's links do not know its number.
+    const linkedPR = window.prManager?.linkedPR;
+    if (linkedPR) return /^https?:\/\//i.test(linkedPR.url || '') ? linkedPR.url : null;
     if (!_currentLinks || !_currentLinks.external || !_currentLinks.external.url_template) {
       return null;
     }
@@ -355,7 +360,8 @@
    * @returns {string|null}
    */
   function externalIcon() {
-    if (_currentLinks && _currentLinks.external && _currentLinks.external.icon) {
+    if (_currentLinks && _currentLinks.external && _currentLinks.external.icon
+        && hostName() === (_currentLinks.external.name || 'GitHub')) {
       return _currentLinks.external.icon;
     }
     return null;
