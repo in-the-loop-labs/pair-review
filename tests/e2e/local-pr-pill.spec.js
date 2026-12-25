@@ -89,3 +89,16 @@ test.describe('The PR of a local review', () => {
     await expect(page.locator('.local-pr-menu')).toHaveCount(0);
   });
 });
+
+test('A renamed local review keeps its new name after a scope change', async ({ page }) => {
+  await page.route('**/api/local/2/name', (route) => route.fulfill({ json: { success: true } }));
+  await page.route('**/api/local/2/set-scope', (route) => route.fulfill({ json: { success: true, localMode: 'uncommitted', stats: {} } }));
+  await page.goto('/local/2');
+  const name = page.locator('#local-review-name');
+  await name.click();
+  await name.locator('input').fill('New name');
+  await name.locator('input').press('Enter');
+  await expect(name).toHaveText('New name');
+  await page.evaluate(() => window.localManager._handleScopeChange('staged', 'untracked'));
+  await expect(name).toHaveText('New name');
+});

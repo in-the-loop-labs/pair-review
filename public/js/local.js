@@ -1272,6 +1272,7 @@ class LocalManager {
     nameEl.dataset.listenerAttached = 'true';
 
     const reviewId = this.reviewId;
+    const localData = this.localData;
 
     nameEl.addEventListener('click', () => {
       if (nameEl.querySelector('input')) return; // already editing
@@ -1301,6 +1302,8 @@ class LocalManager {
             body: JSON.stringify({ name: newName })
           });
           if (!response.ok) throw new Error('Save failed');
+          // A scope change draws the header from here again.
+          if (localData) localData.name = newName;
           nameEl.dataset.currentName = newName || '';
           nameEl.textContent = newName || 'Untitled';
           nameEl.classList.toggle('unnamed', !newName);
