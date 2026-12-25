@@ -2,6 +2,7 @@
 /** Submitting a local review to its GitHub PR, on its page. GitHub's answers are mocked. */
 import { test, expect } from './fixtures.js';
 import { seedComment, reloadComments, cleanupAllComments } from './helpers.js';
+import { openLineCommentForm, waitForContentUpgrade } from './diff-dom.js';
 
 const PR = {
   number: 7, repository: 'test-owner/test-repo', chosen: false, title: 'Add the widget', author: 'octocat',
@@ -63,8 +64,8 @@ test.describe('Submitting a local review', () => {
   });
 
   test('names the PR, and asks before comments lose their line', async ({ page }) => {
-    const refusal = { status: 409, json: { code: 'comments_lose_line', error: '1 comment cannot be placed on its line in PR #7.' } };
-    const state = await mockPR(page, { submits: [refusal, refusal, posted] });
+    const refusal = { status: 409, json: { code: 'comments_lose_line', comments: [5], error: '1 comment cannot be placed on its line in PR #7.' } };
+    const state = await mockPR(page, { submits: [refusal, refusal, refusal, posted] });
     await page.goto('/local/2');
     await expect(page.locator('#local-pr-info a')).toContainText('#7');
     await openDialog(page);
@@ -72,10 +73,22 @@ test.describe('Submitting a local review', () => {
     await submitButton(page).click();
     const question = page.locator('#confirm-dialog');
     await expect(question).toContainText('1 comment cannot be placed on its line');
-    await question.getByRole('button', { name: 'Cancel' }).click();
+    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(question).toBeHidden();
     await expect(dialog(page)).toBeVisible();
     await expect(submitButton(page)).toBeEnabled();
     expect(state.requests).toHaveLength(1);
+
+    // Escape answers the question and leaves the dialog with what was typed.
+    await page.locator('#review-body-modal').fill('My summary');
+    await submitButton(page).click();
+    await expect(question).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(question).toBeHidden();
+    await expect(submitButton(page)).toBeEnabled();
+    await expect(page.locator('#review-body-modal')).toHaveValue('My summary');
+    expect(state.requests).toHaveLength(2);
 
     await submitButton(page).click();
     await question.getByRole('button', { name: 'Submit anyway' }).click();
@@ -84,9 +97,12 @@ test.describe('Submitting a local review', () => {
     expect(state.requests.map(({ body }) => [body.event, body.pr, body.allowFileLevel])).toEqual([
       ['COMMENT', { number: 7, url: PR.url }, undefined],
       ['COMMENT', { number: 7, url: PR.url }, undefined],
-      ['COMMENT', { number: 7, url: PR.url }, true]
+      ['COMMENT', { number: 7, url: PR.url }, undefined],
+      ['COMMENT', { number: 7, url: PR.url }, [5]]
     ]);
     expect(state.requests[0].client).toBeTruthy();
+    expect(state.requests[0].body.shownHead).toBe(await page.evaluate(() => window.prManager.shownHeadSha));
+    expect(state.requests[0].body.shownHead).toBeTruthy();
   });
 
   test('shows a refusal, and what became of the PR', async ({ page }) => {
@@ -131,6 +147,56 @@ test.describe('Submitting a local review', () => {
     await (await late).finished();
     await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 50); }));
     await expect(indicator).toHaveCount(0);
+  });
+
+  test('does not open without a PR, and the newest draft answer wins', async ({ page }) => {
+    const state = await mockPR(page);
+    await page.goto('/local/2');
+    await expect(page.locator('#local-pr-info a')).toContainText('#7');
+    const answers = [];
+    await page.unroute('**/api/local/2/sync-draft');
+    await page.route('**/api/local/2/sync-draft', (route) => { answers.push((json) => route.fulfill({ json })); });
+    for (const n of [1, 2]) {
+      await page.evaluate(() => window.prManager.refreshLinkedPR());
+      await expect.poll(() => answers.length).toBe(n);
+    }
+    answers[0](draft(1));
+    answers[1](draft(2));
+    await expect(page.locator('#pending-draft-indicator')).toContainText('2 comments');
+
+    state.answer = unlinked;
+    await page.evaluate(() => window.prManager.refreshLinkedPR());
+    await expect(page.locator('#local-pr-info a')).toHaveCount(0);
+    await page.evaluate(() => window.prManager.openReviewModal());
+    await expect(page.locator('.toast-error')).toContainText('not linked to a PR');
+    await expect(dialog(page)).toBeHidden();
+  });
+
+  for (const edited of [false, true]) test(`a comment ${edited ? 'names no version when the file changed after its diff' : 'names the version of the file it is written on'}`, async ({ page }) => {
+    const shown = 'a'.repeat(40);
+    await mockPR(page);
+    await page.route(/\/api\/local\/2\/diff(\?.*)?$/, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.diff = json.diff.replace(/^(diff --git a\/src\/utils\.js .*\n)(index .*\n)?/m, `$1index ${'c'.repeat(40)}..${shown} 100644\n`);
+      await route.fulfill({ response, json });
+    });
+    await page.route(/\/api\/reviews\/2\/file-contents\/src(%2F|\/)utils\.js/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), oldBlob: 'c'.repeat(40), newBlob: edited ? 'b'.repeat(40) : shown } });
+    });
+    await page.goto('/local/2');
+    await waitForContentUpgrade(page, 'src/utils.js');
+    try {
+      await openLineCommentForm(page, { file: 'src/utils.js', line: 3 });
+      await page.locator('.user-comment-form textarea').fill('A note');
+      const saved = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/reviews/2/comments'));
+      await page.locator('.save-comment-btn').click();
+      expect((await saved).postDataJSON().file_blob).toBe(edited ? null : shown);
+      await expect(page.locator('.user-comment-row')).toHaveCount(1);
+    } finally {
+      await cleanupAllComments(page, 2);
+    }
   });
 
   test('says that an edit of a posted comment is only here', async ({ page }) => {

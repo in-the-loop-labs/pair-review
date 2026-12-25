@@ -1242,7 +1242,7 @@ class LocalManager {
   /** Ask GitHub for the user's draft on the PR. When it cannot be asked, what is shown stays. */
   async _syncDraft() {
     const manager = window.prManager;
-    const generation = manager.draftGeneration;
+    const generation = manager.draftGeneration = (manager.draftGeneration || 0) + 1;
     try {
       const response = await fetch(`/api/local/${this.reviewId}/sync-draft`, { method: 'POST' });
       const { pendingDraft, syncSucceeded } = await response.json();
@@ -1559,6 +1559,8 @@ class LocalManager {
       }
 
       const data = await response.json();
+      // An approval names the commit it is about (ReviewModal.postReview).
+      manager.shownHeadSha = data.head_sha;
       const diffContent = data.diff || '';
       const stats = data.stats || {};
       const generatedFiles = new Set(data.generated_files || []);

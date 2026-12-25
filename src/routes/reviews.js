@@ -27,6 +27,7 @@ const validateReviewId = require('./middleware/validate-review-id');
 const { reviewScope, scopeIncludes, includesBranch } = require('../local-scope');
 const { findMergeBase } = require('../local-review');
 const { blobAt, workingBlobs } = require('../providers/local-pr-comments');
+const { currentVersion, analyzedVersion } = require('../providers/comment-version');
 
 const router = express.Router();
 
@@ -91,7 +92,7 @@ router.get('/api/reviews/:reviewId/comments', validateReviewId, async (req, res)
  */
 router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res) => {
   try {
-    const { file: rawFile, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title } = req.body;
+    const { file: rawFile, line_start, line_end, diff_position, side, commit_sha, body, parent_id, type, title, file_blob } = req.body;
     // The repository-relative path the diff, the pane and GitHub use. A
     // comment posted as `./src/a.js` (an agent through the chat API) was
     // stored so: drawn on a context copy of the changed file, listed as
@@ -120,8 +121,12 @@ router.post('/api/reviews/:reviewId/comments', validateReviewId, async (req, res
     let commentId;
 
     if (line_start) {
-      // Line-level comment
+      // Line-level comment. The page says which version of the file it shows.
+      const fileBlob = file_blob === undefined
+        ? await currentVersion({ db, review: req.review, file })
+        : /^[0-9a-f]{7,64}$/.test(file_blob) ? file_blob : null;
       commentId = await commentRepo.createLineComment({
+        file_blob: fileBlob,
         review_id: req.reviewId,
         file,
         line_start,
@@ -766,8 +771,9 @@ router.post('/api/reviews/:reviewId/suggestions/:id/adopt', validateReviewId, as
     }, formatConfig);
 
     // Atomically adopt: create user comment and update suggestion status in one transaction
+    const fileBlob = await analyzedVersion({ db, review: req.review, suggestion });
     const userCommentId = await withTransaction(db, async () => {
-      const ucId = await commentRepo.adoptSuggestion(id, formattedBody);
+      const ucId = await commentRepo.adoptSuggestion(id, formattedBody, { fileBlob });
       await commentRepo.updateSuggestionStatus(id, 'adopted', ucId);
       return ucId;
     });
@@ -833,8 +839,9 @@ router.post('/api/reviews/:reviewId/suggestions/:id/edit', validateReviewId, asy
     const formattedBody = editedText.trim();
 
     // Atomically adopt: create user comment and update suggestion status in one transaction
+    const fileBlob = await analyzedVersion({ db, review: req.review, suggestion });
     const userCommentId = await withTransaction(db, async () => {
-      const ucId = await commentRepo.adoptSuggestion(id, formattedBody);
+      const ucId = await commentRepo.adoptSuggestion(id, formattedBody, { fileBlob });
       await commentRepo.updateSuggestionStatus(id, 'adopted', ucId);
       return ucId;
     });
@@ -1011,7 +1018,8 @@ router.get('/api/reviews/:reviewId/file-content/:fileName(*)', validateReviewId,
           const git = simpleGit(localPath);
           const content = await git.show([`${localHeadSha}:${fileName}`]);
           const lines = content.split('\n');
-          return res.json({ fileName, lines, totalLines: lines.length });
+          const blob = await blobAt(localPath, `${localHeadSha}:${fileName}`);
+          return res.json({ fileName, lines, totalLines: lines.length, blob });
         } catch (gitError) {
           logger.debug(`Could not read file ${fileName} from HEAD: ${gitError.message}, falling back to working directory`);
         }

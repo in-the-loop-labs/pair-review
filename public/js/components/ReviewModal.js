@@ -266,6 +266,10 @@ class ReviewModal {
    */
   show() {
     if (!this.modal) return;
+    if (window.PAIR_REVIEW_LOCAL_MODE && !window.prManager?.linkedPR) {
+      window.toast?.showError('This review is not linked to a PR.');
+      return;
+    }
 
     this.openedFor = window.prManager?.linkedPR || null;
     this.prChanged = false;
@@ -400,7 +404,7 @@ class ReviewModal {
   followLinkedPR() {
     if (!this.isVisible || this.isSubmitting || !this.openedFor) return;
     const linked = window.prManager?.linkedPR;
-    const changed = linked?.number !== this.openedFor.number || linked.url !== this.openedFor.url;
+    const changed = !this.isStillLinked(this.openedFor);
     if (changed === this.prChanged) return;
     this.prChanged = changed;
     this.modal.querySelector('#submit-review-btn-modal').disabled = changed;
@@ -413,7 +417,13 @@ class ReviewModal {
     }
   }
 
-  /** Send the review. Local mode names the PR it is meant for. */
+  /** Whether the page still shows the PR a review was opened for; always in PR mode. */
+  isStillLinked(openedFor) {
+    const linked = window.prManager?.linkedPR;
+    return !openedFor || (linked?.number === openedFor.number && linked.url === openedFor.url);
+  }
+
+  /** Send the review. Local mode names the PR it is meant for, and the commit the page shows. */
   async postReview(pr, review) {
     const linked = this.openedFor;
     const url = linked ? `/api/local/${pr.id}/submit-review`
@@ -421,21 +431,25 @@ class ReviewModal {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(linked ? { ...review, pr: { number: linked.number, url: linked.url } } : review)
+      body: JSON.stringify(linked ? {
+        ...review, pr: { number: linked.number, url: linked.url }, shownHead: window.prManager.shownHeadSha
+      } : review)
     });
     if (response.ok) return response.json();
 
-    const { error, code } = await response.json();
-    if (code !== 'comments_lose_line' || review.allowFileLevel) {
+    const { error, code, comments } = await response.json();
+    if (code !== 'comments_lose_line') {
       throw new Error(error || `Failed to ${review.event === 'DRAFT' ? 'submit draft' : 'submit'} review`);
     }
     const choice = await window.confirmDialog.show({
       title: 'Post without line numbers?',
       message: error,
       confirmText: 'Submit anyway',
-      confirmClass: 'btn-primary'
+      confirmClass: 'btn-primary',
+      focusCancel: true
     });
-    return choice === 'confirm' ? this.postReview(pr, { ...review, allowFileLevel: true }) : null;
+    // Only for the comments that were asked about; the server asks again for others.
+    return choice === 'confirm' ? this.postReview(pr, { ...review, allowFileLevel: comments }) : null;
   }
 
   /**
@@ -689,16 +703,18 @@ class ReviewModal {
         throw new Error('No PR loaded');
       }
       
+      const { openedFor } = this;
       const result = await this.postReview(pr, { event: reviewEvent, body: finalBody });
       if (!result) {
         // The user went back to the dialog.
         this.setSubmittingState(false);
+        this.modal.querySelector('#submit-review-btn-modal').focus();
         this.followLinkedPR();
         if (handleBeforeUnload) window.removeEventListener('beforeunload', handleBeforeUnload);
         return;
       }
       // A draft read before this submit no longer counts.
-      if (window.prManager) window.prManager.draftGeneration = (window.prManager.draftGeneration || 0) + 1;
+      if (window.prManager && this.isStillLinked(openedFor)) window.prManager.draftGeneration = (window.prManager.draftGeneration || 0) + 1;
 
       // The review is on the host now; edits to posted comments follow it
       const editedUpdates = editedIds.length > 0
@@ -766,7 +782,7 @@ class ReviewModal {
       }
 
       // Update the pending draft indicator and modal state
-      if (window.prManager?.currentPR) {
+      if (window.prManager?.currentPR && this.isStillLinked(openedFor)) {
         if (isDraft) {
           // Draft submission: update pending draft with new info from server
           const pendingDraft = {
@@ -787,7 +803,7 @@ class ReviewModal {
         // html_url (correct host + `/pull/`) rather than the review's html_url,
         // which some alt-hosts return as a github.com `/issues/<n>` URL. Never
         // assume github.com — see resolveDraftPrUrl.
-        const prUrl = ReviewModal.resolveDraftPrUrl(pr, result);
+        const prUrl = openedFor ? window.PostedComment.safeUrl(openedFor.url) : ReviewModal.resolveDraftPrUrl(pr, result);
         if (prUrl) {
           setTimeout(() => {
             window.open(prUrl, '_blank');

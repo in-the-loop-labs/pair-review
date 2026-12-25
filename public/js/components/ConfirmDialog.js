@@ -93,6 +93,8 @@ class ConfirmDialog {
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        // Only this dialog closes, not one under it.
+        e.stopImmediatePropagation();
         this.handleCancel();
       } else if (e.key === 'Enter') {
         // Only trigger if confirm button exists and is enabled, and not in a textarea
@@ -101,6 +103,8 @@ class ConfirmDialog {
         if (confirmBtn && !confirmBtn.disabled && window.getComputedStyle(confirmBtn).display !== 'none') {
           // Don't intercept Enter in textareas or input fields
           if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+          // A focused button of this dialog does what it says.
+          if (e.target.tagName === 'BUTTON' && this.modal.contains(e.target)) return;
           e.preventDefault();
           this.handleConfirm();
         }
@@ -123,6 +127,7 @@ class ConfirmDialog {
    * @param {string} options.secondaryClass - Secondary button class (default: "btn-secondary")
    * @param {string} options.checkboxLabel - When set, renders a checkbox between the message and
    *   the buttons (e.g. "Don't ask again"). Opt-in: omit it and no checkbox exists.
+   * @param {boolean} options.focusCancel - Put the focus on Cancel, for a step that cannot be undone
    * @param {Function} options.onConfirm - Callback when confirmed. Receives
    *   `{ checkboxChecked: boolean }` (always false when no checkboxLabel was given).
    * @param {Function} options.onSecondary - Callback when secondary clicked (optional)
@@ -224,6 +229,7 @@ class ConfirmDialog {
       // Show modal
       this.modal.style.display = 'flex';
       this.isVisible = true;
+      if (options.focusCancel) cancelBtn?.focus();
     });
   }
 

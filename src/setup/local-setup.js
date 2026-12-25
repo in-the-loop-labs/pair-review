@@ -165,6 +165,7 @@ async function setupLocalReview({ db, targetPath, onProgress, config, flags = {}
     }
 
     localReviewDiffs.set(sessionId, { diff, stats, digest });
+    await storeRepo.saveLocalDiff(sessionId, { diff, stats, digest });
 
     progress({ step: 'store', status: 'completed', message: `Review session ${sessionId} stored` });
   } catch (err) {

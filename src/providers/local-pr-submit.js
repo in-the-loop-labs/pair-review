@@ -5,7 +5,6 @@
  * decides whether the checkout and its comments fit the PR.
  */
 
-const { ReviewRepository } = require('../database');
 const { GitWorktreeManager } = require('../git/worktree');
 const { resolveHostName } = require('../links/repo-links');
 const { buildReviewComments } = require('../utils/diff-annotator');
@@ -13,7 +12,7 @@ const { parseUnifiedDiffPatches } = require('../utils/diff-file-list');
 const { resolveBindingRepositoryForHost } = require('../utils/host-resolution');
 const { syncPendingDraft, serializePendingDraft } = require('./draft-sync');
 const { linkedLocalPR } = require('./local-pr');
-const { blobAt, workingBlobs } = require('./local-pr-comments');
+const { blobAt } = require('./local-pr-comments');
 const { submitReview, SubmitReviewError } = require('./review-submit');
 const logger = require('../utils/logger');
 
@@ -22,33 +21,8 @@ const refuse = (code, message, status = 409) => new SubmitReviewError(message, {
 const httpUrl = (url) => (/^https?:\/\//i.test(url || '') ? url : null);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** The right-hand blob id of each file in a stored diff. */
-function shownBlobs(diff) {
-  return new Map([...parseUnifiedDiffPatches(diff || '')].map(([file, patch]) => [
-    file, patch.split(/^@@/m, 1)[0].match(/^index [0-9a-f]+\.\.([0-9a-f]+)/m)?.[1] || null
-  ]));
-}
-
-/**
- * The files whose line numbers mean the same in the PR: the working file is the
- * PR's version, and so is what the review shows, which is its stored diff or,
- * for a context file, the file at the review's HEAD.
- */
-async function filesAsInPR({ db, reviewId, localPath, localHeadSha, headSha, files }) {
-  const working = await workingBlobs(localPath, files);
-  const shown = shownBlobs((await new ReviewRepository(db).getLocalDiff(reviewId))?.diff);
-  const same = await Promise.all(files.map(async (file) => {
-    const blob = working.get(file);
-    if (!blob || blob !== await blobAt(localPath, `${headSha}:${file}`)) return false;
-    if (!shown.has(file)) return blob === await blobAt(localPath, `${localHeadSha}:${file}`);
-    // A diff stored by an earlier version has abbreviated ids.
-    return Boolean(shown.get(file) && blob.startsWith(shown.get(file)));
-  }));
-  return new Set(files.filter((_, i) => same[i]));
-}
-
 /** Check the PR and the checkout as they are now; gives `submitReview` what it needs to send the comments. */
-async function prepare({ db, reviewId, event, allowFileLevel, link, client, generateDiff }, comments) {
+async function prepare({ event, shownHead, allowFileLevel, link, client, generateDiff }, comments) {
   const { owner, repo, number, localPath } = link;
   const prData = await client.fetchPullRequest(owner, repo, number);
 
@@ -61,10 +35,10 @@ async function prepare({ db, reviewId, event, allowFileLevel, link, client, gene
     throw refuse('head_differs',
       `Your checkout is not on the latest commit of PR #${number}. Push or pull so that both are the same, then submit again.`);
   }
-  if (event === 'APPROVE' && link.localHeadSha !== head) {
+  if (event === 'APPROVE' && shownHead !== head) {
     throw refuse('diff_outdated', 'There are commits this page does not show yet. Refresh the diff before you approve.');
   }
-  if (comments.length === 0) return { prData };
+  if (comments.length === 0) return { prData, commitSha: head };
 
   let diffContent;
   try {
@@ -84,16 +58,20 @@ async function prepare({ db, reviewId, event, allowFileLevel, link, client, gene
       `PR #${number} does not change ${outside.join(', ')}, so GitHub does not take comments there. Dismiss them or move them to a file of the PR, then submit again.`);
   }
 
-  const same = await filesAsInPR({ db, reviewId, localPath, localHeadSha: link.localHeadSha, headSha: head, files });
-  // The base a comment on a deleted line was written on is not stored.
-  const trustAnchor = (comment) => comment.side !== 'LEFT' && same.has(comment.file);
-  const moved = buildReviewComments(comments, diffContent, { trustAnchor })
-    .filter((sent, i) => sent.isFileLevel && comments[i].is_file_level !== 1).length;
-  if (moved > 0 && !allowFileLevel) {
-    throw refuse('comments_lose_line',
-      `${plural(moved, 'comment')} cannot be placed on ${moved === 1 ? 'its' : 'their'} line in PR #${number}. ${moved === 1 ? 'It' : 'They'} would be posted on the file, starting with the line number.`);
+  const versions = new Map(await Promise.all(files.map(async (file) => [file, await blobAt(localPath, `${head}:${file}`)])));
+  // A line number holds in the version of the file it was written on. The base a
+  // comment on a deleted line was written on is not stored.
+  const trustAnchor = ({ side, file, file_blob: written }) =>
+    side !== 'LEFT' && Boolean(written && versions.get(file)?.startsWith(written));
+  const sent = buildReviewComments(comments, diffContent, { trustAnchor });
+  const moved = comments.filter((comment, i) => sent[i].isFileLevel && comment.is_file_level !== 1).map(({ id }) => id);
+  if (moved.some((id) => !allowFileLevel.includes(id))) {
+    const one = moved.length === 1;
+    throw Object.assign(refuse('comments_lose_line',
+      `${plural(moved.length, 'comment')} cannot be placed on ${one ? 'its' : 'their'} line in PR #${number}. ${one ? 'It' : 'They'} would be posted on the file, starting with the line number.`),
+    { comments: moved });
   }
-  return { prData, diffContent, trustAnchor };
+  return { prData, diffContent, trustAnchor, commitSha: head };
 }
 
 /**
@@ -106,12 +84,13 @@ async function prepare({ db, reviewId, event, allowFileLevel, link, client, gene
  * @param {string} params.event - One of `SUBMIT_EVENTS`
  * @param {string} [params.body]
  * @param {{number: number, url: string}} params.pr - The PR the page shows; refused when another one is linked
- * @param {boolean} [params.allowFileLevel] - The user agreed that comments lose their line
+ * @param {string} [params.shownHead] - The commit the page shows; an approval must be of that one
+ * @param {Array<number>} [params.allowFileLevel] - Comments the user agreed may lose their line
  * @param {string} [params.sourceClientId]
  * @param {Object} [params._deps] - As for `linkedLocalPR`, and `generateDiff`
  * @returns {Promise<Object>} As `submitReview`
  */
-async function submitLocalReview({ db, config, reviewId, event, body, pr, allowFileLevel = false, sourceClientId, _deps }) {
+async function submitLocalReview({ db, config, reviewId, event, body, pr, shownHead, allowFileLevel = [], sourceClientId, _deps }) {
   const link = await linkedLocalPR({ db, config, reviewId, _deps });
   if (!link || link.number !== pr?.number || link.url !== pr.url) {
     throw refuse('pr_changed', 'The PR of this review has changed. Refresh the page, then submit again.');
@@ -122,7 +101,7 @@ async function submitLocalReview({ db, config, reviewId, event, body, pr, allowF
   const result = await submitReview({
     db, reviewId, owner, repo, prNumber: number, event, body, client, sourceClientId,
     hostName: resolveHostName(config, resolveBindingRepositoryForHost(owner, repo, config, host), host),
-    prepare: (comments) => prepare({ db, reviewId, event, allowFileLevel, link, client, generateDiff }, comments)
+    prepare: (comments) => prepare({ event, shownHead, allowFileLevel, link, client, generateDiff }, comments)
   });
   return { ...result, github_url: httpUrl(result.github_url) };
 }

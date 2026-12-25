@@ -37,7 +37,7 @@ class SubmitReviewError extends Error {
  */
 async function loadSubmittableComments(db, reviewId) {
   const rows = await query(db, `
-    SELECT id, file, line_start, line_end, body, diff_position, side, commit_sha, is_file_level
+    SELECT id, file, line_start, line_end, body, diff_position, side, commit_sha, is_file_level, file_blob
     FROM comments
     WHERE review_id = ? AND source = 'user' AND ${CommentRepository.pendingCommentSql('comments')}
     ORDER BY file, line_start
@@ -73,7 +73,7 @@ async function loadSubmittableComments(db, reviewId) {
  * @param {Array<Object>} [params.comments] - Rows to send instead of the
  *   reviewer's own comments (headless runs send AI suggestions)
  * @param {(row: Object) => string} [params.formatBody] - See buildReviewComments
- * @param {(comments: Array<Object>) => Promise<{prData: Object, diffContent?: string, trustAnchor?: Function}>} [params.prepare] -
+ * @param {(comments: Array<Object>) => Promise<{prData: Object, diffContent?: string, trustAnchor?: Function, commitSha?: string}>} [params.prepare] -
  *   Checks the comments about to be sent, and gives what the caller cannot know
  *   before. Runs inside the one submit of the review; throws to refuse.
  * @param {string} [params.hostName] - Display name of the host, for the message
@@ -107,7 +107,8 @@ async function writeReview({
   const githubClient = client || new deps.GitHubClient(credential);
   const comments = suppliedComments || await loadSubmittableComments(db, reviewId);
 
-  if (prepare) ({ prData, diffContent = '', trustAnchor } = await prepare(comments));
+  let commitSha;
+  if (prepare) ({ prData, diffContent = '', trustAnchor, commitSha } = await prepare(comments));
   const sentComments = buildReviewComments(comments, diffContent, { formatBody, trustAnchor });
 
   logger.log('API', `${isDraft ? 'Creating draft review' : 'Submitting review'} for PR #${prNumber} with ${comments.length} comments`, 'cyan');
@@ -130,6 +131,8 @@ async function writeReview({
   }
   const prNodeId = prData.node_id ?? null;
   const prContext = buildSubmitPrContext({ owner, repo, prNumber, existingDraft, prData });
+  // A new review is of the commit that was checked, even if someone pushes now.
+  if (commitSha) prContext.commitSha = commitSha;
 
   let githubReview;
   try {

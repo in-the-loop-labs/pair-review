@@ -68,6 +68,7 @@ describe('comment posting storage and legacy upgrade', () => {
     setupSchema(db);
     expect(db.pragma('user_version', { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(db.pragma('table_info(reviews)').map((column) => column.name)).toContain('associated_prs');
+    expect(db.pragma('table_info(comments)').map((column) => column.name)).toContain('file_blob');
     expect(db.prepare('SELECT status FROM comments ORDER BY id').all().map(c => c.status)).toEqual(['active', 'submitted', 'inactive']);
     expect(db.prepare('SELECT id FROM github_reviews').all()).toEqual([{ id: 2 }]);
     const repo = new GitHubReviewRepository(db);

@@ -861,18 +861,19 @@ function linkedPRHandler(action) {
     } catch (error) {
       logger.warn(`PR of local review ${reviewId}: ${error.message}`);
       const known = error instanceof SubmitReviewError || [401, 403, 404, 409, 429].includes(error.status);
-      res.status(known ? error.status : 500).json({ error: error.message, code: error.code });
+      res.status(known ? error.status : 500).json({ error: error.message, code: error.code, comments: error.comments });
     }
   };
 }
 
 router.post('/api/local/:reviewId/sync-draft', linkedPRHandler(syncLocalDraft));
 router.post('/api/local/:reviewId/submit-review', linkedPRHandler((context, req) => {
-  const { event, body, pr, allowFileLevel } = req.body || {};
+  const { event, body, pr, shownHead, allowFileLevel } = req.body || {};
   if (!SUBMIT_EVENTS.includes(event)) {
     throw new SubmitReviewError('Invalid review event. Must be APPROVE, REQUEST_CHANGES, COMMENT, or DRAFT');
   }
-  return submitLocalReview({ ...context, event, body, pr, allowFileLevel: allowFileLevel === true, sourceClientId: req.get('X-Client-Id') });
+  return submitLocalReview({ ...context, event, body, pr, shownHead,
+    allowFileLevel: Array.isArray(allowFileLevel) ? allowFileLevel : [], sourceClientId: req.get('X-Client-Id') });
 }));
 
 /**
@@ -1057,6 +1058,7 @@ router.get('/api/local/:reviewId/diff', async (req, res) => {
     }
     res.json({
       diff: diffContent || '',
+      head_sha: review.local_head_sha,
       generated_files: generatedFiles,
       hunk_hashes_by_file: hunkHashesByFile,
       stats: {
