@@ -35,10 +35,10 @@ async function currentVersion({ db, review, file }) {
   return blob && working.startsWith(blob) ? working : null;
 }
 
-/** The working files as they are now: blob id, and when each was last written. */
+/** The working files as they are now: blob id, and when each last changed (ctime: a file moved away and back keeps its mtime). */
 async function readVersions(localPath, files) {
   const blobs = await workingBlobs(localPath, files);
-  return new Map([...blobs].map(([file, blob]) => [file, { blob, written: fs.statSync(path.join(localPath, file)).mtimeMs }]));
+  return new Map([...blobs].map(([file, blob]) => [file, { blob, changed: fs.statSync(path.join(localPath, file)).ctimeMs }]));
 }
 
 /**
@@ -67,7 +67,7 @@ async function withFileVersions(db, { worktreePath, prMetadata, changedFiles }, 
     `, [result.runId, result.runId]);
     for (const { id, file } of suggestions.map(canonicalCommentRow)) {
       const [was, is] = [before.get(file), after.get(file)];
-      if (was && is && was.blob === is.blob && was.written === is.written) {
+      if (was && is && was.blob === is.blob && was.changed === is.changed) {
         await run(db, 'UPDATE comments SET file_blob = ? WHERE id = ?', [is.blob, id]);
       }
     }

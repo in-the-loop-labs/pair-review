@@ -1039,8 +1039,9 @@ file, with a note. The header also says how many commits the checkout is ahead o
 
 While a PR is linked, **Submit Review** sends the local review to it, and the toolbar shows the draft review you have there.
 The checkout must be on the PR's latest commit: push or pull first. A comment keeps its line only if the PR has
-the version of the file it was written on; for comments from before this was recorded, and for suggestions of external
-analysis tools, that is not known. pair-review asks before it posts any other comment on the file, with its line
+the version of the file it was written on; that is not known for comments from before this was
+recorded, and for suggestions on files that changed during the analysis or are not among the review's changed files, or
+from an external analysis tool run on its own. pair-review asks before it posts any other comment on the file, with its line
 number in the text; comments on deleted lines are always posted that way. Comments on files the PR does not change are refused.
 
 ## Claude Code Plugins

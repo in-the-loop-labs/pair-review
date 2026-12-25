@@ -14,6 +14,7 @@ const { ReviewRepository, CommentRepository, AnalysisRunRepository } = require('
 const { chooseLocalPR, unlinkLocalPR } = require('../../src/providers/local-pr');
 const localReview = require('../../src/local-review');
 const Analyzer = require('../../src/ai/analyzer');
+const { withFileVersions } = require('../../src/providers/comment-version');
 
 const numbered = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `line ${from + i}\n`).join('');
 
@@ -208,6 +209,20 @@ describe('submitting a local review to its PR', () => {
       });
       expect((await submit()).body.code).toBe('comments_lose_line');
     });
+  });
+
+  it('asks about a suggestion when its file was swapped out and back during the analysis', async () => {
+    const file = path.join(checkout, 'a.txt');
+    await withFileVersions(db, { worktreePath: checkout, prMetadata: { reviewType: 'local' }, changedFiles: ['a.txt'] }, async () => {
+      fs.renameSync(file, `${file}.away`);
+      write('a.txt', EDITED);
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      fs.renameSync(`${file}.away`, file);
+      await new AnalysisRunRepository(db).create({ id: 'run', reviewId: id });
+      await new CommentRepository(db).bulkInsertAISuggestions(id, 'run', [{ file: 'a.txt', line_start: 30, line_end: 30, old_or_new: 'NEW', type: 'bug', title: 't', description: 'd' }]);
+      return { runId: 'run' };
+    });
+    expect(db.prepare("SELECT file_blob FROM comments WHERE ai_run_id = 'run'").get().file_blob).toBe(null);
   });
 
   it('names the commit a diff was made on, not a newer one of the review', async () => {
