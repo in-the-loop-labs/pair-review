@@ -1297,7 +1297,7 @@ router.get('/api/file-content-original/:fileName(*)', async (req, res) => {
   }
 });
 
-// Publication actions are PR-only. Local reviews have no host identity.
+// Publication actions are PR-only. A local review can post, but has no history or updates here.
 router.get('/api/reviews/:id/submissions', async (req, res) => {
   try {
     const db = req.app.get('db');

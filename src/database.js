@@ -573,6 +573,15 @@ function preferredNodeId(stored, other) {
   return stored == null || (/^\d+$/.test(stored) && other != null) ? other : stored;
 }
 
+/** Under the write lock, so that a second process starting now waits and then finds the column (as in migration 59). */
+function addTextColumn(db, table, column) {
+  db.transaction(() => {
+    if (tableExists(db, table) && !columnExists(db, table, column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    }
+  }).immediate();
+}
+
 const MIGRATIONS = {
   // Migration to version 1: handles all legacy column additions
   1: (db) => {
@@ -2551,27 +2560,21 @@ const MIGRATIONS = {
   // Migration to version 61: a local review's own records of its GitHub PRs, by branch (JSON).
   61: (db) => {
     console.log('Running migration to schema version 61: the PR of a local review...');
-    if (tableExists(db, 'reviews') && !columnExists(db, 'reviews', 'associated_prs')) {
-      db.prepare('ALTER TABLE reviews ADD COLUMN associated_prs TEXT').run();
-    }
+    addTextColumn(db, 'reviews', 'associated_prs');
     console.log('Migration to schema version 61 complete');
   },
 
   // Migration to version 62: which PR a local review's PR comment belongs to.
   62: (db) => {
     console.log('Running migration to schema version 62: the PR of an external comment...');
-    if (tableExists(db, 'external_comments') && !columnExists(db, 'external_comments', 'pull_request')) {
-      db.prepare('ALTER TABLE external_comments ADD COLUMN pull_request TEXT').run();
-    }
+    addTextColumn(db, 'external_comments', 'pull_request');
     console.log('Migration to schema version 62 complete');
   },
 
   // Migration to version 63: the file version a local review's comment was written on.
   63: (db) => {
     console.log('Running migration to schema version 63: the file version of a comment...');
-    if (tableExists(db, 'comments') && !columnExists(db, 'comments', 'file_blob')) {
-      db.prepare('ALTER TABLE comments ADD COLUMN file_blob TEXT').run();
-    }
+    addTextColumn(db, 'comments', 'file_blob');
     console.log('Migration to schema version 63 complete');
   }
 };
