@@ -26,6 +26,7 @@ const { getPRFileContentSpecs } = require('../utils/pr-file-blob-cache');
 const validateReviewId = require('./middleware/validate-review-id');
 const { reviewScope, scopeIncludes, includesBranch } = require('../local-scope');
 const { findMergeBase } = require('../local-review');
+const { blobAt, workingBlobs } = require('../providers/local-pr-comments');
 
 const router = express.Router();
 
@@ -1319,16 +1320,19 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
 
       // Determine old-side git ref based on scope
       const { start, end } = reviewScope(review);
+      // The base branch the page chose for its diff (GET /api/local/:id/diff?base=).
+      const baseBranch = /^[\w.\-/]+$/.test(req.query.base || '') ? req.query.base : review.local_base_branch;
+      let oldSpec = null;
 
       if (status !== 'added') {
         if (includesBranch(start)) {
-          if (!review.local_base_branch) {
+          if (!baseBranch) {
             // No base branch configured — old side unavailable
             oldContents = null;
           } else {
             try {
-              const mergeBaseSha = await findMergeBase(localPath, review.local_base_branch);
-              oldContents = await gitShow(localPath, `${mergeBaseSha}:${oldFilePath}`);
+              const mergeBaseSha = await findMergeBase(localPath, baseBranch);
+              oldSpec = `${mergeBaseSha}:${oldFilePath}`;
             } catch (mbError) {
               logger.warn(`Could not find merge-base for old file: ${mbError.message}`);
               oldContents = null;
@@ -1336,11 +1340,12 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
           }
         } else if (scopeIncludes(start, end, 'staged')) {
           // Staged is in scope but not branch — old is HEAD
-          oldContents = await gitShow(localPath, `HEAD:${oldFilePath}`);
+          oldSpec = `HEAD:${oldFilePath}`;
         } else {
           // Unstaged only — old is the index (staged version)
-          oldContents = await gitShow(localPath, `:${oldFilePath}`);
+          oldSpec = `:${oldFilePath}`;
         }
+        if (oldSpec) oldContents = await gitShow(localPath, oldSpec);
       }
 
       if (status !== 'deleted') {
@@ -1351,7 +1356,12 @@ router.get('/api/reviews/:reviewId/file-contents/:fileName(*)', validateReviewId
       const rejection = checkContent(oldContents, newContents);
       if (rejection) return res.json({ fileName, ...rejection });
 
-      return res.json({ fileName, oldContents, newContents });
+      // Which versions these are: the page's diff may be older than the files.
+      return res.json({
+        fileName, oldContents, newContents,
+        oldBlob: oldContents == null ? null : await blobAt(localPath, oldSpec),
+        newBlob: newContents == null ? null : (await workingBlobs(localPath, [fileName])).get(fileName) || null
+      });
     }
 
     // --- PR mode ---

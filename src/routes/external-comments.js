@@ -11,9 +11,9 @@
  *   --- SYNC ROUTES --- : POST /api/reviews/:reviewId/external-comments/sync
  *   --- FETCH ROUTES --- : GET /api/reviews/:reviewId/external-comments
  *
- * Canonical PR-mode predicate: `isPRMode(review)`. Use it from EVERY route
- * in this file — sync and fetch must agree on what counts as a PR review,
- * otherwise the two endpoints diverge on local-mode handling.
+ * PR-mode reviews (`isPRMode`) read their own PR. A local review reads the PR
+ * linked to it (`linkedLocalPR`); its rows name that PR in `pull_request`, so
+ * a review that is linked to another PR never shows the earlier one's comments.
  */
 
 const express = require('express');
@@ -25,6 +25,8 @@ const {
 } = require('../database');
 const { getAdapter } = require('../external');
 const { GitHubApiError } = require('../github/client');
+const { linkedLocalPR } = require('../providers/local-pr');
+const { anchorThreads } = require('../providers/local-pr-comments');
 const logger = require('../utils/logger');
 const { resolveBindingRepositoryFromPR } = require('../config');
 const { resolveRecordedHost } = require('../utils/host-resolution');
@@ -46,7 +48,7 @@ const defaults = {
 };
 
 /**
- * In-flight sync registry keyed by `${reviewId}:${source}`.
+ * In-flight sync registry keyed by `${reviewId}:${source}`, plus the PR in local mode.
  *
  * Page-load auto-sync and the manual "refresh external comments" button
  * can race. When a sync is already running for a (reviewId, source) pair,
@@ -109,25 +111,8 @@ function isPRMode(review) {
   return true;
 }
 
-/**
- * Run a full sync for one (reviewId, source) pair. Idempotent. Throws
- * domain errors (Error / GitHubApiError) — the route handler catches them
- * and maps them to HTTP responses.
- *
- * @param {Object} params
- * @param {Object} params.db - Database handle
- * @param {Object} params.config - Server config (for token lookup)
- * @param {Object} params.review - Validated review row
- * @param {string} params.source - Adapter source name (e.g. 'github')
- * @param {Object} [params._deps] - Test overrides for { GitHubClient, getGitHubToken, getAdapter, resolveHostBinding, resolveBindingRepositoryFromPR }
- * @returns {Promise<{count: number, lostAnchors: number, syncedAt: string}>}
- */
-async function executeSync({ db, config, review, source, _deps }) {
-  const deps = { ...defaults, ..._deps };
-
-  // Look up adapter — throws on unknown sources, caught by the route.
-  const adapter = deps.getAdapter(source);
-
+/** The client and PR of a PR-mode review. */
+async function resolvePRModeSource({ db, config, review, adapter, _deps }) {
   // Parse owner/repo BEFORE resolving credentials: the repository drives
   // binding-aware credential resolution (per-repo api_host/token for
   // alt-host repos), so it must be validated first.
@@ -170,13 +155,34 @@ async function executeSync({ db, config, review, source, _deps }) {
   // Git host. Alt-hosts don't implement GitHub's deprecated `position`
   // field, so it drives line-based anchoring in `mapComment` below.
   const { client, isAltHost } = adapter.resolveCredentials(config || {}, review.repository, _deps, { storedHost });
+  return { client, isAltHost, owner, repo, number: review.pr_number };
+}
 
-  const apiRows = await adapter.fetchComments({
-    client,
-    owner,
-    repo,
-    pull_number: review.pr_number
-  });
+/**
+ * Run a full sync for one (reviewId, source) pair. Idempotent. Throws
+ * domain errors (Error / GitHubApiError) — the route handler catches them
+ * and maps them to HTTP responses.
+ *
+ * @param {Object} params
+ * @param {Object} params.db - Database handle
+ * @param {Object} params.config - Server config (for token lookup)
+ * @param {Object} params.review - Validated review row
+ * @param {Object|null} [params.localPR] - Local reviews: the linked PR (`linkedLocalPR`)
+ * @param {string} params.source - Adapter source name (e.g. 'github')
+ * @param {Object} [params._deps] - Test overrides for { GitHubClient, getGitHubToken, getAdapter, resolveHostBinding, resolveBindingRepositoryFromPR }
+ * @returns {Promise<{count: number, lostAnchors: number, syncedAt: string}>}
+ */
+async function executeSync({ db, config, review, localPR = null, source, _deps }) {
+  const deps = { ...defaults, ..._deps };
+
+  // Look up adapter — throws on unknown sources, caught by the route.
+  const adapter = deps.getAdapter(source);
+
+  const { client, isAltHost, owner, repo, number } = localPR
+    ? { ...localPR, client: localPR.connect(), isAltHost: Boolean(localPR.host) }
+    : await resolvePRModeSource({ db, config, review, adapter, _deps });
+
+  const apiRows = await adapter.fetchComments({ client, owner, repo, pull_number: number });
 
   // Map raw API rows and filter out "lost anchors" (BOTH current AND original
   // position fields null — unrenderable). Counting them lets the UI tell the
@@ -232,10 +238,10 @@ async function executeSync({ db, config, review, source, _deps }) {
   const performWrites = async () => {
     await withTransaction(db, async () => {
       for (const mapped of mappedRows) {
-        await repository.upsert(review.id, source, mapped);
+        await repository.upsert(review.id, source, localPR ? { ...mapped, pull_request: localPR.key } : mapped);
       }
       if (seenExternalIds.size > 0) {
-        deletedCount = await repository.deleteMissing(review.id, source, seenExternalIds);
+        deletedCount = await repository.deleteMissing(review.id, source, seenExternalIds, localPR?.key);
       }
       await repository.resolveParents(review.id, source);
     });
@@ -256,6 +262,14 @@ async function executeSync({ db, config, review, source, _deps }) {
     deleted: deletedCount,
     syncedAt
   };
+}
+
+/** The PR linked to a local review, or null. */
+function localPRFor(req) {
+  if (req.review.review_type !== 'local') return null;
+  return linkedLocalPR({
+    db: req.app.get('db'), config: req.app.get('config') || {}, reviewId: req.review.id, _deps: req.app.get('localPRDeps')
+  });
 }
 
 /**
@@ -300,13 +314,8 @@ router.post('/api/reviews/:reviewId/external-comments/sync', validateReviewId, a
   const source = (req.query.source || 'github').toString();
   const review = req.review;
 
-  if (!isPRMode(review)) {
-    return res.status(400).json({ error: 'External comment sync requires a PR mode review' });
-  }
-
   const db = req.app.get('db');
   const config = req.app.get('config') || {};
-  const key = `${review.id}:${source}`;
 
   // Tests inject dependency overrides via the app setting
   // `externalCommentsDeps`. In production this is undefined and the module
@@ -314,9 +323,15 @@ router.post('/api/reviews/:reviewId/external-comments/sync', validateReviewId, a
   const _deps = req.app.get('externalCommentsDeps') || undefined;
 
   try {
+    const localPR = isPRMode(review) ? null : await localPRFor(req);
+    if (!isPRMode(review) && !localPR) {
+      return res.status(400).json({ error: 'External comment sync requires a PR mode review, or a local review with a linked PR' });
+    }
+
+    const key = [review.id, source, localPR?.key].filter(Boolean).join(':');
     let promise = inFlight.get(key);
     if (!promise) {
-      promise = executeSync({ db, config, review, source, _deps })
+      promise = executeSync({ db, config, review, localPR, source, _deps })
         .finally(() => {
           // Remove the slot only after the promise settles — concurrent
           // callers awaiting this entry must see the same outcome.
@@ -337,7 +352,7 @@ router.post('/api/reviews/:reviewId/external-comments/sync', validateReviewId, a
     // Client-correctable problem (e.g. malformed review.repository).
     // BadRequestError carries status=400 explicitly so we don't fall
     // through to the catch-all 500.
-    if (error instanceof BadRequestError) {
+    if (error instanceof BadRequestError || (error.reason && error.status)) {
       logger.warn(`External comments sync rejected: ${error.message}`);
       return res.status(error.status).json({ error: error.message });
     }
@@ -382,8 +397,8 @@ router.post('/api/reviews/:reviewId/external-comments/sync', validateReviewId, a
  *   - 404: review not found
  *   - 500: unexpected
  *
- * Local-mode reviews always return { threads: [] } — external comments
- * are a PR-mode concept, but the endpoint is safe to call from local pages.
+ * A review without a PR returns { threads: [] }. The threads of a local review
+ * carry an `anchor` (see `anchorThreads`).
  */
 router.get('/api/reviews/:reviewId/external-comments', validateReviewId, async (req, res) => {
   try {
@@ -402,11 +417,8 @@ router.get('/api/reviews/:reviewId/external-comments', validateReviewId, async (
       }
     }
 
-    // Non-PR reviews (local-mode, malformed rows) never have external
-    // comments. Return an empty thread list so the frontend can call this
-    // endpoint unconditionally. We use the canonical `isPRMode` predicate
-    // here so sync and fetch stay in lockstep on what counts as PR mode.
-    if (!isPRMode(review)) {
+    const localPR = isPRMode(review) ? null : await localPRFor(req);
+    if (!isPRMode(review) && !localPR) {
       return res.json({ threads: [] });
     }
 
@@ -417,9 +429,10 @@ router.get('/api/reviews/:reviewId/external-comments', validateReviewId, async (
       listOptions.source = source;
     }
 
+    if (localPR) listOptions.pullRequest = localPR.key;
     const threads = await repo.listThreadsByReview(reviewId, listOptions);
 
-    res.json({ threads });
+    res.json({ threads: localPR ? await anchorThreads(threads, localPR) : threads });
   } catch (error) {
     logger.error('Error fetching external comments:', error);
     res.status(500).json({ error: 'Failed to fetch external comments' });

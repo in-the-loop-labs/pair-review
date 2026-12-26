@@ -354,6 +354,7 @@ const SCHEMA_SQL = {
       body TEXT,
       external_created_at TEXT,
       synced_at TEXT,
+      pull_request TEXT,
       FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE CASCADE,
       FOREIGN KEY (parent_id) REFERENCES external_comments(id) ON DELETE SET NULL
     )

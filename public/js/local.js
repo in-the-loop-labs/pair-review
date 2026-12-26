@@ -534,8 +534,7 @@ class LocalManager {
       await self.loadLocalDiff();
 
       // Re-anchor comments and suggestions on the fresh diff, through the
-      // helper every whole-diff re-render shares (external comments are a
-      // no-op in local mode).
+      // helper every whole-diff re-render shares.
       await manager._rerenderAllOverlays({ analysisRunId: manager.selectedRunId });
     };
 
@@ -589,6 +588,7 @@ class LocalManager {
             manager.currentBaseOverride = null;
           }
           await self.loadLocalDiff();
+          await manager._rerenderAllOverlays({ analysisRunId: manager.selectedRunId });
         });
       }
     };
@@ -1112,7 +1112,7 @@ class LocalManager {
 
       const prInfo = document.getElementById('local-pr-info');
       if (prInfo && window.LocalPRPill) {
-        this.prPill = new window.LocalPRPill(prInfo, this.reviewId);
+        this.prPill = new window.LocalPRPill(prInfo, this.reviewId, (answer) => this._applyPR(answer));
         this.prPill.showStored(reviewData.associatedPR);
         this.prPill.lookUp();
       }
@@ -1150,6 +1150,7 @@ class LocalManager {
       if (window.AIPanel && !window.aiPanel) {
         window.aiPanel = new window.AIPanel();
       }
+      this._showExternalControls();
 
       // Set local context for AI Panel and Panel Group (restores per-review state from localStorage)
       if (window.aiPanel?.setPR) {
@@ -1182,6 +1183,10 @@ class LocalManager {
         await manager.loadAISuggestions();
       }
 
+      // The PR's comments: what is stored now, and what GitHub has when it answers
+      this._ready = true;
+      this._loadPRComments();
+
       // Check for running analysis
       await manager.checkRunningAnalysis();
 
@@ -1201,6 +1206,35 @@ class LocalManager {
     }
   }
 
+
+  /** The PR of this review, as the header knows it: its comments follow. */
+  async _applyPR({ associatedPR, stored = false }) {
+    const manager = window.prManager;
+    const before = manager.linkedPR;
+    manager.linkedPR = associatedPR;
+    this._lookedUp = !stored;
+    this._showExternalControls();
+    const same = before && associatedPR && before.number === associatedPR.number
+      && before.repository === associatedPR.repository && before.url === associatedPR.url;
+    if (before && !same) await window.externalCommentManager?.reset();
+    // Before the first diff is there, loadLocalReview does this.
+    if (this._ready) await this._loadPRComments();
+  }
+
+  /** Show the stored comments; ask GitHub for new ones once the PR itself was looked up. */
+  async _loadPRComments() {
+    const manager = window.prManager;
+    if (!manager._hasExternalComments() || !window.externalCommentManager) return;
+    window.externalCommentManager.reviewId = manager.currentPR.id;
+    if (this._lookedUp) await manager._loadExternalComments();
+    else await window.externalCommentManager.loadAndRender();
+  }
+
+  _showExternalControls() {
+    const visible = window.prManager._hasExternalComments();
+    window.aiPanel?.setExternalSegmentVisible?.(visible);
+    document.getElementById('refresh-external-comments-btn-panel')?.toggleAttribute('hidden', !visible);
+  }
 
   /**
    * Initialize inline name editing for the review title in the header
@@ -1506,6 +1540,7 @@ class LocalManager {
         if (diffContainer) {
           // Whatever was rendered before is not this diff's.
           manager._clearDiffItems();
+          manager.filePatches = new Map();
           const reviewData = this.localData;
           const branchInfo = reviewData?.branchInfo;
           const LS = window.LocalScope;

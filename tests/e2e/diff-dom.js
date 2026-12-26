@@ -833,6 +833,15 @@ async function ensureContentUpgrade(page, file) {
   return page.evaluate((f) => window.prManager._ensurePierreContentUpgrade(f), file);
 }
 
+/** Load the context files while the pane may not change its list of files, then let it. */
+async function loadContextFilesWhileListHeld(page) {
+  await page.evaluate(async () => {
+    const release = window.prManager.pierreBridge.holdListWrites();
+    await window.prManager.loadContextFiles({ whenIdle: true });
+    release();
+  });
+}
+
 /**
  * Wait until `file` shows, highlighted, the diff the engine was last given
  * for it, whether or not its contents have arrived. With the file-contents
@@ -2314,21 +2323,6 @@ const SUGGESTION_BLOCK_HAS_EMPTY_LINE = false;
 // ---------------------------------------------------------------------------
 
 /**
- * Whether changing the base branch of a Local review (the selector shown for
- * a stacked branch) puts comments, file-level comments and suggestions back
- * on the diff it re-renders.
- *
- * `false` is what the application did before the migration to the viewer
- * and still does (ledger H1): that path fetches and renders the new diff and
- * stops there. Every card is gone from the diff while the counts, which come
- * from data, still include them; the next comment or suggestion reload draws
- * them again. The other five whole-diff re-renders (whitespace, refresh,
- * scope) do put them back. `true` when a re-render keeps what is drawn on the
- * diff by construction.
- */
-const BASE_CHANGE_KEEPS_CARDS = false;
-
-/**
  * A context file shows the lines themselves where five lines or fewer are
  * hidden (before its first range, after its last, or between two ranges):
  * the rule the viewer has for the gaps of a changed file applies to a
@@ -2452,6 +2446,7 @@ module.exports = {
   waitForFileSettled,
   ensureContentUpgrade,
   ensureContentUpgrades,
+  loadContextFilesWhileListHeld,
   setViewedBox,
   waitForHighlightedDisplay,
   waitForHighlightedContextDisplay,
@@ -2519,7 +2514,6 @@ module.exports = {
   parkPointerOnLine,
   // named expectations and context files
   WORKER_LOAD_FAILURE_ERROR,
-  BASE_CHANGE_KEEPS_CARDS,
   SUGGESTION_BLOCK_HAS_EMPTY_LINE,
   contextGapLabel,
   expectedContextRanges,

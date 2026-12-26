@@ -21,6 +21,7 @@ const {
 } = require('../utils/host-resolution');
 const { GitHubClient } = require('../github/client');
 const { PRArgumentParser } = require('../github/parser');
+const { comparePRHead } = require('./local-pr-comments');
 const logger = require('../utils/logger');
 
 const defaults = {
@@ -119,7 +120,7 @@ async function openContext({ db, config, reviewId, deps }) {
   }
 
   const record = forRepository(await reviewRepo.getAssociatedPR(reviewId, branch), repository);
-  return { reviewRepo, reviewId, branch, remote, repository, owner, repo, config, deps, record };
+  return { reviewRepo, reviewId, localPath: review.local_path, localHeadSha: review.local_head_sha, branch, remote, repository, owner, repo, config, deps, record };
 }
 
 /**
@@ -170,12 +171,15 @@ const view = (record, candidates = []) => ({
   candidates: candidates.map(({ number, title, author, html_url: url }) => ({ number, title, author, url }))
 });
 
-/** Runs `work`; a known obstacle becomes a reason next to what is already recorded. */
+/** Runs `work`, which gives `{ record, candidates }`; a known obstacle becomes a reason next to what is already recorded. */
 async function answering({ db, config, reviewId, _deps }, work) {
   let context;
   try {
     context = await openContext({ db, config: config || {}, reviewId, deps: { ...defaults, ..._deps } });
-    return await work(context);
+    const { record, candidates } = await work(context);
+    const answer = view(record, candidates);
+    if (answer.associatedPR) answer.associatedPR.drift = await comparePRHead(context.localPath, record.head_sha);
+    return answer;
   } catch (error) {
     if (!(error instanceof LocalPRUnavailable)) throw error;
     logger.debug(`PR of local review ${reviewId}: ${error.message}`);
@@ -207,7 +211,7 @@ async function lookUpLocalPR(params) {
 
 async function findPR(params, context) {
   const record = params.reset ? null : context.record;
-  if (record?.unlinked) return view(record);
+  if (record?.unlinked) return { record };
   const { owner, repo, branch } = context;
   const { host, client } = connect(context, { replacing: params.reset });
 
@@ -219,14 +223,14 @@ async function findPR(params, context) {
       if (error.status !== 404) throw error;
     }
     if (linked && (record.chosen || linked.state === 'open')) {
-      return view(await save(context, toRecord(linked, context, host, record.decided)));
+      return { record: await save(context, toRecord(linked, context, host, record.decided)) };
     }
   }
 
   const open = await client.findOpenPRsByBranch(owner, repo, branch);
   const found = open.length === 1 ? open[0] : linked;
   const saved = await save(context, found && toRecord(found, context, host, null));
-  return view(saved, open.length > 1 ? open : []);
+  return { record: saved, candidates: open.length > 1 ? open : [] };
 }
 
 /** Link the PR the user picked, by `number` or by `url`. */
@@ -235,15 +239,15 @@ async function chooseLocalPR(params) {
     const { number, host: named } = params.url ? parsePRUrl(params.url, context) : { number: params.number };
     const { host, client } = connect(context, { replacing: true, named });
     const pr = await client.fetchPullRequest(context.owner, context.repo, number);
-    return view(await save(context, toRecord(pr, context, host, randomUUID())));
+    return { record: await save(context, toRecord(pr, context, host, randomUUID())) };
   });
 }
 
 /** Unlink the PR, and keep lookups from linking one again on this branch. */
 async function unlinkLocalPR(params) {
-  return answering(params, async ({ reviewRepo, reviewId, branch, repository, record }) => (
-    view(await reviewRepo.updateAssociatedPR(reviewId, branch, () => ({ unlinked: true, decided: randomUUID(), repository, host: record?.host })))
-  ));
+  return answering(params, async ({ reviewRepo, reviewId, branch, repository, record }) => ({
+    record: await reviewRepo.updateAssociatedPR(reviewId, branch, () => ({ unlinked: true, decided: randomUUID(), repository, host: record?.host }))
+  }));
 }
 
 /** What a page load shows before the first lookup: the stored PR of the checkout's branch. */
@@ -253,4 +257,35 @@ async function storedLocalPR({ db, review, branch }) {
   return record && toAssociatedPR(forRepository(record, defaults.getOrigin(review.local_path)?.repository));
 }
 
-module.exports = { lookUpLocalPR, chooseLocalPR, unlinkLocalPR, storedLocalPR };
+/**
+ * The PR linked to a local review, for reading its comments; null without one.
+ * `connect()` gives the client for the PR's host, or throws an error with a `status`.
+ */
+async function linkedLocalPR({ db, config, reviewId, _deps }) {
+  let context;
+  try {
+    context = await openContext({ db, config: config || {}, reviewId, deps: { ...defaults, ..._deps } });
+  } catch (error) {
+    if (error instanceof LocalPRUnavailable) return null;
+    throw error;
+  }
+  const { record, owner, repo, localPath, localHeadSha } = context;
+  if (!record || record.unlinked) return null;
+  return {
+    // Names the PR in `external_comments.pull_request`.
+    key: `${record.host || 'github.com'} ${record.repository.toLowerCase()}#${record.number}`,
+    owner, repo, number: record.number, host: record.host, baseSha: record.base_sha, localPath, localHeadSha,
+    connect: () => {
+      try {
+        const { host, client } = connect(context);
+        if (host !== record.host) throw new LocalPRUnavailable('other-host', `PR #${record.number} is on another host than this checkout.`);
+        return client;
+      } catch (error) {
+        if (error instanceof LocalPRUnavailable) error.status = error.reason === 'no-token' ? 401 : 409;
+        throw error;
+      }
+    }
+  };
+}
+
+module.exports = { linkedLocalPR, lookUpLocalPR, chooseLocalPR, unlinkLocalPR, storedLocalPR };

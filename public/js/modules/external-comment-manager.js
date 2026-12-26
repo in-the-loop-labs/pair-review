@@ -60,6 +60,11 @@ class ExternalCommentManager {
     // Per-manager in-flight promise. Coalesces concurrent loadAndRender calls
     // (page-load + manual refresh + post-AI re-render) into one round-trip.
     this._inflight = null;
+    this._inflightIsSync = false;
+    // Grows when the review gets another PR; loads of the earlier one are dropped.
+    this._epoch = 0;
+    // Renders run one after the other: each clears what the one before placed.
+    this._renderTail = Promise.resolve();
     // One-time guard: the 'external-comment' custom annotation renderer is
     // registered on the shared PierreBridge exactly once (it persists on the
     // bridge across re-renders). See `_ensurePierreRendererRegistered`.
@@ -76,6 +81,7 @@ class ExternalCommentManager {
    * @returns {Promise<Array>} The fetched threads
    */
   async fetch(source) {
+    const epoch = this._epoch;
     if (!this.reviewId) {
       throw new Error('ExternalCommentManager: reviewId is required to fetch');
     }
@@ -93,8 +99,22 @@ class ExternalCommentManager {
     }
     const data = await res.json();
     const threads = Array.isArray(data) ? data : (data.threads || []);
-    this.threadsBySource.set(source, threads);
+    if (epoch === this._epoch) this.threadsBySource.set(source, threads);
     return threads;
+  }
+
+  /** Forget everything: the review has another PR now, or none. */
+  async reset() {
+    this._epoch++;
+    this._inflight = null;
+    this.threadsBySource.clear();
+    await this.rerender();
+  }
+
+  /** Render what is loaded again, on the diff as it is now. */
+  async rerender() {
+    await this.render();
+    this._notifyPanel();
   }
 
   /**
@@ -112,14 +132,17 @@ class ExternalCommentManager {
    */
   loadAndRender() {
     if (this._inflight) return this._inflight;
-    const inflight = (async () => {
-      const result = await this._fetchAllAndRender();
-      return result;
-    })().finally(() => {
-      this._inflight = null;
+    return this._track(this._fetchAllAndRender(), false);
+  }
+
+  /** @private */
+  _track(work, isSync) {
+    const inflight = work.finally(() => {
+      if (this._inflight === inflight) this._inflight = null;
     });
     this._inflight = inflight;
-    return this._inflight;
+    this._inflightIsSync = isSync;
+    return inflight;
   }
 
   /**
@@ -139,8 +162,13 @@ class ExternalCommentManager {
    * @returns {Promise<{errors: Array, syncResult: Object|null, syncError: Error|null}>}
    */
   syncAndRender({ syncFn } = {}) {
-    if (this._inflight) return this._inflight;
-    const inflight = (async () => {
+    if (this._inflight && this._inflightIsSync) return this._inflight;
+    // A plain load that is still running does not post: this follows it.
+    const earlier = this._inflight;
+    const epoch = this._epoch;
+    return this._track((async () => {
+      if (earlier) await earlier.catch(() => {});
+      if (epoch !== this._epoch) return { errors: [], syncResult: null, syncError: null };
       let syncResult = null;
       let syncError = null;
       if (typeof syncFn === 'function') {
@@ -153,13 +181,10 @@ class ExternalCommentManager {
           syncError = err;
         }
       }
+      if (epoch !== this._epoch) return { errors: [], syncResult: null, syncError: null };
       const renderResult = await this._fetchAllAndRender();
       return { ...renderResult, syncResult, syncError };
-    })().finally(() => {
-      this._inflight = null;
-    });
-    this._inflight = inflight;
-    return this._inflight;
+    })(), true);
   }
 
   /**
@@ -181,10 +206,9 @@ class ExternalCommentManager {
         }
       }
     }
-    await this.render();
-    // Hand off the flattened thread list to the Review panel so its
+    // Also hands the flattened thread list to the Review panel, so its
     // External segment stays in sync with the inline rows.
-    this._notifyPanel();
+    await this.rerender();
     return { errors };
   }
 
@@ -199,7 +223,7 @@ class ExternalCommentManager {
     const out = [];
     for (const threads of this.threadsBySource.values()) {
       if (Array.isArray(threads)) {
-        for (const thread of threads) out.push(thread);
+        for (const thread of threads) out.push(this._place(thread));
       }
     }
     return out;
@@ -235,13 +259,20 @@ class ExternalCommentManager {
    * Async because `_renderThread` may await `prManager.ensureLinesVisible`
    * when an outdated comment's anchor row is collapsed.
    */
-  async render() {
+  render() {
+    const run = this._renderTail.then(() => this._render());
+    this._renderTail = run.catch(() => {});
+    return run;
+  }
+
+  /** @private */
+  async _render() {
     this.clear();
     for (const [, threads] of this.threadsBySource) {
       if (!Array.isArray(threads)) continue;
       for (const thread of threads) {
         try {
-          await this._renderThread(thread);
+          await this._renderThread(this._place(thread));
         } catch (err) {
           if (typeof console !== 'undefined') {
             console.warn('[ExternalCommentManager] Failed to render thread', thread?.id, err);
@@ -315,6 +346,48 @@ class ExternalCommentManager {
   // ------------------------------------------------------------------
   // Internals
   // ------------------------------------------------------------------
+
+  /**
+   * The thread as the page may show it. In a local review a line number holds
+   * only in the version of the file the comment was written on (`anchor`, from
+   * the server). When the diff shows another version, the thread becomes a
+   * file-level one with a note, for the diff, the panel and chat alike.
+   * @private
+   */
+  _place(thread) {
+    if (!thread?.anchor || thread.is_file_level) return thread;
+    const { blob } = thread.anchor;
+    const shown = this._shownBlob(thread);
+    // Diffs stored by earlier versions have abbreviated ids.
+    // The contents loaded after the diff can be newer than it: both must fit.
+    const loaded = window.prManager?.pierreBridge?.files?.get(thread.file)?.shownVersions;
+    const fitsLoaded = !loaded || loaded[thread.side === 'LEFT' ? 'left' : 'right'] === blob;
+    if (blob && shown && blob.startsWith(shown) && fitsLoaded) return thread;
+
+    const line = this._resolveAnchor(thread)?.line;
+    const note = `Written on ${line ? `line ${line} of ` : ''}${blob ? 'another version of this file' : 'a version of this file that could not be compared'}`;
+    const fileLevel = (comment) => ({
+      ...comment, anchor_note: note, is_file_level: 1, line_start: null, line_end: null, original_line_start: null, original_line_end: null
+    });
+    return {
+      ...fileLevel(thread),
+      replies: (thread.replies || []).map(fileLevel)
+    };
+  }
+
+  /**
+   * Git's id of the file content the diff shows on the thread's side.
+   * @private
+   */
+  _shownBlob(thread) {
+    const left = thread.side === 'LEFT';
+    const patch = window.prManager?.filePatches?.get?.(thread.file);
+    if (!patch) return left ? null : thread.anchor.context_blob;
+    const ids = window.HunkParser.blobIds(patch);
+    if (ids) return left ? ids.left : ids.right;
+    // Only renamed: the new name is the working file.
+    return left ? null : thread.anchor.working_blob;
+  }
 
   /**
    * Compute the (file, line, side) anchor for a comment, accounting for
@@ -842,6 +915,13 @@ class ExternalCommentManager {
     header.appendChild(headerRight);
     el.appendChild(header);
 
+    if (comment.anchor_note && !isReply) {
+      const note = document.createElement('div');
+      note.className = 'external-comment-anchor-note';
+      note.textContent = comment.anchor_note;
+      el.appendChild(note);
+    }
+
     // ---- Body ----
     const body = document.createElement('div');
     body.className = 'external-comment-body';
@@ -909,6 +989,8 @@ class ExternalCommentManager {
         author: comment.author,
         externalUrl: comment.external_url,
         isOutdated: !!outdated,
+        isFileLevel: Boolean(comment.is_file_level),
+        note: comment.anchor_note,
       },
     });
   }
@@ -935,6 +1017,7 @@ class ExternalCommentManager {
         side: root.side || 'RIGHT',
         line_start: outdated ? root.original_line_start : root.line_start,
         line_end: outdated ? root.original_line_end : root.line_end,
+        note: root.anchor_note,
         comments: [
           {
             author: root.author,
