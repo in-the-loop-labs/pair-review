@@ -178,6 +178,29 @@ describe.each(TABS)('$label', (spec) => {
     });
   });
 
+  describe('a council from a file', () => {
+    const shared = () => ({ ...council('file:team', [voice('claude', 'opus-x')]), name: 'Team', source: 'file' });
+    const button = name => document.querySelector(tab._id('actions', `${name}-btn`));
+
+    it('is marked, and cannot be saved over or deleted', async () => {
+      await open(spec, [shared()], 'file:team');
+      editInstructions('mine');
+      expect(document.querySelector(spec.selector).selectedOptions[0].textContent).toBe('Team (shared)');
+      expect(button('save').disabled).toBe(true);
+      expect(button('delete').disabled).toBe(true);
+      expect(button('save-as').disabled).toBe(false);
+    });
+
+    it('is saved as a copy', async () => {
+      await open(spec, [shared()], 'file:team');
+      window.textInputDialog.show.mockImplementation(async ({ value }) => value);
+      editInstructions('mine');
+      await tab._saveCouncil();
+      expect(writes.map(w => w.method)).toEqual(['POST']);
+      expect(writes[0].data.name).toBe('Team (copy)');
+    });
+  });
+
   describe('changes made elsewhere', () => {
     it('are shown when the dialog opens again', async () => {
       await open(spec, [council('A', [voice('claude', 'opus-x')])], 'A');

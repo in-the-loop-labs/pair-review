@@ -5,6 +5,8 @@
 
 const { getProviderClass } = require('../ai/provider');
 
+const COUNCIL_TYPES = ['council', 'advanced'];
+
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = value => typeof value === 'string' && value !== '';
 
@@ -216,4 +218,12 @@ function validateAdvancedFormat(config) {
   return validateConsolidation(config, 'consolidation') || validateConsolidation(config, 'orchestration');
 }
 
-module.exports = { normalizeCouncilConfig, validateCouncilConfig };
+/**
+ * The type to run a stored council as. A request may override it, but not for a
+ * council file: the file may have changed type since the page or CLI read it.
+ */
+function resolveCouncilType(council, requestedType) {
+  return (council.source !== 'file' && requestedType) || council.type || 'advanced';
+}
+
+module.exports = { COUNCIL_TYPES, normalizeCouncilConfig, resolveCouncilType, validateCouncilConfig };

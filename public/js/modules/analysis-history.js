@@ -174,7 +174,7 @@ class AnalysisHistoryManager {
     }
 
     try {
-      const response = await fetch(`/api/councils/${councilId}`);
+      const response = await fetch(`/api/councils/${encodeURIComponent(councilId)}`);
       if (!response.ok) {
         this.councilNameCache[councilId] = 'Unknown Council';
         return 'Unknown Council';
@@ -444,7 +444,7 @@ class AnalysisHistoryManager {
       html += `
       <div class="analysis-preview-row">
         <span class="analysis-preview-label">Council</span>
-        <span class="analysis-preview-value analysis-preview-council-name" data-council-id="${this.escapeHtml(run.model || '')}">${this.escapeHtml(councilDisplay)}</span>
+        <span class="analysis-preview-value analysis-preview-council-name">${this.escapeHtml(councilDisplay)}</span>
       </div>`;
     } else {
       html += `
@@ -618,7 +618,7 @@ class AnalysisHistoryManager {
 
     // Async-resolve council name and patch the preview panel element
     if (isCouncil && run.model && !this.councilNameCache[run.model]) {
-      const el = this.previewPanel.querySelector(`.analysis-preview-council-name[data-council-id="${run.model}"]`);
+      const el = this.previewPanel.querySelector('.analysis-preview-council-name');
       this._patchCouncilName(el, run.model, name => name);
     }
   }

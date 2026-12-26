@@ -100,6 +100,14 @@ const advancedConfig = {
   }
 };
 
+/** A shared Review Council */
+process.env.PAIR_REVIEW_COUNCILS_DIR = path.join(testConfigDir, 'councils');
+const councilFile = path.join(process.env.PAIR_REVIEW_COUNCILS_DIR, 'team.council.json');
+function writeCouncilFile() {
+  fs.mkdirSync(path.dirname(councilFile), { recursive: true });
+  fs.writeFileSync(councilFile, JSON.stringify({ pair_review_council: 1, name: 'Team', type: 'council', config: voiceCentricConfig }));
+}
+
 describe('Council analysis config validation in analysis routes', () => {
   let db;
   let app;
@@ -112,6 +120,7 @@ describe('Council analysis config validation in analysis routes', () => {
   });
 
   afterEach(async () => {
+    fs.rmSync(councilFile, { force: true });
     await closeServer(server);
     if (db) {
       closeTestDatabase(db);
@@ -217,6 +226,16 @@ describe('Council analysis config validation in analysis routes', () => {
       // Should proceed past validation to PR metadata check
       expect(response.status).toBe(404);
       expect(response.body.error).toContain('not found');
+    });
+
+    it("should use a council file's own type, which may have changed since the page loaded", async () => {
+      writeCouncilFile();
+      const response = await request(server)
+        .post('/api/pr/test-owner/test-repo/42/analyses/council')
+        .send({ councilId: 'file:team', configType: 'advanced' });
+      // Past the council lookup and its validation
+      expect(response.status).toBe(404);
+      expect(response.body.error).toContain('Pull request #42 not found');
     });
 
     it('should normalize and accept saved advanced config when configType overridden to council', async () => {
@@ -369,6 +388,14 @@ describe('Council analysis config validation in analysis routes', () => {
       expect(response.status).not.toBe(400);
       expect([200, 201]).toContain(response.status);
       expect(response.body.isCouncil).toBe(true);
+    });
+
+    it("should use a council file's own type, which may have changed since the page loaded", async () => {
+      writeCouncilFile();
+      const response = await request(server)
+        .post(`/api/local/${localReviewId}/analyses/council`)
+        .send({ councilId: 'file:team', configType: 'advanced' });
+      expect(response.status).toBe(200);
     });
 
     it('should normalize and accept saved advanced config when configType overridden to council', async () => {

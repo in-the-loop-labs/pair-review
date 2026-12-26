@@ -7,6 +7,9 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import request from 'supertest';
 import { createTestDatabase } from '../utils/schema';
 import { listenOnLoopback, closeServer } from '../utils/loopback-server';
@@ -152,6 +155,33 @@ describe('Council Routes', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.council.type).toBe('advanced');
+    });
+  });
+
+  describe('councils from files', () => {
+    const previousDir = process.env.PAIR_REVIEW_COUNCILS_DIR;
+    let dir;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'council-routes-'));
+      process.env.PAIR_REVIEW_COUNCILS_DIR = dir;
+      fs.writeFileSync(path.join(dir, 'team.council.json'), JSON.stringify({ pair_review_council: 1, name: 'Team', type: 'advanced', config: sampleConfig }));
+    });
+
+    afterEach(() => {
+      process.env.PAIR_REVIEW_COUNCILS_DIR = previousDir;
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('are served like saved councils', async () => {
+      expect((await request(server).get('/api/councils')).body.councils).toMatchObject([{ id: 'file:team', name: 'Team', source: 'file' }]);
+      expect((await request(server).get('/api/councils/file%3Ateam')).body.council.config).toEqual(sampleConfig);
+    });
+
+    it.each(['put', 'delete'])('refuse %s, naming the file', async (method) => {
+      const res = await request(server)[method]('/api/councils/file%3Ateam').send({ name: 'Mine' });
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain('team.council.json');
     });
   });
 
