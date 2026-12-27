@@ -69,7 +69,8 @@ class CouncilManager {
   async _load() {
     try {
       const { councils } = await this._request('');
-      this._councils = [...councils].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+      // Councils saved before there were types have none; they are advanced ones.
+      this._councils = councils.map(c => ({ ...c, type: c.type || 'advanced' })).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
       this._failed = false;
       if (this._root.isConnected) this._page.onCouncils(councils);
     } catch (error) {

@@ -212,6 +212,14 @@ describe('rename, duplicate and delete', () => {
     expect(names()).toEqual(['Mine', 'Team']);
   });
 
+  it('treats an old council without a type as an advanced one', async () => {
+    await mount([{ ...advanced('Old'), type: null }]);
+    button('Duplicate Old').click();
+    await answerName('New');
+    await idle();
+    expect(writes[0].data).toMatchObject({ name: 'New', type: 'advanced' });
+  });
+
   it('deletes only when the user agrees', async () => {
     await mount([council('A')]);
     button('Delete A').click();
