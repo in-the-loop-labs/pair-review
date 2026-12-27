@@ -123,4 +123,4 @@ async function readCouncilFiles() {
   return [...councils.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-module.exports = { isFileCouncilId, councilFileName, readCouncilFiles };
+module.exports = { isFileCouncilId, councilFileName, councilsDir, parseCouncilDocument, readCouncilFiles };
