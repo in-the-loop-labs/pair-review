@@ -320,7 +320,7 @@ async function printCouncilList(db) {
   const councils = await new CouncilRepository(db).list();
 
   if (!councils || councils.length === 0) {
-    console.log('No councils found. Create one in the web UI under Analysis settings.');
+    console.log('No councils found. Create one in the web UI under Analysis settings, or start with `pair-review council init <name>`.');
     return;
   }
 

@@ -141,7 +141,9 @@ async function assertNameIsFree(councils, name, ownId) {
 
 function templateConfig(type, config) {
   const wanted = resolveSingleProviderModel({}, null, config);
-  const usable = getAllProvidersInfo().filter(p => p.models.length > 0 && p.capabilities.consolidation !== false);
+  // An external tool cannot run a single level or consolidate, whatever it claims.
+  const usable = getAllProvidersInfo().filter(p =>
+    p.models.length > 0 && !p.isExecutable && p.capabilities.consolidation !== false);
   const provider = usable.find(p => p.id === wanted.provider) || usable[0];
   if (!provider) throw new Error('No configured provider has models and can consolidate');
   // The wanted model may be an alias, or belong to the provider that was passed over.

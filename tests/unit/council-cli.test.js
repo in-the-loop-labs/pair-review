@@ -10,7 +10,8 @@ import path from 'path';
 import { createTestDatabase } from '../utils/schema.js';
 
 const logger = require('../../src/utils/logger.js');
-const { CouncilRepository } = require('../../src/database.js');
+const Database = require('better-sqlite3');
+const { CouncilRepository, GlobalSettingsRepository } = require('../../src/database.js');
 const { applyConfigOverrides } = require('../../src/ai');
 const { printCouncilList } = require('../../src/main');
 const { runCouncilCommand } = require('../../src/councils/cli.js');
@@ -47,6 +48,15 @@ const add = (id, name, type = 'council') => councils.create({ id, name, type, co
 const names = async () => (await councils.list()).map(c => c.name).sort();
 const writeDocument = (file, content) => fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
 const share = name => writeDocument(path.join(sharedDir, 'team.council.json'), documentOf(name));
+
+/** Run the real command, with `dir` as its home. */
+const spawnCouncil = (...argv) => spawnSync(process.execPath, [path.join(__dirname, '../../bin/pair-review.js'), 'council', ...argv], {
+  cwd: dir,
+  env: { ...process.env, HOME: dir, PAIR_REVIEW_DB_NAME: '', PAIR_REVIEW_COUNCILS_DIR: '' },
+  input: '',
+  encoding: 'utf8',
+  timeout: 20000
+});
 
 const ID_A = 'aaaaaaaa-0000-4000-8000-000000000001';
 const ID_B = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -107,6 +117,23 @@ describe('council commands', () => {
     writeDocument('other.json', documentOf('Security 2'));
     expect(await run('import', 'other.json', '--replace', 'security review')).toBe(0);
     expect((await councils.getById(ID_A)).name).toBe('Security 2');
+  });
+
+  it('exports an old council without a type as an advanced one', async () => {
+    const levels = { levels: { 1: { enabled: true, voices: [{ provider: 'claude', model: 'opus' }] } } };
+    await councils.create({ id: ID_B, name: 'Old', type: 'advanced', config: levels });
+    db.prepare('UPDATE councils SET type = NULL WHERE id = ?').run(ID_B);
+
+    expect(await run('export', 'Old')).toBe(0);
+    expect(await run('import', 'old.council.json', '--replace', 'Old')).toBe(0);
+    expect(await councils.getById(ID_B)).toMatchObject({ type: 'advanced', config: levels });
+  });
+
+  it('refuses an empty --replace instead of importing a new council', async () => {
+    writeDocument('new.json', documentOf('Docs'));
+    expect(await run('import', 'new.json', '--replace=')).toBe(1);
+    expect(stderr).toContain('--replace requires a value');
+    expect(await names()).toEqual(['Security Review']);
   });
 
   it('writes nothing for a broken file', async () => {
@@ -188,16 +215,17 @@ describe('council commands', () => {
 });
 
 describe('council init', () => {
-  const nonConsolidating = {
+  const externalTool = capabilities => ({
     default_provider: 'cli-tool',
-    providers: { 'cli-tool': { type: 'executable', name: 'Tool', command: 'tool', models: [{ id: 'v1', tier: 'balanced', default: true }] } }
-  };
+    providers: { 'cli-tool': { type: 'executable', name: 'Tool', command: 'tool', capabilities, models: [{ id: 'v1', tier: 'balanced', default: true }] } }
+  });
 
   it.each([
     ['council', {}],
     ['advanced', {}],
-    ['council', nonConsolidating],
-    ['advanced', nonConsolidating]
+    ['council', externalTool()],
+    ['advanced', externalTool()],
+    ['advanced', externalTool({ consolidation: true })]
   ])('writes a document of type %s that imports unchanged', async (type, settings) => {
     appConfig = settings;
     applyConfigOverrides(appConfig);
@@ -205,7 +233,8 @@ describe('council init', () => {
     expect(await run('init', 'Starter', `--type=${type}`)).toBe(0);
     expect(stdout).toContain('pair-review council import starter.council.json');
     const written = JSON.parse(fs.readFileSync('starter.council.json', 'utf8'));
-    // A real id, not the alias "opus", and not the provider that cannot consolidate
+    // A real id, not the alias "opus", and not the external tool
+    expect(JSON.stringify(written)).not.toContain('cli-tool');
     expect(written.config.consolidation.provider).toBe('claude');
     expect(written.config.consolidation.model).not.toBe('opus');
 
@@ -213,6 +242,23 @@ describe('council init', () => {
     const [saved] = await councils.list();
     expect(saved.type).toBe(type);
     expect(saved.config).toEqual(written.config);
+  });
+
+  it('uses the database and provider of the config file, and the settings page over it', () => {
+    const home = path.join(dir, '.pair-review');
+    fs.mkdirSync(home);
+    writeDocument(path.join(home, 'config.json'), { db_name: 'other.db', default_provider: 'antigravity' });
+    const providerOf = file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).config.voices[0].provider;
+
+    expect(spawnCouncil('init', 'Starter', 'first.json').status).toBe(0);
+    expect(providerOf('first.json')).toBe('antigravity');
+    expect(fs.readdirSync(home).filter(name => name.endsWith('.db'))).toEqual(['other.db']);
+
+    const other = new Database(path.join(home, 'other.db'));
+    new GlobalSettingsRepository(other).set('default_provider', 'codex');
+    other.close();
+    expect(spawnCouncil('init', 'Starter', 'second.json').status).toBe(0);
+    expect(providerOf('second.json')).toBe('codex');
   });
 
   it('does not overwrite a file', async () => {
@@ -229,7 +275,6 @@ describe('council arguments', () => {
     [['delete', 'Security Review', '--yes', '--local']],
     [['delete', 'Security Review', 'Docs', '--yes']],
     [['init', 'Starter', '--type=']],
-    [['import', 'x.json', '--replace=']],
     [['rename', 'Security Review']]
   ])('refuses %j', async argv => {
     await add(ID_A, 'Security Review');
@@ -244,13 +289,7 @@ describe('council arguments', () => {
   });
 
   it('takes a global flag after -- as an operand, not as the MCP mode', () => {
-    const result = spawnSync(process.execPath, [path.join(__dirname, '../../bin/pair-review.js'), 'council', 'show', '--', '--mcp'], {
-      cwd: dir,
-      env: { ...process.env, HOME: dir, PAIR_REVIEW_DB_NAME: '', PAIR_REVIEW_COUNCILS_DIR: '' },
-      input: '',
-      encoding: 'utf8',
-      timeout: 20000
-    });
+    const result = spawnCouncil('show', '--', '--mcp');
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('No council matches "--mcp"');
