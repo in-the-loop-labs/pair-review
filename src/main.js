@@ -150,10 +150,15 @@ AI-powered GitHub pull request review assistant
 
 USAGE:
     pair-review [OPTIONS] [<PR-number-or-URL>]
+    pair-review council <command>
 
 DESCRIPTION:
     Review GitHub pull requests or local changes with AI-assisted analysis.
     Opens a local web UI with a familiar review interface.
+
+COMMANDS:
+    council <command>   Manage saved councils: list, show, init, export, import,
+                        rename, duplicate, delete. See pair-review council --help.
 
 ARGUMENTS:
     <PR-number>     PR number to review (requires being in a GitHub repository)
@@ -617,6 +622,14 @@ function parseArgs(args) {
 async function main() {
   try {
     const args = process.argv.slice(2);
+
+    // A subcommand with flags of its own, so it goes before every global flag:
+    // `council --help` is its help, and `--mcp` can be one of its operands.
+    if (args[0] === 'council') {
+      const { runCouncilCommand } = require('./councils/cli');
+      process.exitCode = await runCouncilCommand(args.slice(1), { printCouncilList });
+      return;
+    }
 
     // IMPORTANT: MCP stdio mode must be handled before ANY code that writes to stdout.
     // In MCP mode, stdout is reserved for JSON-RPC protocol messages.

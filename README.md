@@ -862,6 +862,20 @@ To make a shared council the default for everyone, set it in the config file:
 { "default_council_id": "file:dream-team" }
 ```
 
+#### Managing councils from the terminal
+
+`pair-review council` lists, shows, exports, imports, renames, duplicates and deletes councils:
+
+```bash
+pair-review council init "Dream Team"          # write a starter dream-team.council.json
+pair-review council import dream-team.council.json
+pair-review council list
+pair-review council export "Dream Team" backup.council.json
+pair-review council --help                     # every command
+```
+
+`rename`, `delete` and `import --replace` need the exact name or id, and `delete` asks first (`--yes` skips the question). Shared councils are read-only; `duplicate` makes a copy of your own. No command overwrites a file.
+
 #### Analysis timeouts
 
 Each AI call of an analysis is stopped when it runs past its timeout. In a Single Model analysis, the call of each level and the consolidation call each get the provider's own timeout: 15 minutes for Pi and OMP, 10 for the other built-in providers. To give them longer (or shorter), set `level_timeout_ms` (milliseconds, up to `86400000`, a day; `0`, the default, keeps the provider's timeout) in config, in the **AI Defaults** section of the [global settings page](#global-settings-page), or with the `PAIR_REVIEW_LEVEL_TIMEOUT_MS` environment variable (where `0` means the same):
