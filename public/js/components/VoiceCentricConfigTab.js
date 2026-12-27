@@ -50,7 +50,7 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
 
   _buildHTML() {
     return `
-      <section class="config-section">
+      ${this._host ? '' : `<section class="config-section">
         <h4 class="section-title">Council ${VoiceCentricConfigTab.buildInfoTipButton('council')}</h4>
         ${VoiceCentricConfigTab.buildInfoTipContent('council', 'A Review Council runs your code review through multiple AI models in parallel, then consolidates their findings. Different models catch different issues, giving you broader coverage than a single reviewer.')}
         <div class="council-selector-row">
@@ -66,7 +66,7 @@ class VoiceCentricConfigTab extends ((typeof window !== 'undefined' && window.Co
             </svg>
           </button>
         </div>
-      </section>
+      </section>`}
 
       <section class="config-section">
         <h4 class="section-title">Reviewers ${VoiceCentricConfigTab.buildInfoTipButton('reviewers')}</h4>

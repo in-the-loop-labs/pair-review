@@ -652,7 +652,8 @@ describe('navItems', () => {
     );
     expect(items).toEqual([
       { id: 'section-general', title: 'General' },
-      { id: 'section-chat', title: 'Chat' }
+      { id: 'section-chat', title: 'Chat' },
+      { id: 'councils-section', title: 'Councils' }
     ]);
   });
 
@@ -665,10 +666,10 @@ describe('navItems', () => {
     expect(withoutRepos.some(i => i.id === 'repos-section')).toBe(false);
   });
 
-  it('returns just Repositories when there are no sections but repos are visible', () => {
+  it('returns the static sections when there are no others', () => {
     const page = createPage();
-    expect(page.navItems([], true)).toEqual([{ id: 'repos-section', title: 'Repositories' }]);
-    expect(page.navItems([], false)).toEqual([]);
+    expect(page.navItems([], true)).toEqual([{ id: 'councils-section', title: 'Councils' }, { id: 'repos-section', title: 'Repositories' }]);
+    expect(page.navItems([], false)).toEqual([{ id: 'councils-section', title: 'Councils' }]);
   });
 
   it('appends the Chat Snippets item only when includeSnippets is true', () => {
@@ -685,6 +686,7 @@ describe('navItems', () => {
     const items = page.navItems([{ id: 'section-general', title: 'General' }], true, true);
     expect(items).toEqual([
       { id: 'section-general', title: 'General' },
+      { id: 'councils-section', title: 'Councils' },
       { id: 'snippets-section', title: 'Chat Snippets' },
       { id: 'repos-section', title: 'Repositories' }
     ]);

@@ -18,6 +18,10 @@
  * unavailable, a model gone, a key unknown. So a row filled from a saved council
  * keeps its saved voice, and reading the form changes only the fields the user
  * changed (see _fillVoice and _readVoice).
+ *
+ * The settings page hosts a tab outside the dialog, to edit one council. A hosted
+ * tab has no council selector, none of the buttons next to it, and no per-review
+ * instructions: its host decides which council it shows and when it is saved.
  */
 class CouncilConfigTab {
   /** Info circle SVG icon for section tooltips */
@@ -57,8 +61,15 @@ class CouncilConfigTab {
     return `<div class="info-tip-content" id="info-tip-${this.INFO_TIP_PREFIX}${id}" style="display:none">${text}</div>`;
   }
 
-  constructor(modal) {
+  /**
+   * @param {HTMLElement} modal - Element that contains the tab's panel
+   * @param {Object} [host] - Set outside the analysis dialog
+   * @param {function(string): Promise<string|null>} host.askName - Asks for the name
+   *   of a new council, given a suggestion; null when the user cancels
+   */
+  constructor(modal, host = null) {
     this.modal = modal;
+    this._host = host;
     this.councils = [];
     this.selectedCouncilId = null;
     this.providers = {};
@@ -164,6 +175,7 @@ class CouncilConfigTab {
    * that the request's result would then overwrite. Does nothing while another
    * request runs.
    * @param {function(): Promise} work
+   * @returns {Promise} What `work` resolves to
    */
   async _locked(work) {
     if (this._pending) return;
@@ -172,7 +184,7 @@ class CouncilConfigTab {
     const running = work();
     this._pending = running.catch(() => {});
     try {
-      await running;
+      return await running;
     } finally {
       this._pending = null;
       if (panel) panel.inert = false;
@@ -343,6 +355,7 @@ class CouncilConfigTab {
   }
 
   _buildInstructionsHTML() {
+    if (this._host) return '';
     return `
       <div class="council-review-divider">
         <span class="divider-label">This Review</span>
@@ -753,6 +766,7 @@ class CouncilConfigTab {
     }
   }
 
+  /** @returns {Promise<boolean>} Whether the council was really saved */
   async _saveCouncil() {
     return this._locked(() => this._save());
   }
@@ -775,7 +789,7 @@ class CouncilConfigTab {
     if (!council) return this._saveAs();
     if (council.source === 'file') return this._saveAs(`${council.name} (copy)`);
     const config = this._validConfig();
-    if (!config) return;
+    if (!config) return false;
 
     const resets = this._resets;
     try {
@@ -790,7 +804,7 @@ class CouncilConfigTab {
       if (changed && resets !== this._resets) {
         // The dialog was closed meanwhile: too late to ask.
         if (window.toast) window.toast.showWarning(`"${council.name}" was not saved: it was changed or deleted elsewhere.`);
-        return;
+        return false;
       }
       if (deleted) {
         if (window.toast) window.toast.showWarning('This council was deleted. Save it as a new one to keep it.');
@@ -802,20 +816,37 @@ class CouncilConfigTab {
         title: 'Overwrite newer changes?',
         message: `"${council.name}" was changed elsewhere since you opened it. Saving replaces those changes.`,
         confirmText: 'Overwrite'
-      })) return;
+      })) return false;
       await this._putCouncil(council.id, config, resets);
+      return true;
     } catch (error) {
       console.error('Error saving council:', error);
       if (window.toast) window.toast.showError('Failed to save council');
+      return false;
     }
   }
 
   async _saveAs(name = this._selectedCouncil()?.name || '', resets = this._resets) {
     const config = this._validConfig();
-    if (!config) return;
+    if (!config) return false;
 
+    name = await this._askName(name);
+    if (!name) return false;
+    try {
+      await this._postCouncil(name, config, resets);
+      return true;
+    } catch (error) {
+      console.error('Error saving council:', error);
+      if (window.toast) window.toast.showError('Failed to save council');
+      return false;
+    }
+  }
+
+  /** Ask for a name no other council has; null when the user cancels. */
+  async _askName(name) {
+    if (this._host) return this._host.askName(name);
     const dialog = window.textInputDialog;
-    if (!dialog) return;
+    if (!dialog) return null;
     while (true) {
       name = await dialog.show({
         title: 'Save Council As',
@@ -825,15 +856,9 @@ class CouncilConfigTab {
         confirmText: 'Save',
         confirmClass: 'btn-primary'
       });
-      if (!name) return;
-      if (!this.councils.some(c => c.name.toLowerCase() === name.toLowerCase())) break;
+      if (!name) return null;
+      if (!this.councils.some(c => c.name.toLowerCase() === name.toLowerCase())) return name;
       if (window.toast) window.toast.showWarning('A council with that name already exists.');
-    }
-    try {
-      await this._postCouncil(name, config, resets);
-    } catch (error) {
-      console.error('Error saving council:', error);
-      if (window.toast) window.toast.showError('Failed to save council');
     }
   }
 
@@ -873,15 +898,18 @@ class CouncilConfigTab {
     const council = this._selectedCouncil();
     const config = council && !this._isDirty ? council.config : this._validConfig();
     if (!config) return;
+    await CouncilConfigTab.exportCouncil({ name: council?.name || 'Untitled Council', type: this.constructor.COUNCIL_TYPE, config });
+  }
 
+  /** @param {{name: string, type: string, config: Object}} council */
+  static async exportCouncil(council) {
     const { buildCouncilDocument, councilFilename } = (typeof window !== 'undefined' && window.CouncilDocument) || require('../utils/council-document.js');
-    const name = council?.name || 'Untitled Council';
-    const json = JSON.stringify(buildCouncilDocument({ name, type: this.constructor.COUNCIL_TYPE, config }), null, 2);
+    const json = JSON.stringify(buildCouncilDocument(council), null, 2);
 
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = councilFilename(name);
+    link.download = councilFilename(council.name);
     link.click();
     // Not at once: that can cancel the download.
     setTimeout(() => URL.revokeObjectURL(url), 1000);

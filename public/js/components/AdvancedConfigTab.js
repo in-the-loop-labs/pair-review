@@ -73,7 +73,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
 
   _buildHTML() {
     return `
-      <section class="config-section">
+      ${this._host ? '' : `<section class="config-section">
         <h4 class="section-title">Council ${AdvancedConfigTab.buildInfoTipButton('council')}</h4>
         ${AdvancedConfigTab.buildInfoTipContent('council', 'An advanced council configuration that runs your code review through multiple AI models in parallel at each review level, then consolidates their findings. Different models catch different issues, giving you broader coverage than a single reviewer.')}
         <div class="council-selector-row">
@@ -89,7 +89,7 @@ class AdvancedConfigTab extends ((typeof window !== 'undefined' && window.Counci
             </svg>
           </button>
         </div>
-      </section>
+      </section>`}
 
       ${this._buildLevelSection(1, 'Changes in Isolation', true)}
       ${this._buildLevelSection(2, 'File Context', true)}
