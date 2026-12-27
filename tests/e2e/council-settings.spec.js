@@ -82,6 +82,38 @@ test('creates, edits, renames, duplicates and deletes a council', async ({ page,
   expect(await find('Day shift (copy)')).toBeUndefined();
 });
 
+test('by keyboard, Enter twice drops nothing and Cancel cancels', async ({ page, baseURL }) => {
+  await add(baseURL, 'Keyboard');
+  await page.goto('/settings');
+  const confirm = page.locator('#confirm-dialog');
+  const twice = async () => {
+    await page.keyboard.press('Enter');
+    await expect(confirm).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(confirm).toBeHidden();
+  };
+
+  await button(page, 'Delete Keyboard').focus();
+  await twice();
+  await expect(button(page, 'Delete Keyboard')).toBeFocused();
+
+  await button(page, 'Duplicate Keyboard').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#text-input-dialog-input')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#text-input-dialog')).toBeHidden();
+  await expect(button(page, 'Duplicate Keyboard')).toBeFocused();
+  expect((await list(baseURL)).filter(c => c.name.startsWith('Keyboard'))).toHaveLength(1);
+
+  await button(page, 'Edit Keyboard').click();
+  await section(page).locator('.voice-tier').first().selectOption('thorough');
+  await button(page, 'Back to the list from Keyboard').focus();
+  await twice();
+  await expect(section(page).getByRole('heading', { name: 'Keyboard' })).toBeFocused();
+  await expect(section(page).locator('.voice-tier').first()).toHaveValue('thorough');
+});
+
 test('Back asks before it drops edits', async ({ page, baseURL }) => {
   await add(baseURL, 'Careful');
   await page.goto('/settings');

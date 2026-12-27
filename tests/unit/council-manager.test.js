@@ -220,6 +220,35 @@ describe('rename, duplicate and delete', () => {
     expect(writes[0].data).toMatchObject({ name: 'New', type: 'advanced' });
   });
 
+  it('shows and duplicates a Standard council in the older shape', async () => {
+    const old = council('Old', { source: 'file', config: {
+      levels: { 1: { enabled: true, voices: [voice] }, 2: { enabled: false, voices: [] } }, orchestration: voice
+    } });
+    await mount([old]);
+    expect($('.council-card-summary').textContent).toBe('Levels 1');
+    expect($('.council-card-reviewers').textContent).toContain('opus-x');
+    button('Duplicate Old').click();
+    await answerName('New');
+    await idle();
+    expect(writes[0].data).toEqual({
+      name: 'New', type: 'council', config: { voices: [voice], levels: { 1: true, 2: false }, consolidation: voice }
+    });
+  });
+
+  it('leaves Enter to the focused button of the name dialog, and ignores a held one', async () => {
+    await mount([council('A')]);
+    button('Duplicate A').click();
+    await vi.waitFor(() => expect(window.textInputDialog.isVisible).toBe(true));
+    const enter = (target, repeat = false) => target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }));
+    enter($('#text-input-dialog .modal-footer [data-action="cancel"]'));
+    enter($('#text-input-dialog-input'), true);
+    expect(window.textInputDialog.isVisible).toBe(true);
+    enter($('#text-input-dialog-input'));
+    await idle();
+    expect(writes).toHaveLength(1);
+  });
+
   it('deletes only when the user agrees', async () => {
     await mount([council('A')]);
     button('Delete A').click();

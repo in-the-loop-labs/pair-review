@@ -158,7 +158,8 @@ class CouncilManager {
   async _duplicate({ name: original, type, config }) {
     const name = await this._askName('Duplicate', `${original} (copy)`);
     if (!name) return;
-    await this._change(() => this._request('', 'POST', { name, type, config }),
+    const { normalizeCouncilConfig } = window.CouncilDocument;
+    await this._change(() => this._request('', 'POST', { name, type, config: normalizeCouncilConfig(config, type) }),
       `"${name}" created`, `Failed to duplicate "${original}"`);
   }
 
@@ -169,7 +170,8 @@ class CouncilManager {
     const answer = await window.confirmDialog.show({
       title: 'Delete council?',
       message: `"${name}" will be deleted. This cannot be undone.${consequence}`,
-      confirmText: 'Delete'
+      confirmText: 'Delete',
+      focusCancel: true
     });
     if (answer !== 'confirm') return;
     await this._change(() => this._request(`/${encodeURIComponent(id)}`, 'DELETE'),
@@ -240,7 +242,8 @@ class CouncilManager {
         const answer = await window.confirmDialog.show({
           title: 'Discard changes?',
           message: council.id ? `The changes to "${council.name}" have not been saved.` : 'The new council has not been saved.',
-          confirmText: 'Discard'
+          confirmText: 'Discard',
+          focusCancel: true
         });
         if (answer !== 'confirm') return heading;
       }
@@ -315,7 +318,9 @@ class CouncilManager {
     summary.append(label, this._element('span', `council-type-badge ${badge.cssClass}`, badge.label));
     summary.insertAdjacentHTML('beforeend', window.CouncilDropdown.sharedBadge(council));
     const card = this._element('div', 'council-manager__card');
-    new window.CouncilCard({ container: card, resolveModelDisplay: this._page.resolveModelDisplay }).render(council);
+    new window.CouncilCard({ container: card, resolveModelDisplay: this._page.resolveModelDisplay }).render({
+      ...council, config: window.CouncilDocument.normalizeCouncilConfig(council.config, council.type)
+    });
     details.append(summary, card);
 
     const actions = this._element('div', 'council-manager__actions');

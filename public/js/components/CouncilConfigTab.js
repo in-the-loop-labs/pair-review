@@ -685,7 +685,7 @@ class CouncilConfigTab {
 
   async _confirm(options) {
     if (!window.confirmDialog) return false;
-    return await window.confirmDialog.show({ confirmClass: 'btn-danger', ...options }) === 'confirm';
+    return await window.confirmDialog.show({ confirmClass: 'btn-danger', focusCancel: true, ...options }) === 'confirm';
   }
 
   _markDirty() {

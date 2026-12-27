@@ -85,6 +85,10 @@ class TextInputDialog {
         e.preventDefault();
         this.handleCancel();
       } else if (e.key === 'Enter') {
+        // A key still held down from opening the dialog is not an answer.
+        if (e.repeat) return e.preventDefault();
+        // A focused button of this dialog does what it says.
+        if (e.target.tagName === 'BUTTON' && this.modal.contains(e.target)) return;
         const input = this.modal.querySelector('#text-input-dialog-input');
         if (input && input.value.trim()) {
           e.preventDefault();

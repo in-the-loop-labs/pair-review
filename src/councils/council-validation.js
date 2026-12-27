@@ -4,6 +4,7 @@
  */
 
 const { getProviderClass } = require('../ai/provider');
+const { normalizeCouncilConfig } = require('../../public/js/utils/council-document');
 
 const COUNCIL_TYPES = ['council', 'advanced'];
 
@@ -23,76 +24,6 @@ function validateConsolidation(config, key) {
   const voice = config[key];
   if (!voice || (isText(voice.provider) && isText(voice.model))) return null;
   return `${key}.provider and ${key}.model are required when ${key} is specified`;
-}
-
-/**
- * Normalize a council config to match the expected shape for its type.
- *
- * When type is 'council' (voice-centric) but the config is in the levels-based
- * (advanced) format — e.g. from a previously saved council or a migration — this
- * extracts the voices and converts the levels to booleans so it passes validation.
- *
- * When type is anything else, or the config already matches, returns the config
- * as-is.
- *
- * @param {Object} config - Council configuration
- * @param {string} [type] - The council type ('council' or 'advanced')
- * @returns {Object} Normalized config (may be the original object if no changes needed)
- */
-function normalizeCouncilConfig(config, type) {
-  if (!config || typeof config !== 'object' || type !== 'council') {
-    return config;
-  }
-
-  // If it already has a voices array, it's already in voice-centric format
-  if (Array.isArray(config.voices) && config.voices.length > 0) {
-    return config;
-  }
-
-  // Check if levels are in the advanced format (objects with enabled/voices)
-  if (!isObject(config.levels)) {
-    return config;
-  }
-
-  const hasAdvancedLevels = Object.values(config.levels).some(
-    val => typeof val === 'object' && val !== null && 'enabled' in val
-  );
-
-  if (!hasAdvancedLevels) {
-    return config;
-  }
-
-  // Convert from advanced (levels-based) to voice-centric format
-  const normalizedVoices = [];
-  const seenVoices = new Set();
-  const normalizedLevels = {};
-
-  for (const [key, levelConfig] of Object.entries(config.levels)) {
-    if (isObject(levelConfig)) {
-      normalizedLevels[key] = levelConfig.enabled !== false;
-      if (levelConfig.enabled !== false && Array.isArray(levelConfig.voices)) {
-        for (const v of levelConfig.voices) {
-          const voiceSig = JSON.stringify(v, v && Object.keys(v).sort());
-          if (!seenVoices.has(voiceSig)) {
-            seenVoices.add(voiceSig);
-            normalizedVoices.push(v);
-          }
-        }
-      }
-    } else {
-      // Already boolean, or broken: left for the validator to refuse
-      normalizedLevels[key] = levelConfig;
-    }
-  }
-
-  // Destructure out orchestration so it does not leak into the normalized output
-  const { orchestration, ...rest } = config;
-  return {
-    ...rest,
-    voices: normalizedVoices,
-    levels: normalizedLevels,
-    consolidation: config.consolidation || orchestration || undefined
-  };
 }
 
 /**

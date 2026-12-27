@@ -315,7 +315,8 @@ class SnippetManager {
         title: 'Delete snippet',
         message,
         confirmText: 'Delete',
-        confirmClass: 'btn-danger'
+        confirmClass: 'btn-danger',
+        focusCancel: true
       });
       return choice === 'confirm';
     }
