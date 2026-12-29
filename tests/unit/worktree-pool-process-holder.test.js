@@ -439,6 +439,18 @@ describe('pool worktrees across two processes sharing one database', () => {
       expect(poolRow('pool-1').status).toBe('available');
     });
 
+    it('keeps an in_use row with no recorded holder when the refresh throws: an older version may be using it', async () => {
+      const { a } = await aHoldsPR1();
+      db.prepare('UPDATE worktree_pool SET holder_pid = NULL, holder_claimed_at = NULL').run();
+      const before = poolRow('pool-1');
+      a.manager.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
+
+      await expect(a.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS)).rejects.toThrow('fetch exploded');
+
+      expect(before.status).toBe('in_use');
+      expect(poolRow('pool-1')).toEqual(before);
+    });
+
     it('keeps the row when the refresh throws but this process still has a session on it', async () => {
       const { a, reviewId } = await aHoldsPR1();
       await a.lifecycle.startSession(reviewId, 'ws-a');

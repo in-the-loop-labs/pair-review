@@ -122,7 +122,9 @@ class WorktreePoolLifecycle {
               }
               // If the row is back with this process, which no longer uses it, free
               // it: the claim cancelled the grace timer that would have.
-              // markAvailable leaves a row held by another process alone.
+              // markAvailable leaves any other row alone: one held by another
+              // process, or in_use with no holder (an older version may be using
+              // it; the next startup reclaims it).
               if (undone && !this._usageTracker.isInUse(existingPool.id)) {
                 await this._poolRepo.markAvailable(existingPool.id, this._pid);
               }
