@@ -2845,9 +2845,20 @@ function generateWorktreeId(length = 3) {
   return `pair-review--${randomPart}`;
 }
 
+// The pr_number for the next detached worktrees record (see WorktreeRepository):
+// the next free negative number. Evaluate it inside the statement that writes it.
+const NEXT_DETACHED_PR_NUMBER = '(SELECT MIN(0, MIN(pr_number)) - 1 FROM worktrees)';
 
 /**
  * WorktreeRepository class for managing worktree database records
+ *
+ * Each record is a folder and the PR it is for. UNIQUE(pr_number, repository)
+ * allows one record per PR, but a PR can have two folders: a temporary
+ * (non-pool) one, made while the pool was full, and a pool one that switched to
+ * the PR later. Another process may still be reading the temporary folder, so
+ * the pool folder takes the PR and the temporary folder keeps a "detached"
+ * record: a negative pr_number that is not a PR. Lookups by PR never find it,
+ * and cleanupStaleWorktrees removes the folder by age like any other.
  */
 class WorktreeRepository {
   /**
@@ -3038,6 +3049,10 @@ class WorktreeRepository {
    * Get or create a worktree record (upsert-like behavior)
    * If a worktree exists for the PR, update its last_accessed_at and return it
    * Otherwise, create a new record
+   *
+   * When the PR's record belongs to a pool worktree and `path` is a different
+   * folder, the pool record is left alone and the folder gets (or keeps) a
+   * detached record of its own, which is returned (pr_number is then negative).
    * @param {Object} prInfo - PR information { prNumber, repository, branch, path, explicitId }
    * @returns {Promise<Object>} Worktree record (existing or newly created)
    */
@@ -3079,6 +3094,14 @@ class WorktreeRepository {
         };
       }
 
+      if (!explicitId) {
+        // Compare with the pool's own path: the worktrees row may name another folder
+        const pool = await queryOne(this.db, 'SELECT path FROM worktree_pool WHERE id = ?', [existing.id]);
+        if (pool && pool.path !== prInfo.path) {
+          return this._getOrCreateDetached(prInfo);
+        }
+      }
+
       // Update last_accessed_at and potentially the path
       const now = new Date().toISOString();
       await run(this.db, `
@@ -3100,40 +3123,56 @@ class WorktreeRepository {
   }
 
   /**
+   * Find the non-pool record of a folder, or create a detached one for it.
+   * @param {Object} prInfo - { repository, branch, path }
+   * @returns {Object} Worktree record
+   */
+  _getOrCreateDetached({ repository, branch, path: worktreePath }) {
+    const now = new Date().toISOString();
+    return this.db.transaction(() => {
+      const own = this.db.prepare(`
+        SELECT id FROM worktrees WHERE path = ? AND id NOT IN (SELECT id FROM worktree_pool)
+      `).get(worktreePath);
+      let id = own?.id;
+      if (own) {
+        this.db.prepare('UPDATE worktrees SET branch = ?, last_accessed_at = ? WHERE id = ?').run(branch, now, id);
+      } else {
+        const taken = this.db.prepare('SELECT 1 FROM worktrees WHERE id = ?');
+        do { id = generateWorktreeId(); } while (taken.get(id));
+        this.db.prepare(`
+          INSERT INTO worktrees (id, pr_number, repository, branch, path, created_at, last_accessed_at)
+          VALUES (?, ${NEXT_DETACHED_PR_NUMBER}, ?, ?, ?, ?, ?)
+        `).run(id, repository, branch, worktreePath, now, now);
+      }
+      return this.db.prepare('SELECT * FROM worktrees WHERE id = ?').get(id);
+    }).immediate();
+  }
+
+  /**
    * Switch a worktree's PR assignment (for pool worktree switching).
    * Unlike getOrCreate, this updates an existing record by ID rather than by PR number.
-   * Removes any conflicting non-pool worktree record for the target PR to avoid
-   * UNIQUE(pr_number, repository) violations when transitioning from non-pool to pool mode.
+   * A non-pool worktree record for the target PR is detached (see the class
+   * comment) to avoid a UNIQUE(pr_number, repository) violation. Its folder is
+   * left alone, because another process may be reading it.
    * @param {string} id - Worktree ID
    * @param {number} prNumber - New PR number
    * @param {string} branch - New branch name
-   * @returns {Promise<string[]>} Paths of deleted non-pool worktree records (for filesystem cleanup)
    */
   async switchPR(id, prNumber, branch) {
     const now = new Date().toISOString();
-    let deletedPaths = [];
     // Look up this worktree's repository so we can check for conflicts
     const self = await queryOne(this.db, `SELECT repository FROM worktrees WHERE id = ?`, [id]);
     if (self && self.repository) {
-      // Wrap SELECT + DELETE + UPDATE in a transaction to avoid partial state
+      // Detach and switch in one transaction to avoid partial state
       await run(this.db, 'BEGIN IMMEDIATE');
       try {
-        // Collect paths of conflicting non-pool worktree records before deleting
-        // (the caller needs these to clean up the actual git worktree directories on disk)
-        const conflicting = this.db.prepare(`
-          SELECT path FROM worktrees
-          WHERE pr_number = ? AND repository = ? COLLATE NOCASE AND id != ?
-            AND id NOT IN (SELECT id FROM worktree_pool)
-        `).all(prNumber, self.repository, id);
-        deletedPaths = conflicting.map(row => row.path).filter(Boolean);
-
-        // Remove any conflicting non-pool worktree record for the target PR
-        // (can exist when transitioning a repo from non-pool to pool mode)
+        // Touch last_accessed_at so stale cleanup counts from now: from here on,
+        // using the PR no longer updates this record
         await run(this.db, `
-          DELETE FROM worktrees
+          UPDATE worktrees SET pr_number = ${NEXT_DETACHED_PR_NUMBER}, last_accessed_at = ?
           WHERE pr_number = ? AND repository = ? COLLATE NOCASE AND id != ?
             AND id NOT IN (SELECT id FROM worktree_pool)
-        `, [prNumber, self.repository, id]);
+        `, [now, prNumber, self.repository, id]);
         await run(this.db, `UPDATE worktrees SET pr_number = ?, branch = ?, last_accessed_at = ? WHERE id = ?`, [prNumber, branch, now, id]);
         await run(this.db, 'COMMIT');
       } catch (err) {
@@ -3143,7 +3182,6 @@ class WorktreeRepository {
     } else {
       await run(this.db, `UPDATE worktrees SET pr_number = ?, branch = ?, last_accessed_at = ? WHERE id = ?`, [prNumber, branch, now, id]);
     }
-    return deletedPaths;
   }
 
 
@@ -3254,7 +3292,8 @@ class WorktreePoolRepository {
   }
 
   /**
-   * Find worktrees for a repository that are NOT in the pool.
+   * Find worktrees for a repository that are NOT in the pool. Skips detached
+   * records (see WorktreeRepository): a review may still be reading the folder.
    * Joins reviews to get the review ID in one query (avoids N+1).
    *
    * @param {string} repository - Repository in "owner/repo" format
@@ -3267,7 +3306,7 @@ class WorktreePoolRepository {
       FROM worktrees w
       LEFT JOIN worktree_pool wp ON w.id = wp.id
       LEFT JOIN reviews r ON r.pr_number = w.pr_number AND r.repository = w.repository COLLATE NOCASE
-      WHERE w.repository = ? COLLATE NOCASE AND wp.id IS NULL
+      WHERE w.repository = ? COLLATE NOCASE AND wp.id IS NULL AND w.pr_number > 0
     `, [repository]);
   }
 
@@ -3546,13 +3585,15 @@ class WorktreePoolRepository {
    * @param {string} repository - Repository in "owner/repo" format
    * @param {number} holderPid - Process claiming the row
    * @returns {Promise<Object|null>} Claimed pool entry (with `previousHolderPid`,
-   *   null unless a different process held it) or null if not found
+   *   null unless a different process held it, and `claim` for undoClaim) or null
+   *   if not found
    */
   async claimByPR(prNumber, repository, holderPid) {
     assertHolderPid(holderPid, 'claimByPR');
     const claimTx = this.db.transaction(() => {
       const entry = this.db.prepare(`
-        SELECT id, repository, path, status, current_pr_number, last_switched_at, last_fetched_at, created_at, holder_pid
+        SELECT id, repository, path, status, current_pr_number, last_switched_at, last_fetched_at, created_at,
+               holder_pid, holder_claimed_at, current_review_id
         FROM worktree_pool
         WHERE current_pr_number = ? AND repository = ? COLLATE NOCASE
           AND status IN ('in_use', 'available')
@@ -3562,13 +3603,44 @@ class WorktreePoolRepository {
       this.db.prepare(
         `UPDATE worktree_pool SET status = 'in_use', current_pr_number = ?, last_switched_at = ?, current_review_id = NULL, holder_pid = ?, holder_claimed_at = ? WHERE id = ?`
       ).run(prNumber, now, holderPid, now, entry.id);
-      const { holder_pid: priorHolder, ...claimed } = entry;
+      const { holder_pid: priorHolder, holder_claimed_at: priorClaimedAt, current_review_id: priorReviewId, ...claimed } = entry;
       return {
         ...claimed,
         previousHolderPid: priorHolder != null && priorHolder !== holderPid ? priorHolder : null,
+        claim: {
+          holderPid,
+          claimedAt: now,
+          previous: {
+            status: entry.status,
+            holderPid: priorHolder,
+            claimedAt: priorClaimedAt,
+            reviewId: priorReviewId,
+            lastSwitchedAt: entry.last_switched_at,
+          },
+        },
       };
     });
     return claimTx.immediate();
+  }
+
+  /**
+   * Undo a claimByPR whose refresh failed: put the row back as it was before the
+   * claim. Does nothing unless the row is still in_use under this exact claim
+   * (holder and claim time), so a later claim is never overwritten. A review ID
+   * set since the claim is kept.
+   *
+   * @param {string} id - Pool worktree ID
+   * @param {Object} claim - `claim` from the claimByPR result
+   * @returns {Promise<boolean>} true if the row was put back
+   */
+  async undoClaim(id, { holderPid, claimedAt, previous }) {
+    const result = await run(this.db, `
+      UPDATE worktree_pool
+      SET status = ?, holder_pid = ?, holder_claimed_at = ?, last_switched_at = ?,
+          current_review_id = COALESCE(current_review_id, ?)
+      WHERE id = ? AND status = 'in_use' AND holder_pid = ? AND holder_claimed_at = ?
+    `, [previous.status, previous.holderPid, previous.claimedAt, previous.lastSwitchedAt, previous.reviewId, id, holderPid, claimedAt]);
+    return result.changes > 0;
   }
 
   /**

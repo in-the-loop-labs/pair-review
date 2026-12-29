@@ -178,7 +178,7 @@ describe('GitWorktreeManager base reachability (real git)', () => {
         GitWorktreeManager: Manager,
         simpleGit,
         poolRepo: { markInUse: vi.fn().mockResolvedValue(true), abandonSwitch: vi.fn().mockResolvedValue(true) },
-        worktreeRepo: { switchPR: vi.fn().mockResolvedValue([]) },
+        worktreeRepo: { switchPR: vi.fn().mockResolvedValue(undefined) },
         usageTracker: { clearWorktree: vi.fn() },
       });
       const poolEntry = { id: 'pool-1', path: down };

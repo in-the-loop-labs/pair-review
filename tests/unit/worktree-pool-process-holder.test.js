@@ -2,14 +2,14 @@
 //
 // Two pair-review processes sharing one database (#632). Each "process" is a
 // real WorktreePoolLifecycle with its own pid, its own in-memory usage tracker
-// and a real WorktreePoolRepository on one shared test database. Only git and
+// and real repositories on one shared test database. Only git and
 // the filesystem are mocked. Every process runs resetAndRehydrate() before it
 // acquires anything, as src/main.js and src/server.js do.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { WorktreePoolLifecycle } = require('../../src/git/worktree-pool-lifecycle');
 const { GRACE_PERIOD_MS } = require('../../src/git/worktree-pool-usage');
-const { WorktreePoolRepository } = require('../../src/database');
+const { WorktreePoolRepository, WorktreeRepository } = require('../../src/database');
 const { createTestDatabase, closeTestDatabase } = require('../utils/schema');
 
 const PID_A = 1111;
@@ -237,6 +237,97 @@ describe('pool worktrees across two processes sharing one database', () => {
     }
   });
 
+  // A temporary folder is one made outside the pool because the pool was full.
+  describe('a switch while another process has the PR in a temporary folder', () => {
+    const PEER_PR = 15;
+    const PR = 12;
+    let a;
+    let b;
+
+    beforeEach(async () => {
+      seedAvailablePoolWorktree('pool-1', 9);
+      a = makeProcess(PID_A);
+      b = makeProcess(PID_B);
+      // As createWorktreeForPR does: the record is stored once the folder is ready
+      b.manager.createWorktreeForPR.mockImplementation(async (info) => {
+        const record = await storeB(info.number);
+        return { path: record.path, id: record.id };
+      });
+      await a.lifecycle.resetAndRehydrate();
+      await b.lifecycle.resetAndRehydrate();
+    });
+
+    function storeB(prNumber) {
+      return new WorktreeRepository(db).getOrCreate({
+        prNumber, repository: REPOSITORY, branch: 'feature', path: '/tmp/temp-b',
+      });
+    }
+
+    function acquire(proc, prNumber, options = {}) {
+      return proc.lifecycle.acquireForPR(prInfo(prNumber), prData, '/repo', { ...POOL_OPTIONS, ...options });
+    }
+
+    /** Neither folder was removed, and each has exactly one record. */
+    function expectBothFoldersKept() {
+      expect(a.manager.cleanupWorktree).not.toHaveBeenCalled();
+      const rows = db.prepare('SELECT id, pr_number, path FROM worktrees ORDER BY path').all();
+      expect(rows.map(r => r.path)).toEqual(['/tmp/pool-1', '/tmp/temp-b']);
+      expect(rows[0]).toMatchObject({ id: 'pool-1', pr_number: PR });
+      expect(rows[1].pr_number).toBeLessThan(0);
+    }
+
+    it('keeps B\'s folder when a slot frees and A switches it to B\'s PR', async () => {
+      const peer = makeProcess(PEER_PID);
+      await peer.lifecycle.resetAndRehydrate();
+      await acquire(peer, PEER_PR);
+      await expect(acquire(b, PR)).resolves.toMatchObject({ worktreePath: '/tmp/temp-b' });
+      await peer.lifecycle.releaseAfterHeadless('pool-1');
+
+      await expect(acquire(a, PR)).resolves.toEqual({ worktreePath: '/tmp/pool-1', worktreeId: 'pool-1' });
+
+      expectBothFoldersKept();
+      await storeB(PR); // B stores the pull request data after its folder is ready
+      expectBothFoldersKept();
+    });
+
+    it('keeps B\'s folder when B gets it while A is still in its reset script', async () => {
+      const script = gate();
+      a.manager.executeCheckoutScript.mockImplementation(script.impl);
+      const aAcquire = acquire(a, PR, { resetScript: 'reset.sh' });
+      await script.reached;
+      await acquire(b, PR);
+
+      script.release();
+      await aAcquire;
+
+      expectBothFoldersKept();
+    });
+
+    it('records both folders when B\'s is ready only after A\'s switch', async () => {
+      const create = gate();
+      b.manager.createWorktreeForPR.mockImplementation(create.impl);
+      const script = gate();
+      a.manager.executeCheckoutScript.mockImplementation(script.impl);
+      const aAcquire = acquire(a, PR, { resetScript: 'reset.sh' });
+      await script.reached;
+      const bAcquire = acquire(b, PR);
+      await create.reached;
+      script.release();
+      await aAcquire;
+
+      const record = await storeB(PR);
+      create.release({ path: record.path, id: record.id });
+      await bAcquire;
+      await storeB(PR);
+      // A stores its own pull request data last
+      await new WorktreeRepository(db).getOrCreate({
+        prNumber: PR, repository: REPOSITORY, branch: 'feature', path: '/tmp/pool-1',
+      });
+
+      expectBothFoldersKept();
+    });
+  });
+
   describe('acquire-time races in one process', () => {
     /** A acquires pool-1 for PR 1 (switching it from PR 7) and owns the review. */
     async function aHoldsPR1() {
@@ -327,6 +418,25 @@ describe('pool worktrees across two processes sharing one database', () => {
       expect(row.current_pr_number).toBe(1);
       // A review of a different PR, from any process, cannot take A's worktree
       expect(await new WorktreePoolRepository(db).claimAvailable(REPOSITORY, PEER_PID)).toBeNull();
+    });
+
+    it('leaves a live peer\'s row exactly as it was, however often the refresh fails', async () => {
+      const { a } = await aHoldsPR1();
+      const before = poolRow('pool-1');
+      const b = makeProcess(PID_B);
+      await b.lifecycle.resetAndRehydrate();
+      b.manager.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await expect(b.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS)).rejects.toThrow('fetch exploded');
+        expect(poolRow('pool-1')).toEqual(before);
+      }
+
+      // A review of a different PR, from any process, cannot take A's worktree
+      expect(await new WorktreePoolRepository(db).claimAvailable(REPOSITORY, PEER_PID)).toBeNull();
+      // A still holds the row, so A can release it when its own review ends
+      await expect(a.lifecycle.releaseAfterHeadless('pool-1')).resolves.toBe(true);
+      expect(poolRow('pool-1').status).toBe('available');
     });
 
     it('keeps the row when the refresh throws but this process still has a session on it', async () => {

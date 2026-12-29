@@ -110,23 +110,24 @@ class WorktreePoolLifecycle {
           try {
             return await this._refreshPoolWorktree(existingPool, worktreeRecord, prInfo, prData);
           } catch (err) {
-            // The claim left the row in_use under this process. Free it unless
-            // this process is still using it (a session or analysis from an
-            // earlier acquisition); the release is gated on still holding it.
-            // Never free a row this claim took from another process: that
-            // process may still be serving the PR, and this tracker cannot
-            // see it. If it is actually dead, startup reclaims the row.
-            if (!existingPool.previousHolderPid && !this._usageTracker.isInUse(existingPool.id)) {
-              try {
-                const released = await this._poolRepo.markAvailable(existingPool.id, this._pid);
-                if (released) {
-                  logger.info(`Released pool worktree ${existingPool.id} after refresh failure`);
-                } else {
-                  logger.info(`Pool worktree ${existingPool.id} not released after refresh failure: no longer held by this process`);
-                }
-              } catch (releaseErr) {
-                logger.error(`Failed to release pool worktree ${existingPool.id} after refresh failure: ${releaseErr.message}`);
+            // Give the row back as it was before the claim: another process
+            // that held it may still be reading the folder, and this tracker
+            // cannot see it. If that process is dead, startup reclaims the row.
+            try {
+              const undone = await this._poolRepo.undoClaim(existingPool.id, existingPool.claim);
+              if (undone) {
+                logger.info(`Undid claim on pool worktree ${existingPool.id} after refresh failure`);
+              } else {
+                logger.info(`Pool worktree ${existingPool.id} left alone after refresh failure: no longer held by this claim`);
               }
+              // If the row is back with this process, which no longer uses it, free
+              // it: the claim cancelled the grace timer that would have.
+              // markAvailable leaves a row held by another process alone.
+              if (undone && !this._usageTracker.isInUse(existingPool.id)) {
+                await this._poolRepo.markAvailable(existingPool.id, this._pid);
+              }
+            } catch (undoErr) {
+              logger.error(`Failed to undo claim on pool worktree ${existingPool.id} after refresh failure: ${undoErr.message}`);
             }
             throw err;
           }
@@ -339,21 +340,9 @@ class WorktreePoolLifecycle {
         );
       }
 
-      // Update worktrees table (returns paths of deleted non-pool worktree records)
-      const branch = getPRHeadBranch(prData);
-      const deletedPaths = await this._worktreeRepo.switchPR(poolEntry.id, prInfo.prNumber, branch);
-
-      // Best-effort disk cleanup for deleted non-pool worktree directories
-      if (deletedPaths && deletedPaths.length > 0) {
-        for (const deletedPath of deletedPaths) {
-          try {
-            await worktreeManager.cleanupWorktree(deletedPath);
-            logger.info(`Cleaned up obsolete worktree directory: ${deletedPath}`);
-          } catch (cleanupErr) {
-            logger.warn(`Failed to clean up obsolete worktree directory ${deletedPath}: ${cleanupErr.message}`);
-          }
-        }
-      }
+      // Update worktrees table. A temporary folder this PR already has is kept:
+      // another process may be reading it, and stale cleanup removes it later.
+      await this._worktreeRepo.switchPR(poolEntry.id, prInfo.prNumber, getPRHeadBranch(prData));
 
       // Forcefully clear all previous tracking state (sessions, analyses, grace
       // timers, review mappings) before assigning to the new PR. Without this,
