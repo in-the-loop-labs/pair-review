@@ -1143,6 +1143,16 @@ describe('WorktreePoolRepository', () => {
       expect(worktreeRows()).toHaveLength(2);
     });
 
+    it('getOrCreate gives two folders that arrive after switches different numbers', async () => {
+      for (const pr of [2, 3]) {
+        await worktreeRepo.switchPR('pool-a', pr, 'feature');
+        await worktreeRepo.getOrCreate({ prNumber: pr, repository: 'owner/repo', branch: 'feature', path: `/tmp/temp-${pr}` });
+      }
+
+      const detached = worktreeRows().filter(w => w.pr_number < 0);
+      expect(detached.map(w => w.path).sort()).toEqual(['/tmp/temp-2', '/tmp/temp-3']);
+    });
+
     it('getOrCreate finds the record switchPR detached, instead of adding a second one', async () => {
       seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
       await worktreeRepo.switchPR('pool-a', 2, 'feature');
@@ -1151,6 +1161,33 @@ describe('WorktreePoolRepository', () => {
 
       expect(record.id).toBe('temp');
       expect(worktreeRows()).toHaveLength(2);
+    });
+
+    it('getOrCreate gives a detached folder its PR back once the pool worktree has moved on', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+      await worktreeRepo.switchPR('pool-a', 3, 'other');
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' });
+
+      expect(record).toMatchObject({ id: 'temp', pr_number: 2 });
+      // A second record would age on its own, and stale cleanup would delete the folder
+      expect(worktreeRows()).toHaveLength(2);
+    });
+
+    it('getOrCreate keeps a detached folder\'s record when another temporary folder has the PR', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+      await worktreeRepo.switchPR('pool-a', 3, 'other');
+      seedWorktree('newer', { prNumber: 2, path: '/tmp/newer' });
+      const newer = await worktreeRepo.findById('newer');
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' });
+
+      expect(record.id).toBe('temp');
+      expect(record.pr_number).toBeLessThan(0);
+      expect(await worktreeRepo.findById('newer')).toEqual(newer);
+      expect(worktreeRows()).toHaveLength(3);
     });
 
     it('getOrCreate corrects a pool record that names another folder', async () => {

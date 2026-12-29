@@ -3050,24 +3050,23 @@ class WorktreeRepository {
    * If a worktree exists for the PR, update its last_accessed_at and return it
    * Otherwise, create a new record
    *
-   * When the PR's record belongs to a pool worktree and `path` is a different
-   * folder, the pool record is left alone and the folder gets (or keeps) a
-   * detached record of its own, which is returned (pr_number is then negative).
+   * Without an explicitId, a folder keeps one record: see _getOrCreateByFolder.
    * @param {Object} prInfo - PR information { prNumber, repository, branch, path, explicitId }
    * @returns {Promise<Object>} Worktree record (existing or newly created)
    */
   async getOrCreate(prInfo) {
     const { prNumber, repository, explicitId } = prInfo;
+    if (!explicitId) return this._getOrCreateByFolder(prInfo);
 
     // Check if worktree already exists
     const existing = await this.findByPR(prNumber, repository);
 
     if (existing) {
-      // If explicitId is provided and differs from the existing record's ID,
+      // If explicitId differs from the existing record's ID,
       // migrate the record to use the new ID. This happens when pool mode is
       // enabled for a repo that already has legacy (non-pool) worktree records:
       // the pool slot has its own ID that the worktrees row must match.
-      if (explicitId && existing.id !== explicitId) {
+      if (existing.id !== explicitId) {
         const now = new Date().toISOString();
         await run(this.db, 'BEGIN IMMEDIATE');
         try {
@@ -3094,14 +3093,6 @@ class WorktreeRepository {
         };
       }
 
-      if (!explicitId) {
-        // Compare with the pool's own path: the worktrees row may name another folder
-        const pool = await queryOne(this.db, 'SELECT path FROM worktree_pool WHERE id = ?', [existing.id]);
-        if (pool && pool.path !== prInfo.path) {
-          return this._getOrCreateDetached(prInfo);
-        }
-      }
-
       // Update last_accessed_at and potentially the path
       const now = new Date().toISOString();
       await run(this.db, `
@@ -3123,26 +3114,44 @@ class WorktreeRepository {
   }
 
   /**
-   * Find the non-pool record of a folder, or create a detached one for it.
-   * @param {Object} prInfo - { repository, branch, path }
+   * getOrCreate without an explicitId, in one transaction so a switch in another
+   * process cannot come between the lookups and the write.
+   *
+   * The folder takes the PR's record, or gets a new one, unless the PR belongs to
+   * another folder: a pool worktree with a different path, or any record while
+   * this folder already has a detached one. Then this folder's detached record is
+   * updated or created, and returned (pr_number is negative). A detached record
+   * gets the PR back once no other record has it.
+   * @param {Object} prInfo - { prNumber, repository, branch, path }
    * @returns {Object} Worktree record
    */
-  _getOrCreateDetached({ repository, branch, path: worktreePath }) {
+  _getOrCreateByFolder({ prNumber, repository, branch, path: worktreePath }) {
     const now = new Date().toISOString();
     return this.db.transaction(() => {
-      const own = this.db.prepare(`
-        SELECT id FROM worktrees WHERE path = ? AND id NOT IN (SELECT id FROM worktree_pool)
-      `).get(worktreePath);
-      let id = own?.id;
-      if (own) {
-        this.db.prepare('UPDATE worktrees SET branch = ?, last_accessed_at = ? WHERE id = ?').run(branch, now, id);
+      // Compare with the pool's own path: the worktrees row may name another folder
+      const holder = this.db.prepare(`
+        SELECT w.id, wp.path AS pool_path FROM worktrees w
+        LEFT JOIN worktree_pool wp ON wp.id = w.id
+        WHERE w.pr_number = ? AND w.repository = ? COLLATE NOCASE
+      `).get(prNumber, repository);
+      const detached = this.db.prepare('SELECT id FROM worktrees WHERE path = ? AND pr_number < 0').get(worktreePath);
+      const isTaken = holder && (detached || (holder.pool_path && holder.pool_path !== worktreePath));
+
+      const newPrNumber = isTaken ? null : prNumber;
+
+      let id = isTaken ? detached?.id : (holder ?? detached)?.id;
+      if (id) {
+        this.db.prepare(`
+          UPDATE worktrees SET pr_number = COALESCE(?, pr_number), path = ?, branch = ?, last_accessed_at = ?
+          WHERE id = ?
+        `).run(newPrNumber, worktreePath, branch, now, id);
       } else {
-        const taken = this.db.prepare('SELECT 1 FROM worktrees WHERE id = ?');
-        do { id = generateWorktreeId(); } while (taken.get(id));
+        const idInUse = this.db.prepare('SELECT 1 FROM worktrees WHERE id = ?');
+        do { id = generateWorktreeId(); } while (idInUse.get(id));
         this.db.prepare(`
           INSERT INTO worktrees (id, pr_number, repository, branch, path, created_at, last_accessed_at)
-          VALUES (?, ${NEXT_DETACHED_PR_NUMBER}, ?, ?, ?, ?, ?)
-        `).run(id, repository, branch, worktreePath, now, now);
+          VALUES (?, COALESCE(?, ${NEXT_DETACHED_PR_NUMBER}), ?, ?, ?, ?, ?)
+        `).run(id, newPrNumber, repository, branch, worktreePath, now, now);
       }
       return this.db.prepare('SELECT * FROM worktrees WHERE id = ?').get(id);
     }).immediate();
