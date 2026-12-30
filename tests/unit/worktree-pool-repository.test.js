@@ -894,6 +894,49 @@ describe('WorktreePoolRepository', () => {
       expect(row.current_review_id).toBeNull();
     });
 
+    it('undoClaim puts the row back exactly as it was before the claim', async () => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
+      putInUse('pool-a', 77, { holder: PEER, reviewId: 8 });
+      setRow('pool-a', { last_switched_at: '2000-01-01T00:00:00.000Z', holder_claimed_at: '2000-01-01T00:00:00.000Z' });
+      const inUse = getPoolRow('pool-a');
+
+      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF)).claim)).resolves.toBe(true);
+      expect(getPoolRow('pool-a')).toEqual(inUse);
+
+      await repo.markAvailable('pool-a', PEER);
+      const available = getPoolRow('pool-a');
+      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF)).claim)).resolves.toBe(true);
+      expect(getPoolRow('pool-a')).toEqual(available);
+    });
+
+    it('undoClaim keeps a review ID set since the claim', async () => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
+      putInUse('pool-a', 77, { holder: PEER });
+      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF);
+      await repo.setCurrentReviewId('pool-a', 9); // the peer finished its setup meanwhile
+
+      await expect(repo.undoClaim('pool-a', claim)).resolves.toBe(true);
+
+      expect(getPoolRow('pool-a').holder_pid).toBe(PEER);
+      expect(getPoolRow('pool-a').current_review_id).toBe(9);
+    });
+
+    it.each([
+      ['another process', { holder_pid: PEER }],
+      ['a later claim of the same process', { holder_claimed_at: '2999-01-01T00:00:00.000Z' }],
+      ['a switch', { status: 'switching' }],
+    ])('undoClaim leaves the row alone once it belongs to %s', async (_label, change) => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
+      putInUse('pool-a', 77, { holder: PEER });
+      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF);
+      setRow('pool-a', change);
+      const before = getPoolRow('pool-a');
+
+      await expect(repo.undoClaim('pool-a', claim)).resolves.toBe(false);
+
+      expect(getPoolRow('pool-a')).toEqual(before);
+    });
+
     it('is case-insensitive on repository', async () => {
       await repo.create({ id: 'pool-a', repository: 'Owner/Repo', path: '/tmp/a' });
       putInUse('pool-a', 10);
@@ -1026,76 +1069,234 @@ describe('WorktreePoolRepository', () => {
     });
   });
 
-  // ── WorktreeRepository.switchPR ─────────────────────────────────────────
-  // These tests exercise the pool-transition path in the WorktreeRepository
-  // where non-pool worktree records are deleted to avoid UNIQUE violations.
-  describe('WorktreeRepository.switchPR (deleted path return)', () => {
+  // ── WorktreeRepository: two folders for one PR ──────────────────────────
+  // UNIQUE(pr_number, repository) allows one record per PR. The pool worktree
+  // takes the PR; a temporary folder keeps a detached record (negative pr_number).
+  describe('WorktreeRepository detached records', () => {
+    const LONG_AGO = '2000-01-01T00:00:00.000Z';
+    /** What a process that owns pool slot pool-b stores for PR 2; tests add the path. */
+    const POOL_B = { prNumber: 2, repository: 'owner/repo', branch: 'feature', explicitId: 'pool-b' };
     let worktreeRepo;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       worktreeRepo = new WorktreeRepository(db);
+      seedWorktree('pool-a', { prNumber: 1, path: '/tmp/pool-a' });
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/pool-a' });
     });
 
-    it('returns paths of deleted non-pool worktree records', async () => {
-      // Create a pool worktree via seedWorktree + pool entry
-      seedWorktree('pool-a', { prNumber: 1, repository: 'owner/repo', path: '/tmp/pool-a' });
-      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/pool-a' });
+    function worktreeRows() {
+      return db.prepare('SELECT * FROM worktrees ORDER BY id').all();
+    }
 
-      // Create a non-pool worktree for PR #2 (the target PR)
-      seedWorktree('legacy-wt', { prNumber: 2, repository: 'owner/repo', path: '/tmp/legacy-wt' });
+    it('switchPR moves the pool record to the PR and keeps the temporary folder\'s record, detached and freshly accessed', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      db.prepare('UPDATE worktrees SET last_accessed_at = ?').run(LONG_AGO);
 
-      // Switch pool worktree from PR #1 to PR #2
-      const deletedPaths = await worktreeRepo.switchPR('pool-a', 2, 'feature-branch');
+      await worktreeRepo.switchPR('pool-a', 2, 'feature-branch');
 
-      expect(deletedPaths).toEqual(['/tmp/legacy-wt']);
+      expect((await worktreeRepo.findByPR(2, 'owner/repo')).id).toBe('pool-a');
+      const temp = await worktreeRepo.findById('temp');
+      expect(temp.path).toBe('/tmp/temp');
+      expect(temp.pr_number).toBeLessThan(0);
+      // Stale cleanup counts from the switch, not from the last use before it
+      expect(await worktreeRepo.findStale('2001-01-01T00:00:00.000Z')).toEqual([]);
+      // ... and still finds the folder once it is old
+      db.prepare('UPDATE worktrees SET last_accessed_at = ?').run(LONG_AGO);
+      expect((await worktreeRepo.findStale('2001-01-01T00:00:00.000Z')).map(w => w.path)).toEqual(['/tmp/temp']);
     });
 
-    it('returns empty array when no conflicting non-pool worktrees exist', async () => {
-      seedWorktree('pool-a', { prNumber: 1, repository: 'owner/repo', path: '/tmp/pool-a' });
-      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/pool-a' });
+    it('switchPR without a temporary folder touches only the pool record', async () => {
+      seedWorktree('other', { prNumber: 3 });
+      const before = await worktreeRepo.findById('other');
 
-      // No conflicting worktree for PR #5
-      const deletedPaths = await worktreeRepo.switchPR('pool-a', 5, 'other-branch');
+      await worktreeRepo.switchPR('pool-a', 5, 'other-branch');
 
-      expect(deletedPaths).toEqual([]);
+      expect((await worktreeRepo.findById('pool-a')).pr_number).toBe(5);
+      expect(await worktreeRepo.findById('other')).toEqual(before);
     });
 
-    it('does not delete or return paths of pool worktrees', async () => {
-      // Pool worktree A currently on PR #1
-      seedWorktree('pool-a', { prNumber: 1, repository: 'owner/repo', path: '/tmp/pool-a' });
-      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/pool-a' });
+    it('gives every detached record its own number, also after SQLite renumbers the rows', async () => {
+      for (const pr of [2, 3, 4]) {
+        seedWorktree(`temp-${pr}`, { prNumber: pr });
+        await worktreeRepo.switchPR('pool-a', pr, 'b');
+        if (pr === 3) {
+          await worktreeRepo.delete('temp-2');
+          db.exec(`UPDATE worktrees SET rowid = 2 WHERE id = 'temp-3'`); // as a table rebuild may
+        }
+      }
 
-      // Non-pool worktree for PR #3 and a pool worktree for PR #3 on a different repo.
-      // We want to verify that only non-pool records are deleted.
-      seedWorktree('legacy-wt', { prNumber: 3, repository: 'owner/repo', path: '/tmp/legacy-wt' });
+      const detached = worktreeRows().filter(w => w.pr_number < 0);
+      expect(detached.map(w => w.id)).toEqual(['temp-3', 'temp-4']);
+      expect(new Set(detached.map(w => w.pr_number)).size).toBe(2);
+    });
 
-      // Switch pool-a to PR #3 — legacy-wt (non-pool) should be deleted
-      const deletedPaths = await worktreeRepo.switchPR('pool-a', 3, 'feature-branch');
+    it('getOrCreate gives a temporary folder that arrives after the switch one record of its own, however often it is called', async () => {
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+      const poolRecord = await worktreeRepo.findById('pool-a');
+      const temp = { prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' };
 
-      expect(deletedPaths).toEqual(['/tmp/legacy-wt']);
-      // legacy worktree record should be gone
-      const legacy = await worktreeRepo.findById('legacy-wt');
-      expect(legacy).toBeNull();
+      const first = await worktreeRepo.getOrCreate(temp);
+      const second = await worktreeRepo.getOrCreate(temp);
+
+      expect(first.path).toBe('/tmp/temp');
+      expect(first.pr_number).toBeLessThan(0);
+      expect(second.id).toBe(first.id);
+      expect(await worktreeRepo.findById('pool-a')).toEqual(poolRecord);
+      expect(worktreeRows()).toHaveLength(2);
+    });
+
+    it('getOrCreate gives two folders that arrive after switches different numbers', async () => {
+      for (const pr of [2, 3]) {
+        await worktreeRepo.switchPR('pool-a', pr, 'feature');
+        await worktreeRepo.getOrCreate({ prNumber: pr, repository: 'owner/repo', branch: 'feature', path: `/tmp/temp-${pr}` });
+      }
+
+      const detached = worktreeRows().filter(w => w.pr_number < 0);
+      expect(detached.map(w => w.path).sort()).toEqual(['/tmp/temp-2', '/tmp/temp-3']);
+    });
+
+    it('getOrCreate finds the record switchPR detached, instead of adding a second one', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' });
+
+      expect(record.id).toBe('temp');
+      expect(worktreeRows()).toHaveLength(2);
+    });
+
+    it('getOrCreate gives a detached folder its PR back once the pool worktree has moved on', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+      await worktreeRepo.switchPR('pool-a', 3, 'other');
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' });
+
+      expect(record).toMatchObject({ id: 'temp', pr_number: 2 });
+      // A second record would age on its own, and stale cleanup would delete the folder
+      expect(worktreeRows()).toHaveLength(2);
+    });
+
+    it('getOrCreate keeps a detached folder\'s record when another temporary folder has the PR', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+      await worktreeRepo.switchPR('pool-a', 3, 'other');
+      seedWorktree('newer', { prNumber: 2, path: '/tmp/newer' });
+      const newer = await worktreeRepo.findById('newer');
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 2, repository: 'owner/repo', branch: 'feature', path: '/tmp/temp' });
+
+      expect(record.id).toBe('temp');
+      expect(record.pr_number).toBeLessThan(0);
+      expect(await worktreeRepo.findById('newer')).toEqual(newer);
+      expect(worktreeRows()).toHaveLength(3);
+    });
+
+    it('getOrCreate corrects a pool record that names another folder', async () => {
+      // Left by earlier versions, which pointed the pool record at the temporary folder
+      db.prepare(`UPDATE worktrees SET path = '/tmp/temp' WHERE id = 'pool-a'`).run();
+
+      const record = await worktreeRepo.getOrCreate({ prNumber: 1, repository: 'owner/repo', branch: 'main', path: '/tmp/pool-a' });
+
+      expect(record.id).toBe('pool-a');
+      expect((await worktreeRepo.findById('pool-a')).path).toBe('/tmp/pool-a');
+      expect(worktreeRows()).toHaveLength(1);
+    });
+
+    it('getOrCreate with a pool ID keeps another folder\'s record, detached and freshly accessed', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      db.prepare('UPDATE worktrees SET last_accessed_at = ?').run(LONG_AGO);
+
+      const record = await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/pool-b' });
+
+      expect(record).toMatchObject({ id: 'pool-b', pr_number: 2, path: '/tmp/pool-b' });
+      const temp = await worktreeRepo.findById('temp');
+      expect(temp.path).toBe('/tmp/temp');
+      expect(temp.pr_number).toBeLessThan(0);
+      // pool-a is still old, but it is a pool worktree
+      expect(await worktreeRepo.findStale('2001-01-01T00:00:00.000Z')).toEqual([]);
+    });
+
+    it('getOrCreate with a pool ID moves the folder\'s own record, also if it was detached meanwhile', async () => {
+      seedWorktree('legacy', { prNumber: 2, path: '/tmp/legacy' });
+      db.prepare(`UPDATE worktrees SET created_at = ? WHERE id = 'legacy'`).run(LONG_AGO);
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+
+      const record = await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/legacy' });
+
+      expect(record).toMatchObject({ id: 'pool-b', pr_number: 2, path: '/tmp/legacy', created_at: LONG_AGO });
+      expect(worktreeRows().map(w => w.id)).toEqual(['pool-a', 'pool-b']);
+      expect((await worktreeRepo.findById('pool-a')).pr_number).toBeLessThan(0);
+    });
+
+    it('getOrCreate with a pool ID leaves another PR\'s record for the same folder alone', async () => {
+      // Earlier versions pointed every PR of a stack at one folder
+      seedWorktree('stack', { prNumber: 3, path: '/tmp/shared' });
+      const before = await worktreeRepo.findById('stack');
+
+      await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/shared' });
+
+      expect(await worktreeRepo.findById('stack')).toEqual(before);
+    });
+
+    it('getOrCreate with a pool ID moves its record to the new folder when an adopted one is recreated elsewhere', async () => {
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/legacy' });
+
+      const record = await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/pool-b' });
+
+      expect(record).toMatchObject({ id: 'pool-b', pr_number: 2, path: '/tmp/pool-b' });
+      expect(worktreeRows().map(w => w.path)).toEqual(['/tmp/pool-a', '/tmp/pool-b', '/tmp/temp']);
+    });
+
+    it('getOrCreate keeps one record for a folder a pool slot has adopted but not finalized', async () => {
+      await repo.reserveSlot('pool-b', 'owner/repo', 2, SELF);
+      seedWorktree('temp', { prNumber: 2, path: '/tmp/temp' });
+      await worktreeRepo.getOrCreate({ ...POOL_B, path: '/tmp/temp' });
+
+      const { explicitId, ...withoutId } = POOL_B;
+      const record = await worktreeRepo.getOrCreate({ ...withoutId, path: '/tmp/temp' });
+
+      expect(record.id).toBe(explicitId);
+      expect(worktreeRows().map(w => w.id)).toEqual(['pool-a', 'pool-b']);
+    });
+
+    it('claimByPR takes the pool worktree that has the PR when two slots were created for it', async () => {
+      for (const id of ['pool-b', 'pool-c']) await repo.reserveSlot(id, 'owner/repo', 3, SELF);
+      for (const id of ['pool-b', 'pool-c']) {
+        await worktreeRepo.getOrCreate({ ...POOL_B, path: `/tmp/${id}`, explicitId: id });
+        await repo.finalizeReservation(id, `/tmp/${id}`, 2, SELF);
+      }
+
+      // Lookups by PR, such as the file routes, read this same folder
+      expect((await worktreeRepo.findByPR(2, 'owner/repo')).id).toBe('pool-c');
+      expect((await repo.claimByPR(2, 'owner/repo', SELF)).id).toBe('pool-c');
+      expect((await worktreeRepo.findById('pool-b')).path).toBe('/tmp/pool-b');
+    });
+
+    it('findOrphanWorktrees skips detached records, so start-up never adopts a folder that may be in use', async () => {
+      seedWorktree('temp', { prNumber: 2 });
+      seedWorktree('other', { prNumber: 3 });
+      await worktreeRepo.switchPR('pool-a', 2, 'feature');
+
+      expect((await repo.findOrphanWorktrees('owner/repo')).map(w => w.id)).toEqual(['other']);
     });
 
     it('preserves pool worktree records during switchPR conflict resolution', async () => {
-      // Pool worktree A on PR #1, pool worktree B on PR #2
-      seedWorktree('pool-a', { prNumber: 1, repository: 'owner/repo', path: '/tmp/pool-a' });
-      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/pool-a' });
-
+      // Pool worktree A is on PR #1, pool worktree B on PR #2
       seedWorktree('pool-b', { prNumber: 2, repository: 'owner/repo', path: '/tmp/pool-b' });
       await repo.create({ id: 'pool-b', repository: 'owner/repo', path: '/tmp/pool-b' });
 
       // Switching pool-a to PR #2 would conflict with pool-b in the worktrees table.
-      // Since pool-b is a pool worktree, it should NOT be deleted (the DELETE only
-      // targets non-pool records). The UNIQUE violation is expected — this scenario
+      // Since pool-b is a pool worktree, it is NOT detached (only non-pool records
+      // are). The UNIQUE violation is expected — this scenario
       // should not arise in practice because pool worktrees are switched via the pool
-      // manager which coordinates. But we verify the DELETE does not touch pool records.
+      // manager which coordinates. But we verify the switch does not touch pool records.
       await expect(worktreeRepo.switchPR('pool-a', 2, 'feature')).rejects.toThrow(/UNIQUE constraint/);
 
       // pool-b should still exist
       const poolB = await worktreeRepo.findById('pool-b');
-      expect(poolB).toBeTruthy();
+      expect(poolB.pr_number).toBe(2);
     });
   });
 
