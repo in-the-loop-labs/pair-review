@@ -91,15 +91,19 @@
     }
 
     /**
-     * Focus a field of the diff. While find showed a match far away the
-     * field was not on the page; closing takes the reader back to where they
-     * were, and the field is back a frame or two later. It stays away when
-     * they went on from match to match: then nothing pulls them back.
+     * Focus a field of the diff once it is in view. Closing takes a reader
+     * who has only looked at the first match back to where they were, a
+     * frame or two later. One who stepped on or scrolled stays where they
+     * are, and must not type into a field they cannot see.
      * @private
      */
     _focusWhenBack(field, until) {
-      if (document.activeElement !== this.bridge?.root) return;
-      if (field.isConnected) field.focus({ preventScroll: true });
+      const root = this.bridge?.root;
+      if (document.activeElement !== root) return;
+      const pane = root.getBoundingClientRect();
+      const box = field.getBoundingClientRect(); // all 0 while it is not on the page
+      const inView = box.height > 0 && box.bottom > pane.top && box.top < pane.bottom;
+      if (inView) field.focus({ preventScroll: true });
       else if (performance.now() < until) requestAnimationFrame(() => this._focusWhenBack(field, until));
     }
 

@@ -182,6 +182,26 @@ for (const mode of MODES) {
       await expect(field).toBeFocused();
     });
 
+    test('from a comment being written, on to a later match: Escape does not go back to a field out of view', async ({ page }) => {
+      await openPage(page, mode);
+      await openCommentFormOnLine(page, 0);
+      const field = page.locator('.user-comment-form textarea');
+      await expect(field).toBeFocused();
+      await page.keyboard.press(FIND);
+      await page.keyboard.type('* 2;');
+      await page.keyboard.press('Shift+Enter');
+      await expect(counter(page)).toHaveText('4/4');
+      await expect.poll(() => lineInPane(page, ALPHA, 81)).toBe(true);
+      await expect(field).toBeAttached();
+      await expect(field).not.toBeInViewport();
+      await page.keyboard.press('Escape');
+      await expect(panel(page)).toHaveCount(0);
+      // Longer than DiffFind waits for the field.
+      await page.waitForTimeout(1200);
+      await expect(field).not.toBeFocused();
+      expect(await lineInPane(page, ALPHA, 81)).toBe(true);
+    });
+
     test('the panel stays, with its matches, over a change of layout and a new render of the diff', async ({ page }) => {
       await openPage(page, mode);
       await page.locator('#diff-find-btn').click();

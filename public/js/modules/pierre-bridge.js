@@ -2407,7 +2407,8 @@
       let towardEnd = false;
       if (event.type === 'keydown') {
         const target = event.target;
-        const typing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ''));
+        const typing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '')
+          || !!target.matches?.('[data-search-panel]'));
         const spaceUp = event.shiftKey && (event.key === ' ' || event.key === 'Spacebar');
         towardEnd = !typing && !spaceUp && SCROLL_DOWN_KEYS.has(event.key);
       } else if (event.type === 'wheel') {
