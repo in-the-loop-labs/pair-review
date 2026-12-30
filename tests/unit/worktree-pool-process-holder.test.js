@@ -1,6 +1,6 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
 //
-// Two pair-review processes sharing one database (#632). Each "process" is a
+// Two pair-review processes sharing one database (#632, #633). Each "process" is a
 // real WorktreePoolLifecycle with its own pid, its own in-memory usage tracker
 // and real repositories on one shared test database. Only git and
 // the filesystem are mocked. Every process runs resetAndRehydrate() before it
@@ -372,18 +372,123 @@ describe('pool worktrees across two processes sharing one database', () => {
     expectBothRecorded();
   });
 
-  describe('acquire-time races in one process', () => {
-    /** A acquires pool-1 for PR 1 (switching it from PR 7) and owns the review. */
-    async function aHoldsPR1() {
-      seedAvailablePoolWorktree('pool-1', 7);
-      const reviewId = seedReview(1);
-      const a = makeProcess(PID_A);
-      await a.lifecycle.resetAndRehydrate();
-      await a.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS);
-      await a.lifecycle.setReviewOwner('pool-1', reviewId);
-      return { a, reviewId };
+  /** A acquires pool-1 for PR 1 (switching it from PR 7) and owns the review. */
+  async function aHoldsPR1() {
+    seedAvailablePoolWorktree('pool-1', 7);
+    const reviewId = seedReview(1);
+    const a = makeProcess(PID_A);
+    await a.lifecycle.resetAndRehydrate();
+    await a.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS);
+    await a.lifecycle.setReviewOwner('pool-1', reviewId);
+    return { a, reviewId };
+  }
+
+  describe('B reviews the PR A already has in a pool worktree', () => {
+    const REFUSAL = `PR #1 is already open or being reviewed in another pair-review process (pid ${PID_A}).`;
+
+    async function startB() {
+      const b = makeProcess(PID_B);
+      await b.lifecycle.resetAndRehydrate();
+      return b;
     }
 
+    function acquirePR1(proc, options = {}) {
+      return proc.lifecycle.acquireForPR(prInfo(1), prData, '/repo', { ...POOL_OPTIONS, ...options });
+    }
+
+    /** B ran no git, made no folder, and wrote nothing. */
+    function expectUntouched(b, before) {
+      for (const op of Object.values(b.git)) expect(op).not.toHaveBeenCalled();
+      for (const op of Object.values(b.manager)) expect(op).not.toHaveBeenCalled();
+      expect({ pool: poolRows(), worktrees: db.prepare('SELECT * FROM worktrees ORDER BY id').all() }).toEqual(before);
+    }
+
+    function snapshot() {
+      return { pool: poolRows(), worktrees: db.prepare('SELECT * FROM worktrees ORDER BY id').all() };
+    }
+
+    it('refuses while A is alive, and leaves A\'s row and folder alone, however often it is tried', async () => {
+      const { a } = await aHoldsPR1();
+      const b = await startB();
+      const before = snapshot();
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await expect(acquirePR1(b)).rejects.toThrow(REFUSAL);
+        expectUntouched(b, before);
+      }
+
+      // A still holds the row; once A releases it, B can review the PR
+      await expect(a.lifecycle.releaseAfterHeadless('pool-1')).resolves.toBe(true);
+      await expect(acquirePR1(b)).resolves.toEqual({ worktreePath: '/tmp/pool-1', worktreeId: 'pool-1' });
+      expect(poolRow('pool-1').holder_pid).toBe(PID_B);
+    });
+
+    it('refuses before A has set a review owner', async () => {
+      seedAvailablePoolWorktree('pool-1', 7);
+      const a = makeProcess(PID_A);
+      await a.lifecycle.resetAndRehydrate();
+      await acquirePR1(a);
+      const b = await startB();
+      const before = snapshot();
+
+      await expect(acquirePR1(b)).rejects.toThrow(REFUSAL);
+
+      expectUntouched(b, before);
+    });
+
+    it('does not use another slot instead, whether one is available or the pool has room', async () => {
+      await aHoldsPR1();
+      seedAvailablePoolWorktree('pool-2', 8);
+      const b = await startB();
+      const before = snapshot();
+
+      await expect(acquirePR1(b, { poolSize: 3 })).rejects.toThrow(REFUSAL);
+
+      expectUntouched(b, before);
+    });
+
+    it('takes the row over when A has exited', async () => {
+      await aHoldsPR1();
+      const b = await startB(); // while A is alive, so startup leaves the row alone
+      livePids.delete(PID_A);
+
+      await expect(acquirePR1(b)).resolves.toEqual({ worktreePath: '/tmp/pool-1', worktreeId: 'pool-1' });
+
+      expect(b.manager.refreshWorktree).toHaveBeenCalledTimes(1);
+      expect(poolRow('pool-1')).toMatchObject({ status: 'in_use', current_pr_number: 1, holder_pid: PID_B });
+    });
+
+    it('takes the row over when the claim is from before the OS booted, even if the pid is alive again', async () => {
+      await aHoldsPR1();
+      const b = await startB();
+      db.prepare('UPDATE worktree_pool SET holder_claimed_at = ?').run(new Date(BOOT_MS - 1000).toISOString());
+
+      await expect(acquirePR1(b)).resolves.toMatchObject({ worktreeId: 'pool-1' });
+
+      expect(poolRow('pool-1').holder_pid).toBe(PID_B);
+    });
+
+    it('takes an in_use row with no recorded holder, as before', async () => {
+      await aHoldsPR1();
+      const b = await startB();
+      db.prepare('UPDATE worktree_pool SET holder_pid = NULL, holder_claimed_at = NULL').run();
+
+      await expect(acquirePR1(b)).resolves.toMatchObject({ worktreeId: 'pool-1' });
+
+      expect(poolRow('pool-1').holder_pid).toBe(PID_B);
+    });
+
+    it('lets A itself review the PR again', async () => {
+      const { a } = await aHoldsPR1();
+
+      await expect(acquirePR1(a)).resolves.toEqual({ worktreePath: '/tmp/pool-1', worktreeId: 'pool-1' });
+
+      expect(a.manager.refreshWorktree).toHaveBeenCalledTimes(1);
+      expect(poolRow('pool-1')).toMatchObject({ status: 'in_use', holder_pid: PID_A });
+    });
+  });
+
+  describe('acquire-time races in one process', () => {
     it('a claim cancels the pending grace timer, so it cannot fire during a held refresh', async () => {
       vi.useFakeTimers();
       try {
@@ -447,40 +552,6 @@ describe('pool worktrees across two processes sharing one database', () => {
       expect(row.status).toBe('available');
       expect(row.holder_pid === null).toBe(true);
       expect(row.holder_claimed_at === null).toBe(true);
-    });
-
-    it('keeps the row when the refresh throws after this claim took it from a live peer (same PR)', async () => {
-      await aHoldsPR1();
-      const b = makeProcess(PID_B);
-      await b.lifecycle.resetAndRehydrate();
-      b.manager.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
-
-      await expect(b.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS)).rejects.toThrow('fetch exploded');
-
-      const row = poolRow('pool-1');
-      expect(row.status).toBe('in_use');
-      expect(row.current_pr_number).toBe(1);
-      // A review of a different PR, from any process, cannot take A's worktree
-      expect(await new WorktreePoolRepository(db).claimAvailable(REPOSITORY, PEER_PID)).toBeNull();
-    });
-
-    it('leaves a live peer\'s row exactly as it was, however often the refresh fails', async () => {
-      const { a } = await aHoldsPR1();
-      const before = poolRow('pool-1');
-      const b = makeProcess(PID_B);
-      await b.lifecycle.resetAndRehydrate();
-      b.manager.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
-
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        await expect(b.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS)).rejects.toThrow('fetch exploded');
-        expect(poolRow('pool-1')).toEqual(before);
-      }
-
-      // A review of a different PR, from any process, cannot take A's worktree
-      expect(await new WorktreePoolRepository(db).claimAvailable(REPOSITORY, PEER_PID)).toBeNull();
-      // A still holds the row, so A can release it when its own review ends
-      await expect(a.lifecycle.releaseAfterHeadless('pool-1')).resolves.toBe(true);
-      expect(poolRow('pool-1').status).toBe('available');
     });
 
     it('keeps an in_use row with no recorded holder when the refresh throws: an older version may be using it', async () => {
