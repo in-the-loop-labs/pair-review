@@ -158,6 +158,16 @@ describe('GET /api/repos/:owner/:repo/worktrees', () => {
     expect(res.body.worktrees).toEqual([]);
   });
 
+  it('lists a detached worktree without a PR number', async () => {
+    seedWorktree(db, { id: 'wt-detached', prNumber: -1 });
+
+    const app = createApp(db);
+    const server = await startServer(app);
+    const res = await request(server).get('/api/repos/owner/repo/worktrees');
+
+    expect(res.body.worktrees.map(w => [w.id, w.pr_number])).toEqual([['wt-detached', null]]);
+  });
+
   it('returns merged list of pool and non-pool worktrees', async () => {
     seedWorktree(db, { id: 'wt-pool', prNumber: 1 });
     seedPoolEntry(db, { id: 'wt-pool', status: 'in_use', prNumber: 1 });

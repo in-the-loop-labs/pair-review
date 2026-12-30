@@ -58,6 +58,7 @@ function createMockDeps() {
     },
     poolRepo: {
       claimByPR: vi.fn().mockResolvedValue(null),
+      undoClaim: vi.fn().mockResolvedValue(true),
       claimAvailable: vi.fn().mockResolvedValue(null),
       findByPR: vi.fn().mockResolvedValue(null),
       findAvailable: vi.fn().mockResolvedValue(null),
@@ -82,7 +83,7 @@ function createMockDeps() {
       findById: vi.fn().mockResolvedValue(null),
       findByPR: vi.fn().mockResolvedValue({ id: 'pair-review--abc', pr_number: 123, path: '/tmp/worktree/pair-review--abc' }),
       findByPath: vi.fn().mockResolvedValue({ id: 'pair-review--abc', pr_number: 123, path: '/tmp/worktree/pair-review--abc' }),
-      switchPR: vi.fn().mockResolvedValue([]),
+      switchPR: vi.fn().mockResolvedValue(undefined),
       updateLastAccessed: vi.fn().mockResolvedValue(true),
       delete: vi.fn().mockResolvedValue(true),
     },
@@ -323,7 +324,7 @@ describe('WorktreePoolLifecycle', () => {
 
   // ── acquireForPR: holder bookkeeping and acquire-time races ─────────────
   describe('acquireForPR holder handling', () => {
-    const claimed = { id: 'pair-review--abc', path: '/tmp/worktree/pair-review--abc', current_pr_number: 123, repository: 'test/repo', previousHolderPid: null };
+    const claimed = { id: 'pair-review--abc', path: '/tmp/worktree/pair-review--abc', current_pr_number: 123, repository: 'test/repo', previousHolderPid: null, claim: { claimedAt: 'claim-time' } };
     const worktreeRecord = { id: 'pair-review--abc', pr_number: 123, path: '/tmp/worktree/pair-review--abc' };
 
     it('cancels a pending grace timer right after claimByPR, before any refresh work', async () => {
@@ -407,7 +408,7 @@ describe('WorktreePoolLifecycle', () => {
       expect(deps.poolRepo.forceMarkAvailable).not.toHaveBeenCalled();
     });
 
-    it('frees the claimed row with the gated release when the refresh throws and the tracker is not using it', async () => {
+    it('undoes the claim, then frees the row with the gated release, when the refresh throws and the tracker is not using it', async () => {
       deps.poolRepo.claimByPR.mockResolvedValue(claimed);
       deps.worktreeRepo.findById.mockResolvedValue(worktreeRecord);
       deps._mockWorktreeManagerInstance.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
@@ -415,9 +416,22 @@ describe('WorktreePoolLifecycle', () => {
 
       await expect(lifecycle.acquireForPR(prInfo, prData, '/tmp/source', options)).rejects.toThrow('fetch exploded');
 
+      expect(deps.poolRepo.undoClaim).toHaveBeenCalledWith('pair-review--abc', claimed.claim);
       expect(deps._mockUsageTracker.isInUse).toHaveBeenCalledWith('pair-review--abc');
       expect(deps.poolRepo.markAvailable).toHaveBeenCalledWith('pair-review--abc', SELF_PID);
       expect(deps.poolRepo.forceMarkAvailable).not.toHaveBeenCalled();
+    });
+
+    it('does not free the row when the refresh throws after a later claim took it', async () => {
+      deps.poolRepo.claimByPR.mockResolvedValue(claimed);
+      deps.worktreeRepo.findById.mockResolvedValue(worktreeRecord);
+      deps._mockWorktreeManagerInstance.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
+      deps._mockUsageTracker.isInUse.mockReturnValue(false);
+      deps.poolRepo.undoClaim.mockResolvedValue(false);
+
+      await expect(lifecycle.acquireForPR(prInfo, prData, '/tmp/source', options)).rejects.toThrow('fetch exploded');
+
+      expect(deps.poolRepo.markAvailable).not.toHaveBeenCalled();
     });
 
     it('keeps the claimed row when the refresh throws but the tracker still has it in use', async () => {
@@ -431,17 +445,17 @@ describe('WorktreePoolLifecycle', () => {
       expect(deps.poolRepo.markAvailable).not.toHaveBeenCalled();
     });
 
-    it('rethrows the refresh error even when the release itself fails, logging the release failure', async () => {
+    it('rethrows the refresh error even when undoing the claim fails, logging that failure', async () => {
       const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
       try {
         deps.poolRepo.claimByPR.mockResolvedValue(claimed);
         deps.worktreeRepo.findById.mockResolvedValue(worktreeRecord);
         deps._mockWorktreeManagerInstance.refreshWorktree.mockRejectedValue(new Error('fetch exploded'));
-        deps.poolRepo.markAvailable.mockRejectedValue(new Error('db locked'));
+        deps.poolRepo.undoClaim.mockRejectedValue(new Error('db locked'));
 
         await expect(lifecycle.acquireForPR(prInfo, prData, '/tmp/source', options)).rejects.toThrow('fetch exploded');
 
-        expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to release pool worktree pair-review--abc after refresh failure: db locked'));
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to undo claim on pool worktree pair-review--abc after refresh failure: db locked'));
       } finally {
         error.mockRestore();
       }
@@ -471,7 +485,7 @@ describe('WorktreePoolLifecycle', () => {
       deps._mockGit.reset.mockImplementation(() => { callOrder.push('reset'); return Promise.resolve(); });
       deps._mockGit.clean.mockImplementation(() => { callOrder.push('clean'); return Promise.resolve(); });
       deps._mockGit.checkout.mockImplementation(() => { callOrder.push('checkout'); return Promise.resolve(); });
-      deps.worktreeRepo.switchPR.mockImplementation(() => { callOrder.push('switchPR'); return Promise.resolve([]); });
+      deps.worktreeRepo.switchPR.mockImplementation(() => { callOrder.push('switchPR'); return Promise.resolve(); });
       deps._mockUsageTracker.clearWorktree.mockImplementation(() => { callOrder.push('clearWorktree'); });
       deps.poolRepo.markInUse.mockImplementation(() => { callOrder.push('markInUse'); return Promise.resolve(true); });
 
@@ -523,30 +537,7 @@ describe('WorktreePoolLifecycle', () => {
       expect(deps._mockUsageTracker.clearWorktree).toHaveBeenCalledWith('pair-review--xyz');
     });
 
-    it('cleans up deleted non-pool worktree directories from switchPR', async () => {
-      deps.worktreeRepo.switchPR.mockResolvedValue(['/tmp/legacy-wt-1', '/tmp/legacy-wt-2']);
-
-      await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
-
-      expect(deps._mockWorktreeManagerInstance.cleanupWorktree).toHaveBeenCalledTimes(2);
-      expect(deps._mockWorktreeManagerInstance.cleanupWorktree).toHaveBeenCalledWith('/tmp/legacy-wt-1');
-      expect(deps._mockWorktreeManagerInstance.cleanupWorktree).toHaveBeenCalledWith('/tmp/legacy-wt-2');
-    });
-
-    it('does not fail when disk cleanup throws (best-effort)', async () => {
-      deps.worktreeRepo.switchPR.mockResolvedValue(['/tmp/legacy-wt']);
-      deps._mockWorktreeManagerInstance.cleanupWorktree.mockRejectedValue(new Error('cleanup failed'));
-
-      // Should not throw -- cleanup errors are swallowed
-      const result = await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
-
-      expect(result.worktreeId).toBe('pair-review--xyz');
-      expect(deps._mockWorktreeManagerInstance.cleanupWorktree).toHaveBeenCalledWith('/tmp/legacy-wt');
-    });
-
-    it('does not attempt cleanup when switchPR returns empty array', async () => {
-      deps.worktreeRepo.switchPR.mockResolvedValue([]);
-
+    it('never cleans up a folder: another process may be reading it', async () => {
       await lifecycle._switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options);
 
       expect(deps._mockWorktreeManagerInstance.cleanupWorktree).not.toHaveBeenCalled();

@@ -161,7 +161,7 @@ function createMockDeps() {
       findById: vi.fn().mockResolvedValue(null),
       findByPR: vi.fn().mockResolvedValue(null),
       findByPath: vi.fn().mockResolvedValue(null),
-      switchPR: vi.fn().mockResolvedValue([]),
+      switchPR: vi.fn().mockResolvedValue(undefined),
       updateLastAccessed: vi.fn().mockResolvedValue(true),
       delete: vi.fn().mockResolvedValue(true),
     },

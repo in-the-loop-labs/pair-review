@@ -542,7 +542,8 @@ router.get('/api/repos/:owner/:repo/worktrees', async (req, res) => {
         id: wt.id,
         is_pool: !!poolEntry,
         status: poolEntry ? poolEntry.status : 'active',
-        pr_number: poolEntry ? poolEntry.current_pr_number : wt.pr_number,
+        // A detached record (see WorktreeRepository) has no PR
+        pr_number: poolEntry ? poolEntry.current_pr_number : (wt.pr_number > 0 ? wt.pr_number : null),
         branch: wt.branch,
         path: wt.path,
         last_fetched_at: poolEntry ? poolEntry.last_fetched_at : null,
