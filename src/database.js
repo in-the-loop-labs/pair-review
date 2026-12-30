@@ -6,6 +6,7 @@ const fsSync = require('fs');
 const { getConfigDir } = require('./config');
 const { normalizeRepoPath } = require('./utils/paths');
 const { isFileCouncilId, readCouncilFiles } = require('./councils/council-files');
+const { GRACE_PERIOD_MS } = require('./git/worktree-pool-usage');
 
 let dbPath = null;
 
@@ -3226,7 +3227,9 @@ function assertHolderPid(holderPid, method) {
  * - `deleteReservation` removes a failed `creating` placeholder, gated on
  *   status only;
  * - `resetStaleAndPreserve` (startup) checks holder liveness instead of
- *   holding: it reclaims or resets only rows whose holder is dead.
+ *   holding: it reclaims or resets only rows whose holder is dead;
+ * - `claimByPR` takes over an `in_use` row for the same PR unless another live
+ *   process holds it.
  */
 class WorktreePoolRepository {
   constructor(db) {
@@ -3571,21 +3574,29 @@ class WorktreePoolRepository {
   /**
    * Atomically find and claim a pool worktree already assigned to a PR.
    * Uses BEGIN IMMEDIATE to serialize against concurrent callers.
-   * The holder moves to holderPid. Same-PR sharing is intentional: a row
-   * held by another process for the same PR is still taken, and that
-   * process's pid is returned as `previousHolderPid` so the caller can log it.
+   * The holder moves to holderPid, except that an `in_use` row held by another
+   * live process is refused: this throws before writing anything. A row left
+   * behind by a dead process is taken, and that process's pid is returned as
+   * `previousHolderPid` so the caller can log it. An `in_use` row with no
+   * recorded holder (an older version) is taken too: nothing says who uses it.
    * If two slots were created for the PR at once, this takes the one whose
    * worktrees record has the PR, which is the folder lookups by PR return.
    *
    * @param {number} prNumber - PR number to find
    * @param {string} repository - Repository in "owner/repo" format
    * @param {number} holderPid - Process claiming the row
+   * @param {(row: {holder_pid: number|null, holder_claimed_at: string|null}) => boolean} isHeldByLivePeer
+   *   Synchronous predicate deciding whether another live process holds the row
    * @returns {Promise<Object|null>} Claimed pool entry (with `previousHolderPid`,
    *   null unless a different process held it, and `claim` for undoClaim) or null
    *   if not found
+   * @throws {Error} naming the holder's pid when another live process holds the row
    */
-  async claimByPR(prNumber, repository, holderPid) {
+  async claimByPR(prNumber, repository, holderPid, isHeldByLivePeer) {
     assertHolderPid(holderPid, 'claimByPR');
+    if (typeof isHeldByLivePeer !== 'function') {
+      throw new TypeError('WorktreePoolRepository.claimByPR: isHeldByLivePeer must be a function');
+    }
     const claimTx = this.db.transaction(() => {
       const entry = this.db.prepare(`
         SELECT id, repository, path, status, current_pr_number, last_switched_at, last_fetched_at, created_at,
@@ -3596,6 +3607,12 @@ class WorktreePoolRepository {
         ORDER BY (SELECT w.pr_number = current_pr_number FROM worktrees w WHERE w.id = worktree_pool.id) DESC
       `).get(prNumber, repository);
       if (!entry) return null;
+      if (entry.status === 'in_use' && isHeldByLivePeer(entry)) {
+        throw new Error(
+          `PR #${prNumber} is already open or being reviewed in another pair-review process (pid ${entry.holder_pid}). ` +
+          `Wait for it to finish, close its browser tab and retry after about ${GRACE_PERIOD_MS / 1000} seconds, or stop that process.`
+        );
+      }
       const now = new Date().toISOString();
       this.db.prepare(
         `UPDATE worktree_pool SET status = 'in_use', current_pr_number = ?, last_switched_at = ?, current_review_id = NULL, holder_pid = ?, holder_claimed_at = ? WHERE id = ?`
