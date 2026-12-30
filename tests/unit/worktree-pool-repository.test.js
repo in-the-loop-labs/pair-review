@@ -1012,6 +1012,30 @@ describe('WorktreePoolRepository', () => {
       expect(getPoolRow('pool-a')).toEqual(beforeA);
     });
 
+    it('takes the folder away from its old PR, and leaves other folders with theirs', async () => {
+      for (const [id, prNumber] of [['pool-a', 1], ['pool-b', 2]]) {
+        seedWorktree(id, { prNumber, path: `/tmp/${id}` });
+        await repo.create({ id, repository: 'owner/repo', path: `/tmp/${id}` });
+        setRow(id, { current_pr_number: prNumber, last_switched_at: `2026-01-0${prNumber}T00:00:00Z` });
+      }
+      const worktreeRepo = new WorktreeRepository(db);
+
+      expect((await repo.claimAvailable('owner/repo', SELF)).id).toBe('pool-a');
+
+      expect(getPoolRow('pool-a').current_pr_number).toBeNull();
+      expect(await worktreeRepo.findByPR(1, 'owner/repo')).toBeNull();
+      const record = await worktreeRepo.findById('pool-a');
+      expect(record.path).toBe('/tmp/pool-a');
+      expect(record.pr_number).toBeLessThan(0);
+      expect(getPoolRow('pool-b').current_pr_number).toBe(2);
+      expect((await worktreeRepo.findByPR(2, 'owner/repo')).id).toBe('pool-b');
+
+      // Still first in line, and still no PR, after a switch that fails
+      await repo.abandonSwitch('pool-a', SELF);
+      expect(getPoolRow('pool-a').current_pr_number).toBeNull();
+      expect((await repo.claimAvailable('owner/repo', SELF)).id).toBe('pool-a');
+    });
+
     it('prefers NULL last_switched_at (never used) over oldest', async () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       await repo.create({ id: 'pool-b', repository: 'owner/repo', path: '/tmp/b' });
