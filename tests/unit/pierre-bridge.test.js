@@ -194,7 +194,7 @@ describe('the options object', () => {
     expect(viewer().options.itemMetrics).toEqual({ diffHeaderHeight: 45, lineHeight: 17, hunkLineCount: 3334, paddingBottom: 9 });
   });
 
-  it('the viewer\'s own find shortcut is switched off: Cmd/Ctrl+F stays the browser\'s', () => {
+  it('the viewer\'s own find shortcut is switched off: the page binds Cmd/Ctrl+F (diff-find.js)', () => {
     create();
     bridge.renderAll([diffEntry(A)]);
     expect(viewer().options.searchOptions).toEqual({ disableShortcuts: true });

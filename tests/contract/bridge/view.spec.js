@@ -1047,10 +1047,10 @@ test('a navigation that starts right after the reader scrolled to the end is not
   expect(harness.validatorErrors(page)).toEqual([]);
 });
 
-test('Cmd/Ctrl+F inside the pane is left to the browser: the viewer\'s own find panel (from @pierre/diffs 1.7) is not opened and the key is not taken', async ({ harness }) => {
-  // On main the browser's find-in-page answers the shortcut everywhere on
-  // the page (decision Q2). 1.7 binds it inside the viewer's root unless
-  // searchOptions.disableShortcuts is set (PierreBridge._buildViewerOptions).
+test('Cmd/Ctrl+F inside the pane is not taken by the viewer: the page decides what it opens', async ({ harness }) => {
+  // The viewer binds it inside its root unless searchOptions.disableShortcuts
+  // is set (PierreBridge._buildViewerOptions); public/js/modules/diff-find.js
+  // binds it for the whole page.
   const page = await openBridge(harness);
   const result = await page.evaluate(async () => {
     const { H, BH } = window;
@@ -1077,6 +1077,79 @@ test('Cmd/Ctrl+F inside the pane is left to the browser: the viewer\'s own find 
   });
   expect(result).toHaveLength(12);
   for (const entry of result) expect(entry, `${entry.where}, ${entry.keys}`).toMatchObject({ taken: false, panel: false });
+});
+
+/** Open the bridge's find panel and type a query into it; answers its state when it has settled. */
+const FIND = `async (text) => {
+  const { H, BH } = window;
+  BH.bridge.openFind();
+  const input = H.root.querySelector(':scope > [data-search-panel]').shadowRoot.querySelector('input[data-search]');
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  await H.settle(200);
+  return BH.found.at(-1);
+}`;
+
+test('find reaches a collapsed file: the viewer expands it, the record follows and the page is told (vendor fact F44)', async ({ harness }) => {
+  const page = await openBridge(harness);
+  const result = await page.evaluate(async (findSource) => {
+    const { H, BH } = window;
+    const find = eval(`(${findSource})`);
+    const { roles } = H.workload;
+    BH.found = [];
+    BH.expanded = [];
+    await BH.up({
+      entries: [BH.diffEntry(roles.large), BH.diffEntry(roles.small, { collapsed: true })],
+      options: { onFindChange: (state) => BH.found.push(state), onFindExpand: (id) => BH.expanded.push(id) },
+    });
+    const b = BH.bridge;
+    const record = b.files.get(roles.small);
+    const hunk = record.metadata.hunks[0];
+    const text = record.metadata.additionLines[hunk.additionLineIndex].trim();
+    const state = await find(text);
+    const out = {
+      count: state.matchCount, expanded: BH.expanded, collapsed: record.collapsed,
+      versions: record.version === b.codeView.getItem(roles.small).version,
+    };
+    // The record and the viewer agree, so the next collapse is drawn.
+    b.setCollapsed(roles.small, true);
+    out.collapsedAgain = b.codeView.getItem(roles.small).collapsed;
+    b.closeFind();
+    return { ...out, open: b.isFindOpen(), last: BH.found.at(-1) ?? null };
+  }, FIND);
+  expect(result.count).toBeGreaterThan(0);
+  expect(result).toMatchObject({ collapsed: false, versions: true, collapsedAgain: true, open: false, last: null });
+  expect(result.expanded).toEqual([expect.any(String)]);
+  expect(harness.validatorErrors(page)).toEqual([]);
+});
+
+test('find keeps its match when a file\'s contents replace its patch: the viewer knows the match by its line\'s index too (vendor fact F44)', async ({ harness }) => {
+  const page = await openBridge(harness);
+  const result = await page.evaluate(async (findSource) => {
+    const { H, BH } = window;
+    const find = eval(`(${findSource})`);
+    const { roles } = H.workload;
+    BH.found = [];
+    await BH.up({ entries: [BH.diffEntry(roles.large)], options: { onFindChange: (state) => BH.found.push(state) } });
+    const b = BH.bridge;
+    // The first line of the last hunk: its index in the patch is not its index in the file.
+    const metadata = b.files.get(roles.large).metadata;
+    const hunk = metadata.hunks.at(-1);
+    const state = await find(metadata.additionLines[hunk.additionLineIndex].trim());
+    b.codeView.navigateSearch('previous');
+    await H.settle(200);
+    const read = () => { const m = b.codeView.search.state.current; return m && { line: m.lineNumber, index: m.lineIndex, side: m.side }; };
+    const before = read();
+    const { oldFile, newFile } = H.contentsOf(roles.large);
+    b.upgradeFileContents(roles.large, oldFile, newFile);
+    await H.settle(300);
+    return { count: state.matchCount, before, after: read(), index: BH.found.at(-1).currentMatchIndex };
+  }, FIND);
+  expect(result.count).toBeGreaterThan(0);
+  expect(result.before.index).not.toBe(result.before.line - 1);
+  expect(result.after).toEqual({ ...result.before, index: result.before.line - 1 });
+  expect(result.index).toEqual(expect.any(Number));
+  expect(harness.validatorErrors(page)).toEqual([]);
 });
 
 test('a line longer than the highlighter\'s limit is drawn whole and uncoloured, in a changed file and in a context file, and a minified line keeps no worker busy (vendor fact F34)', async ({ harness }) => {

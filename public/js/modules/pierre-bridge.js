@@ -282,6 +282,11 @@
      * @param {Function} [options.onCommentFormSubmit] - (file, annotationId, data, text) => Promise
      * @param {Function} [options.onCommentFormCancel] - (file, annotationId, data) => void
      * @param {Function} [options.onSuggestionInsert] - (textarea, button) => void
+     * @param {Function} [options.onFindChange] - (state) => void: the find
+     *   panel opened or its query or matches changed (the viewer's
+     *   CodeViewSearchState), or it closed (undefined)
+     * @param {Function} [options.onFindExpand] - (file) => void: find
+     *   expanded a collapsed file to show a match in it
      * @param {boolean} [options.useWorkerPool=true]
      * @param {string} [options.workerUrl='/js/vendor/pierre-diffs-worker.js']
      * @param {Object} [options.itemMetrics] - { diffHeaderHeight, lineHeight };
@@ -383,6 +388,7 @@
       this._onRootContextMenu = () => { this._press = null; };
       this._onRootPressKind = (event) => this._notePressKind(event);
       this._onRootScroll = () => this._handleRootScroll();
+      this._onRootKeyDown = (event) => this._keepFindKeys(event);
       // The reader's last scroll input toward the end of the pane, with the
       // end of the pane at that moment; `_endFollow`, the one slot of the
       // two loops that keep the pane at its end, which never run together:
@@ -612,6 +618,7 @@
       this.root.addEventListener('mousedown', this._onRootPressKind, { capture: true, passive: true });
       this.root.addEventListener('touchstart', this._onRootPressKind, { capture: true, passive: true });
       this.root.addEventListener('scroll', this._onRootScroll, { passive: true });
+      this.root.addEventListener('keydown', this._onRootKeyDown);
       this.root.addEventListener('wheel', this._onReaderScrollInput, { capture: true, passive: true });
       this.root.addEventListener('touchmove', this._onReaderScrollInput, { capture: true, passive: true });
       this.root.addEventListener('pointerdown', this._onReaderScrollInput, { capture: true, passive: true });
@@ -781,11 +788,13 @@
         // With the default, item content takes no pointer input for about
         // 120 ms after any scroll, buttons inside cards included.
         pointerEventsOnScroll: true,
-        // From @pierre/diffs 1.7 the viewer binds Cmd/Ctrl+F (and
-        // Cmd/Ctrl+Alt+F) inside its root to a find panel of its own; the
-        // browser's find-in-page is what the page has always had there
-        // (decision Q2), so the shortcut is left to the browser.
+        // From @pierre/diffs 1.7 the viewer has a find panel of its own and
+        // binds Cmd/Ctrl+F to it, inside its root only. The page binds the
+        // shortcut for the whole page and leaves it to the browser where
+        // that is better (modules/diff-find.js), so the viewer's is off.
         searchOptions: { disableShortcuts: true },
+        onSearchStateChange: (state) => this.options.onFindChange?.(state),
+        onItemCollapsedChange: (item, nextItem) => this._onFindExpand(nextItem),
         itemMetrics: {
           ...this._metrics,
           hunkLineCount: ROWS_PER_ITEM_WINDOW,
@@ -904,6 +913,91 @@
       if (!this.codeView) return;
       this.codeView.setOptions(this._viewerOptions);
       this._requestFlush();
+    }
+
+    // ─── Find ────────────────────────────────────────────────────────
+    // The viewer's own find panel (vendor facts F33 and F44): it searches
+    // the lines of every file of the list, unmounted and collapsed ones included.
+
+    /**
+     * Open the find panel, or focus it when it is open.
+     * @returns {boolean} false when there is nothing to search
+     */
+    openFind() {
+      if (!this.codeView || this.files.size === 0 || !this._rootHasBox()) return false;
+      // 'find' and 'all': the defaults are for a viewer that edits files.
+      this.codeView.openSearch({ mode: 'find', scope: 'all' });
+      return true;
+    }
+
+    closeFind() {
+      this.codeView?.closeSearch();
+    }
+
+    isFindOpen() {
+      return !!this.codeView?.isSearchOpen();
+    }
+
+    /** Whether the keyboard focus is in the find panel. */
+    isFindFocused() {
+      return this.isFindOpen() && !!document.activeElement?.matches?.('[data-search-panel]');
+    }
+
+    /**
+     * Keep the keys typed in the find panel from the page. The panel is in a
+     * shadow tree, so outside it they no longer look like typing: "c x"
+     * would clear the comments, and Escape would close the chat too.
+     * @private
+     */
+    _keepFindKeys(event) {
+      if (event.target?.matches?.('[data-search-panel]')) event.stopPropagation();
+    }
+
+    /**
+     * The viewer expanded a collapsed file to show a match, in its own list:
+     * the record follows, and the page is told.
+     * @private
+     */
+    _onFindExpand(item) {
+      const record = this._listedRecord(item?.id);
+      if (!record || item.collapsed) return;
+      this._endFollow = null;
+      record.collapsed = false;
+      record.version = item.version;
+      if (this._isCurrent(record)) this.options.onFindExpand?.(record.id);
+    }
+
+    /**
+     * Keep find's current match over a new diff of its file. The viewer
+     * knows the match by the index of its line in the diff's lines too, and
+     * that changes when the file's contents take the place of its patch, as
+     * they do right after find first shows a file: the match would be lost,
+     * and "next" would start over (F44).
+     * @private
+     */
+    _carryFindMatch() {
+      const state = this.codeView?.search?.state;
+      const match = state?.current;
+      const metadata = match && this._listed.get(match.itemId)?.metadata;
+      if (!metadata) return;
+      const lineIndex = PierreBridge.lineIndexOf(metadata, match.side === 'deletions' ? 'deletion' : 'addition', match.lineNumber);
+      if (lineIndex >= 0 && lineIndex !== match.lineIndex) state.current = { ...match, lineIndex };
+    }
+
+    /**
+     * Where a line's text is in a diff's `additionLines` or `deletionLines`:
+     * a line of a hunk where the hunk says; a line outside the hunks in the
+     * contents, which only a metadata that is not partial holds.
+     * @param {Object} metadata - FileDiffMetadata
+     * @param {'addition'|'deletion'} sideKey
+     * @param {number} lineNumber
+     * @returns {number} -1 when the diff does not hold the line
+     */
+    static lineIndexOf(metadata, sideKey, lineNumber) {
+      const hunk = metadata.hunks.find((h) => h[`${sideKey}Count`]
+        && lineNumber >= h[`${sideKey}Start`] && lineNumber < h[`${sideKey}Start`] + h[`${sideKey}Count`]);
+      if (hunk) return hunk[`${sideKey}LineIndex`] + (lineNumber - hunk[`${sideKey}Start`]);
+      return metadata.isPartial ? -1 : lineNumber - 1;
     }
 
     // ─── Patch parsing and diff positions ────────────────────────────
@@ -1561,6 +1655,7 @@
           // Clear, then set, in one task: the viewer cannot splice.
           this.codeView.setItems([]);
           this.codeView.setItems(items);
+          this._carryFindMatch();
           this.codeView.render(true);
           this._restoreView(view);
         }
@@ -1739,6 +1834,7 @@
       // The viewer ignores an item whose version it has already seen.
       record.version++;
       this.codeView.updateItem({ ...item, ...this._itemFor(record) });
+      this._carryFindMatch();
       // The viewer put its selection back on the new diff without a
       // callback (CodeView syncSelection): derived again for the new diff.
       this._reapplySelection(id);
@@ -4760,15 +4856,7 @@
       const codeLines = [];
       for (let lineNumber = startLine; lineNumber <= endLine; lineNumber++) {
         if (!runs.some((run) => lineNumber >= run.startLine && lineNumber <= run.endLine)) return null;
-        // Where its text is: a line of a hunk where the hunk says; a line
-        // drawn outside the hunks in the contents, which only a metadata
-        // that is not partial holds (and a partial one draws none: its
-        // expanded ranges are empty).
-        const hunk = metadata.hunks.find((h) => h[`${sideKey}Count`]
-          && lineNumber >= h[`${sideKey}Start`] && lineNumber < h[`${sideKey}Start`] + h[`${sideKey}Count`]);
-        let index = -1;
-        if (hunk) index = hunk[`${sideKey}LineIndex`] + (lineNumber - hunk[`${sideKey}Start`]);
-        else if (!metadata.isPartial) index = lineNumber - 1;
+        const index = PierreBridge.lineIndexOf(metadata, sideKey, lineNumber);
         if (index < 0 || index >= lines.length || typeof lines[index] !== 'string') return null;
         codeLines.push(lines[index].replace(/\r?\n$/, ''));
       }
@@ -4800,6 +4888,7 @@
         this.root.removeEventListener('mousedown', this._onRootPressKind, { capture: true });
         this.root.removeEventListener('touchstart', this._onRootPressKind, { capture: true });
         this.root.removeEventListener('scroll', this._onRootScroll);
+        this.root.removeEventListener('keydown', this._onRootKeyDown);
         this.root.removeEventListener('wheel', this._onReaderScrollInput, { capture: true });
         this.root.removeEventListener('touchmove', this._onReaderScrollInput, { capture: true });
         this.root.removeEventListener('pointerdown', this._onReaderScrollInput, { capture: true });

@@ -2,7 +2,7 @@
 "@in-the-loop-labs/pair-review": patch
 ---
 
-Update the diff renderer dependency `@pierre/diffs` from 1.6.2, the version in the last release (5.6.0), to 1.7.2, pinned to that exact version. The diff pane keeps the browser's own find (Cmd/Ctrl+F) and draws every line whole, long lines included, as before. Refreshing a pull request keeps your place in the diff, and a file or line you jump to while the refresh runs is shown when it ends. With a highlight worker that cannot start, the files are shown at once, uncoloured, instead of after a 15-second wait.
+Update the diff renderer dependency `@pierre/diffs` from 1.6.2, the version in the last release (5.6.0), to 1.7.2, pinned to that exact version. The diff pane draws every line whole, long lines included, as before. Refreshing a pull request keeps your place in the diff, and a file or line you jump to while the refresh runs is shown when it ends. With a highlight worker that cannot start, the files are shown at once, uncoloured, instead of after a 15-second wait.
 
 What looks or behaves differently:
 

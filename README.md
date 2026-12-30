@@ -963,6 +963,14 @@ The killer feature for AI coding agent workflows:
 
 The markdown includes file paths, line numbers, and your comments - everything the agent needs to understand and act on your feedback.
 
+### Find in the Diff
+
+Press Cmd+F (macOS) or Ctrl+F, or click the magnifying glass in the toolbar, to search the lines of every file in the review: files that are collapsed or far off screen, and context files too. Enter and Shift+Enter step through the matches, and a collapsed file opens when you reach a match in it. Press the shortcut again for your browser's own find.
+
+- Comments, AI suggestions and chat aren't searched. Use the browser's find for those.
+- Unchanged lines hidden between hunks are found once their file has been on screen.
+- A diff too large to load by itself is searched after you choose **Load and search**.
+
 ### Inline Comments
 
 - Add comments directly on specific lines
