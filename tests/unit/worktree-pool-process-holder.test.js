@@ -328,6 +328,50 @@ describe('pool worktrees across two processes sharing one database', () => {
     });
   });
 
+  it('starting from an empty pool, keeps a record of both folders when B stores its temporary one before A finishes', async () => {
+    const PR = 12;
+    const store = (path, explicitId) => new WorktreeRepository(db).getOrCreate({
+      prNumber: PR, repository: REPOSITORY, branch: 'feature', path, explicitId,
+    });
+    const a = makeProcess(PID_A);
+    const b = makeProcess(PID_B);
+    await a.lifecycle.resetAndRehydrate();
+    await b.lifecycle.resetAndRehydrate();
+    const create = gate();
+    // As createWorktreeForPR does: the record is stored once the folder is ready
+    a.manager.createWorktreeForPR.mockImplementation(async (_info, _data, _repoPath, { explicitId }) => {
+      await create.impl();
+      const record = await store('/tmp/pool-a', explicitId);
+      return { path: record.path, id: record.id };
+    });
+    b.manager.createWorktreeForPR.mockImplementation(async () => {
+      const record = await store('/tmp/temp-b');
+      return { path: record.path, id: record.id };
+    });
+
+    const aAcquire = a.lifecycle.acquireForPR(prInfo(PR), prData, '/repo', POOL_OPTIONS);
+    await create.reached; // A has reserved the only slot
+    await expect(b.lifecycle.acquireForPR(prInfo(PR), prData, '/repo', POOL_OPTIONS))
+      .resolves.toMatchObject({ worktreePath: '/tmp/temp-b' });
+    const tempId = db.prepare('SELECT id FROM worktrees').get().id;
+    create.release();
+    const { worktreeId: poolId } = await aAcquire;
+
+    const expectBothRecorded = () => {
+      const rows = db.prepare('SELECT id, pr_number, path FROM worktrees ORDER BY path').all();
+      expect(rows).toEqual([
+        { id: poolId, pr_number: PR, path: '/tmp/pool-a' },
+        { id: tempId, pr_number: expect.any(Number), path: '/tmp/temp-b' },
+      ]);
+      expect(rows[1].pr_number).toBeLessThan(0);
+    };
+    expectBothRecorded();
+    // Each stores its pull request data afterwards, without the pool ID
+    await store('/tmp/temp-b');
+    await store('/tmp/pool-a');
+    expectBothRecorded();
+  });
+
   describe('acquire-time races in one process', () => {
     /** A acquires pool-1 for PR 1 (switching it from PR 7) and owns the review. */
     async function aHoldsPR1() {
