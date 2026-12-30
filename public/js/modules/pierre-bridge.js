@@ -2317,7 +2317,8 @@ class PierreBridge {
         if (lineNum >= startLine && lineNum <= endLine) {
           const idx = hunkLineIndex + i;
           if (idx < lines.length) {
-            codeLines.push(lines[idx]);
+            // Parsed lines keep their line ending
+            codeLines.push(lines[idx].replace(/\r?\n$/, ''));
           }
         }
       }
