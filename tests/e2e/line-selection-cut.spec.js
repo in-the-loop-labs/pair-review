@@ -32,7 +32,8 @@
 
 import { test, expect } from './fixtures.js';
 import {
-  MODES, waitForDiffToRender, cleanupAllComments, expectResponse, openDiffOptions, mockContextFilesApi, holdFileContents
+  MODES, waitForDiffToRender, cleanupAllComments, expectResponse, openDiffOptions, mockContextFilesApi, holdFileContents,
+  enableChat
 } from './helpers.js';
 import { reviewFixesCorpus, customCorpus, routeDiff } from './fixtures/diffs.js';
 import {
@@ -313,12 +314,27 @@ for (const mode of MODES) {
           expect(crossing(await selectedRowsWatched(page))).toEqual([]);
         });
 
+        // With chat on, the gutter has two buttons, which cover the digits: this
+        // press is on a button.
+        for (const layout of ['unified', 'split']) {
+          test(`a drag that starts on the digits of a line number selects every line it covers, either way (${layout})`, async ({ page }) => {
+            await enableChat(page);
+            if (layout === 'split') await useSplitLayout(page);
+            for (const [from, past, to] of [[12, 17, 15], [17, 12, 14]]) {
+              const drag = await dragFromCommentButton(page, { file: ALPHA, from, to, past, onDigits: true });
+              expect(drag.past).toEqual(RIGHT(12, 17));
+              expect(drag.released).toEqual(RIGHT(Math.min(from, to), Math.max(from, to)));
+            }
+            const form = await openFormWithPlus(page, fileWrapper(page, ALPHA));
+            expect(await formRange(form)).toEqual(RIGHT(14, 17));
+          });
+        }
+
         test('a drag from the + button across the separator holds no line on the far side, either way', async ({ page }) => {
           await watchSelectedRows(page, ALPHA);
           const down = await dragFromCommentButton(page, { file: ALPHA, from: 16, to: 79 });
           const up = await dragFromCommentButton(page, { file: ALPHA, from: 77, to: 15 });
           const states = await selectedRowsWatched(page);
-          // Two lines at most (the vendor's limit, ledger H130), and never the far side.
           expect(down.released).toEqual(RIGHT(16, 17));
           expect(up.released).toEqual(RIGHT(77));
           expect(crossing(states)).toEqual([]);
@@ -644,6 +660,9 @@ for (const mode of MODES) {
         const form = await openFormWithPlus(page, fileWrapper(page, SHIFT));
         await expect(form.locator('.line-range-indicator')).toHaveText('Lines 59-60');
         expect(await formRange(form)).toEqual(LEFT(59, 60));
+        // Up across the deleted old 60. Before, it stopped at the first row (ledger H130).
+        const across = await dragFromCommentButton(page, { file: SHIFT, from: 63, to: 61 });
+        expect(across.released).toEqual(RIGHT(61, 63));
       });
     });
 

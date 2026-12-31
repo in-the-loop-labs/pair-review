@@ -102,30 +102,46 @@ test('a drag that starts on the comment button selects a range, and the click on
   expect(result.selection).toBeNull();
 });
 
-test('characterization: a drag from the comment button stops growing after its second line, as on the per-file renderer', async ({ harness }) => {
-  // The limit is the per-file renderer's too (ledger H45: a drag that starts
-  // on the button never selected more than two lines there). The drag reads
-  // the hovered row from the viewer, and once a selection exists the viewer
-  // answers the selection's last line, not the row under the pointer. Kept
-  // as it is: the migration changes no behaviour that the old engine did not
-  // cause. A drag down the line numbers (the viewer's own) selects any range.
+test('a drag from the comment button follows the pointer: over more lines, onto a card, back, and off the rows (H45)', async ({ harness }) => {
+  // The buttons follow the selection's last row, so on the way down the line
+  // numbers they are under the pointer: the row is found below them.
   const page = await openBridge(harness);
-  const { lines } = await up(page);
+  const { id, lines } = await up(page);
+  await page.evaluate(({ id, line }) => window.BH.bridge.addAnnotation(id, { lineNumber: line, side: 'RIGHT', type: 'card', data: { text: 'one' }, id: 'card-1' }), { id, line: lines[4] });
+  // Forms and cards of the page have a data-line of their own, which is no row.
+  await page.evaluate(({ id }) => { window.BH.bridge.getAnnotationElement(id, 'card-1').dataset.line = '1'; }, { id });
+  await page.evaluate(() => window.H.raf(3));
   await hover(page, lines[2]);
   const start = await page.evaluate(() => window.T.gutter());
   await page.mouse.move(start.comment.x, start.comment.y);
   await page.mouse.down();
-  const seen = [];
-  for (const line of [lines[3], lines[4], lines[5]]) {
-    const point = await page.evaluate((l) => window.T.point(l), line);
-    await page.mouse.move(point.x, point.y - 2, { steps: 4 });
-    await page.mouse.move(point.x, point.y, { steps: 2 });
+  // The buttons reach over the edge of the next row: still a press.
+  const edge = await page.evaluate(() => window.BH.bridge.findFileElement(window.T.id).querySelector('.pierre-gutter-buttons').getBoundingClientRect().bottom - 0.5);
+  await page.mouse.move(start.comment.x, edge);
+  expect(await page.evaluate(() => window.BH.bridge.getLineSelection(window.T.id))).toBeNull();
+  const to = async (x, y) => {
+    await page.mouse.move(x, y, { steps: 6 });
     await page.evaluate(() => window.H.raf(2));
-    seen.push(await page.evaluate(() => window.BH.bridge.getLineSelection(window.T.id)));
-  }
+    return page.evaluate(() => window.BH.bridge.getLineSelection(window.T.id));
+  };
+  const at = await page.evaluate(([a, b, c]) => [a, b, c].map((l) => window.T.point(l)), [lines[4], lines[5], lines[3]]);
+  // The middle of the card, which lies between the two rows.
+  const card = Math.round((at[0].y + at[1].y) / 2);
+  expect(card - at[0].y).toBeGreaterThan(12);
+  const top = await page.evaluate(() => window.H.host(window.T.id).getBoundingClientRect().top - 5);
+  const range = (end) => ({ start: lines[2], end, side: 'RIGHT' });
+  expect(await to(start.comment.x, at[1].y)).toEqual(range(lines[5]));
+  expect(await to(start.comment.x, card)).toEqual(range(lines[4]));
+  expect(await to(at[0].x, at[1].y)).toEqual(range(lines[5]));
+  expect(await to(at[0].x, card)).toEqual(range(lines[4]));
+  expect(await to(start.comment.x, at[2].y)).toEqual(range(lines[3]));
+  expect(await to(start.comment.x, start.comment.y)).toEqual(range(lines[2]));
+  // Off the rows (another file, or the header) the selection stays.
+  const last = await to(start.comment.x, at[2].y);
+  await page.mouse.move(start.comment.x, top);
+  expect(await page.evaluate(() => window.BH.bridge.getLineSelection(window.T.id))).toEqual(last);
   await page.mouse.up();
-  const two = { start: lines[2], end: lines[3], side: 'RIGHT' };
-  expect(seen).toEqual([two, two, two]);
+  expect(await page.evaluate(() => window.BH.calls.filter((c) => c.name === 'onCommentClick').length)).toBe(0);
 });
 
 test('selectLines, getLineSelection and clearLineSelection: one selection for the whole pane, in the app\'s sides', async ({ harness }) => {

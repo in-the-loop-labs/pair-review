@@ -406,6 +406,7 @@ describe('PierreGutter.createGutterButtons', () => {
     const { createGutterButtons } = load('pierre-gutter.js');
     const deps = {
       getHoveredRow: vi.fn(() => ({ lineNumber: 7, side: 'RIGHT' })),
+      rowAtPointer: vi.fn(() => null),
       getLineSelection: vi.fn(() => null),
       clearLineSelection: vi.fn(),
       selectLines: vi.fn(),
@@ -454,10 +455,18 @@ describe('PierreGutter.createGutterButtons', () => {
   });
 
   it('a drag from the button selects the lines between, and the release is not a click', () => {
+    // The hovered row stays the one the drag started on: once lines are
+    // selected the viewer answers a row of the selection, wherever the
+    // pointer is.
     let row = { lineNumber: 7, side: 'LEFT' };
-    const { container, deps } = build({ getHoveredRow: vi.fn(() => row) });
+    const { container, deps } = build({ getHoveredRow: vi.fn(() => ({ lineNumber: 7, side: 'LEFT' })), rowAtPointer: vi.fn(() => row) });
     const comment = container.querySelector('.pierre-comment-btn');
     comment.dispatchEvent(pointer('pointerdown'));
+    // Still on its row, or on none: nothing is selected yet.
+    document.dispatchEvent(pointer('pointermove'));
+    row = null;
+    document.dispatchEvent(pointer('pointermove'));
+    expect(deps.selectLines).not.toHaveBeenCalled();
     row = { lineNumber: 4, side: 'LEFT' };
     document.dispatchEvent(pointer('pointermove'));
     // The line the drag started on first, as the viewer's own ranges have
@@ -471,49 +480,38 @@ describe('PierreGutter.createGutterButtons', () => {
     row = { lineNumber: 7, side: 'RIGHT' };
     document.dispatchEvent(pointer('pointermove'));
     expect(deps.selectLines).toHaveBeenLastCalledWith(7, 7, 'LEFT', 'RIGHT');
+    // Back on the row it started on, only that line stays selected.
+    row = { lineNumber: 7, side: 'LEFT' };
+    document.dispatchEvent(pointer('pointermove'));
+    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 7, 'LEFT', 'LEFT');
+    // Off every row the selection stays as it is.
+    row = null;
+    document.dispatchEvent(pointer('pointermove'));
     // Another pointer's moves are not this drag's.
+    row = { lineNumber: 12, side: 'LEFT' };
     document.dispatchEvent(pointer('pointermove', { pointerId: 2 }));
-    expect(deps.selectLines).toHaveBeenCalledTimes(3);
+    expect(deps.selectLines).toHaveBeenCalledTimes(4);
     document.dispatchEvent(pointer('pointerup'));
     comment.click();
     expect(deps.onCommentClick).not.toHaveBeenCalled();
     // After the release, moves select nothing.
     document.dispatchEvent(pointer('pointermove'));
-    expect(deps.selectLines).toHaveBeenCalledTimes(3);
+    expect(deps.selectLines).toHaveBeenCalledTimes(4);
   });
 
-  it('during a drag the viewer is told where the pointer is before the hovered row is read, once per move', () => {
-    // From @pierre/diffs 1.7 the viewer drops its hover on a move with a
-    // button held; hoverAtPointer puts it back (the bridge dispatches a move
-    // without buttons, which reaches this listener too and is ignored).
-    let row = { lineNumber: 7, side: 'RIGHT' };
-    const order = [];
-    const hoverAtPointer = vi.fn((event) => {
-      order.push(`tell:${event.clientY}`);
-      row = { lineNumber: 9, side: 'RIGHT' };
-      // The move it dispatches comes back to the document listener.
-      document.dispatchEvent(pointer('pointermove', { clientY: event.clientY }));
+  it('a move that comes back while the row at the pointer is read is ignored', () => {
+    // The bridge tells the viewer where the pointer is with a dispatched
+    // move, which reaches the drag's own listener too.
+    const rowAtPointer = vi.fn(() => {
+      document.dispatchEvent(pointer('pointermove'));
+      return { lineNumber: 9, side: 'RIGHT' };
     });
-    const { container, deps } = build({
-      getHoveredRow: vi.fn(() => { order.push(`read:${row.lineNumber}`); return row; }),
-      hoverAtPointer,
-    });
-    const comment = container.querySelector('.pierre-comment-btn');
-    comment.dispatchEvent(pointer('pointerdown'));
-    order.length = 0;
-    document.dispatchEvent(pointer('pointermove', { clientY: 120 }));
-    expect(hoverAtPointer).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(['tell:120', 'read:9']);
-    expect(deps.selectLines).toHaveBeenCalledTimes(1);
-    expect(deps.selectLines).toHaveBeenLastCalledWith(7, 9, 'RIGHT', 'RIGHT');
-    document.dispatchEvent(pointer('pointerup'));
-    // Without the dependency the drag reads the hovered row as before.
-    const plain = build({ getHoveredRow: vi.fn(() => ({ lineNumber: 3, side: 'RIGHT' })) });
-    const button = plain.container.querySelector('.pierre-comment-btn');
-    plain.deps.getHoveredRow.mockReturnValueOnce({ lineNumber: 1, side: 'RIGHT' });
-    button.dispatchEvent(pointer('pointerdown'));
+    const { container, deps } = build({ rowAtPointer });
+    container.querySelector('.pierre-comment-btn').dispatchEvent(pointer('pointerdown'));
     document.dispatchEvent(pointer('pointermove'));
-    expect(plain.deps.selectLines).toHaveBeenLastCalledWith(1, 3, 'RIGHT', 'RIGHT');
+    expect(rowAtPointer).toHaveBeenCalledTimes(1);
+    expect(deps.selectLines.mock.calls).toEqual([[7, 9, 'RIGHT', 'RIGHT']]);
+    document.dispatchEvent(pointer('pointerup'));
   });
 
   it('a click inside the selected range acts on the range and clears the selection', () => {
