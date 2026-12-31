@@ -254,16 +254,17 @@ function escapeControlCharactersFrom(text, pos) {
 
 /**
  * Return true when the `"` at index opens a quoted phrase: whitespace, an
- * opening bracket, a code span's backtick or the start of the text is before
- * it, and the phrase itself comes right after it.
+ * opening bracket, a backtick, `'`, `*`, `=` or the start of the text is before
+ * it, and the phrase itself comes right after it. Punctuation that ends a word
+ * (`", but`) is not a phrase, but punctuation inside one is (`".env"`).
  *
  * @param {string} value - Text of a string, with escapes decoded
  * @param {number} index - Index of a `"` in it
  * @returns {boolean}
  */
 function opensPhrase(value, index) {
-  return /^[\s([{`]?$/.test(value.charAt(index - 1)) &&
-    /[^\s)\]}`]/.test(value.charAt(index + 1));
+  return /^[\s([{`'*=]?$/.test(value.charAt(index - 1)) &&
+    /^(?![.,;:!?]+(?:\s|$))[^\s)\]}`]/.test(value.slice(index + 1));
 }
 
 /**
