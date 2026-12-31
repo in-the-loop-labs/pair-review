@@ -253,6 +253,50 @@ function escapeControlCharactersFrom(text, pos) {
 }
 
 /**
+ * Return true when the `"` at index opens a quoted phrase: whitespace, an
+ * opening bracket, a code span's backtick or the start of the text is before
+ * it, and the phrase itself comes right after it.
+ *
+ * @param {string} value - Text of a string, with escapes decoded
+ * @param {number} index - Index of a `"` in it
+ * @returns {boolean}
+ */
+function opensPhrase(value, index) {
+  return /^[\s([{`]?$/.test(value.charAt(index - 1)) &&
+    /[^\s)\]}`]/.test(value.charAt(index + 1));
+}
+
+/**
+ * Return true when repaired text parses only because part of a sentence became
+ * JSON fields (issue #691).
+ *
+ * In `reads "codes", "file": "codes.json", but`, the quote closing `codes` is
+ * followed by what looks like the next field, so the string ends there. That
+ * leaves `reads "codes` in one string and `codes.json", but` in a later one:
+ * the last quote in a string opens a phrase, and the first quote in the next
+ * string that has any does not. A quote that is merely unpaired (`a 6" pipe`)
+ * opens nothing, so it does not match.
+ *
+ * @param {string} text - Repaired JSON text, known to parse
+ * @returns {boolean}
+ */
+function splitsQuotedPhrase(text) {
+  let phraseOpen = false;
+  let start = text.indexOf('"');
+  while (start !== -1) {
+    const end = nextUnescapedQuote(text, start + 1);
+    const value = JSON.parse(text.slice(start, end + 1));
+    const first = value.indexOf('"');
+    if (first !== -1) {
+      if (phraseOpen && !opensPhrase(value, first)) return true;
+      phraseOpen = opensPhrase(value, value.lastIndexOf('"'));
+    }
+    start = text.indexOf('"', end + 1);
+  }
+  return false;
+}
+
+/**
  * Repair unescaped `"` characters inside JSON string literals (issue #561),
  * guided by JSON.parse's own error offsets.
  *
@@ -264,8 +308,9 @@ function escapeControlCharactersFrom(text, pos) {
  * same way, one string literal per attempt at the reported offset: the
  * whole-text sanitizer can't be trusted here because each unescaped quote
  * flips its in-string state for the rest of the text. Gives up on any other
- * error, when an attempt makes no progress, or after
- * MAX_QUOTE_REPAIR_ITERATIONS attempts.
+ * error, when an attempt makes no progress, after
+ * MAX_QUOTE_REPAIR_ITERATIONS attempts, or when the result parses only because
+ * quoted text became fields (see splitsQuotedPhrase).
  *
  * Text that already parses is returned unchanged.
  *
@@ -284,6 +329,7 @@ function repairUnescapedQuotes(text, maxIterations = MAX_QUOTE_REPAIR_ITERATIONS
     let message;
     try {
       const data = JSON.parse(current);
+      if (lastQuote !== -1 && splitsQuotedPhrase(current)) break;
       return { data: data && typeof data === 'object' ? data : null, text: current, repairs };
     } catch (error) {
       message = error.message;

@@ -625,6 +625,50 @@ describe('extractJSON', () => {
       expect(result.data.suggestions[0].description).toBe('keep "this" but fix "that" one');
     });
 
+    describe('quoted text that looks like JSON fields (issue #691)', () => {
+      const wrap = (description) => `{"suggestions":[{"file":"a.js","line":3,"title":"Crash","description":"${description}"}]}`;
+
+      it.each([
+        ['a setting named like a field of the finding', wrap('The loader reads "codes", "file": "codes.json", but an unknown code crashes.')],
+        ['any other setting', wrap('The loader accepts "percent", "kind": "fixed", but an unknown code crashes.')],
+        ['several settings', wrap('It accepts "percent", "kind": "fixed", "unit": "cm", but not "mm".')],
+        ['a setting at the end of the sentence', wrap('The loader accepts "percent", "kind": "fixed".')],
+        ['a setting in a code span', wrap('Set `"codes", "file": "codes.json"` in the config.')],
+        ['a setting after an unpaired quote', wrap('a 6" pipe reads "codes", "file": "codes.json", but x')],
+        ['a setting with one quote already escaped', wrap('reads \\"codes", "file": "codes.json", but unknown')],
+        ['a list split across array elements', '{"reasoning": ["accepts "cm", "mm" and "in", but not "ft"", "next"]}'],
+        ['arguments split across array elements', '{"reasoning": ["The missing `.replace("-", "")` is a bug", "next"]}'],
+      ])('should treat the response as unreadable for %s', (_, json) => {
+        expect(extractJSON(json, 'test').success).toBe(false);
+      });
+
+      it.each([
+        ['an unpaired quote next to a field with paired ones',
+          '{"title": "a 6" pipe", "description": "rename "foo" to bar"}',
+          { title: 'a 6" pipe', description: 'rename "foo" to bar' }],
+        ['a quote that is never closed before a field with paired ones',
+          '{"title": "rename "foo now", "description": "call "bar" here"}',
+          { title: 'rename "foo now', description: 'call "bar" here' }],
+        ['unpaired quotes in different findings',
+          '{"suggestions": [{"title": "a 6" pipe"}, {"title": "a 5" nail"}]}',
+          { suggestions: [{ title: 'a 6" pipe' }, { title: 'a 5" nail' }] }],
+        ['unpaired quotes in two fields',
+          '{"title": "a 6" pipe", "description": "the 6" pipe leaks"}',
+          { title: 'a 6" pipe', description: 'the 6" pipe leaks' }],
+        ['two fields that each have one quote of a pair already escaped',
+          '{"title": "rename \\"foo" now", "description": "call \\"bar" here"}',
+          { title: 'rename "foo" now', description: 'call "bar" here' }],
+        ['unpaired quotes in an array',
+          '{"reasoning": ["a 6" pipe", "a 5" nail"]}',
+          { reasoning: ['a 6" pipe', 'a 5" nail'] }],
+        ['unpaired quotes in a field and in a nested array',
+          '{"description": "a 6" pipe", "reasoning": ["a 5" nail"]}',
+          { description: 'a 6" pipe', reasoning: ['a 5" nail'] }],
+      ])('should still repair %s', (_, json, expected) => {
+        expect(extractJSON(json, 'test').data).toEqual(expected);
+      });
+    });
+
     it('should still fail on prose that is not JSON', () => {
       const response = 'I reviewed the code and "everything" looks fine, see {"the" "notes" below} for "details".';
       const result = extractJSON(response, 'test');
@@ -640,6 +684,12 @@ describe('extractJSON', () => {
       expect(result.text).toBe(input);
       expect(result.repairs).toBe(0);
       expect(result.data).toEqual(JSON.parse(input));
+    });
+
+    it('should not judge text that needed no quote repair', () => {
+      // Its quotes face like a split sentence, but nothing was guessed
+      const input = JSON.stringify({ a: 'reads "codes', b: 'codes.json", but' });
+      expect(repairUnescapedQuotes(input).data).toEqual(JSON.parse(input));
     });
 
     it('should escape each unescaped inner quote', () => {
