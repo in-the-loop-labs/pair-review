@@ -14129,3 +14129,30 @@ body.tour-active .main-layout .diff-view .tour-annotation-row {
   position: absolute;
   inset: 0;
 }
+
+/* What find does not search yet (modules/diff-find.js), under the viewer's
+   find panel. The element is 0px high in the column, right above the scroll
+   container, so the box follows the pane wherever it starts. */
+.main-layout .diff-view > .diff-find-notice {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  height: 0;
+}
+
+.diff-find-notice > .diff-find-notice-box {
+  position: absolute;
+  top: 60px;
+  right: 33px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 66px);
+  padding: 4px 4px 4px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: 6px;
+  box-shadow: 0 1px 3px var(--color-shadow);
+}

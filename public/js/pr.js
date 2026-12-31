@@ -270,6 +270,7 @@ class PRManager {
     this.initTheme();
     this.initAnalysisConfigModal();
     this.initKeyboardShortcuts();
+    this.diffFind = window.DiffFind ? new window.DiffFind(this) : null;
 
     // Track toolbar height for sticky file headers (they sit below the sticky toolbar)
     this._initToolbarHeightTracking();
@@ -5673,6 +5674,9 @@ class PRManager {
           this.commentManager.insertSuggestionBlock(textarea, button);
         }
       },
+      onFindChange: (state) => this.diffFind?.onChange(state),
+      // The viewer has expanded the file; the page's own state follows.
+      onFindExpand: (fileName) => this.setFileCollapsed(fileName, false),
     };
   }
 
@@ -7508,6 +7512,8 @@ class PRManager {
       onNextSuggestion: () => this.suggestionNavigator?.goToNext(),
       onPrevSuggestion: () => this.suggestionNavigator?.goToPrevious()
     });
+    // Listed in the help only: DiffFind takes the key itself, as it has a modifier.
+    if (window.DiffFind) this.keyboardShortcuts.registerShortcut([window.DiffFind.KEY_LABEL], 'Find in diff', () => {});
   }
 
   /**

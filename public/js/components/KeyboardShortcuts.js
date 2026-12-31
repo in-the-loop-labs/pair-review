@@ -151,7 +151,7 @@ class KeyboardShortcuts {
       const { keys, description } = shortcut;
       const item = { keys, description };
 
-      if (keys.includes('j') || keys.includes('k')) {
+      if (keys.includes('j') || keys.includes('k') || keys[0] === window.DiffFind?.KEY_LABEL) {
         groups.navigation.shortcuts.push(item);
       } else if (keys[0] === 'c') {
         groups.comments.shortcuts.push(item);
@@ -214,7 +214,7 @@ class KeyboardShortcuts {
       'Enter': '\u21B5',
       ' ': 'Space'
     };
-    return keyMap[key] || key.toUpperCase();
+    return keyMap[key] || (key.length === 1 ? key.toUpperCase() : key);
   }
 
   /**

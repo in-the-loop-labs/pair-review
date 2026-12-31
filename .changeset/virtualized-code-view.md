@@ -10,7 +10,7 @@ What you may notice:
 - **Highlighting on large pull requests.** The cap on the total amount of highlighted code per page is gone; files far down a large diff are now highlighted when you reach them. The per-file limits are unchanged.
 - **Jumps and layout.** Navigating to a comment, finding or tour stop in a file far away goes there directly. Switching between unified and split keeps the line you were reading in place, as does a re-render (whitespace toggle, refresh). A chat link to a line in a file that has not been on screen yet now arrives and flashes the line. A file's hidden lines no longer load underneath a comment you are typing in that file.
 - **Selecting lines across hidden lines.** A drag on the line numbers that reaches a "N unmodified lines" separator stops at it: the selection holds the lines up to the separator (before, a drag downward across a separator selected nothing).
-- **Find in page.** The browser's find (Cmd/Ctrl+F) only sees the files currently near the viewport, because the others are not in the page. An in-app search over the whole diff is planned as a follow-up.
+- **Find in page.** The browser's find only sees the files currently near the viewport, because the others are not in the page. Cmd/Ctrl+F now opens pair-review's own find over the whole diff; press it again for the browser's.
 - If the viewer's script fails to load, the diff pane shows an error message instead of a fallback rendering.
 
 The page no longer loads highlight.js from a CDN.
