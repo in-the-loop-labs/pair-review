@@ -10,7 +10,8 @@
  */
 import { test, expect } from './fixtures.js';
 import {
-  waitForDiffToRender, fileWrapper, waitForContentUpgrade, hasRenderedBody, contextFile, inlineComment, waitForDiffType
+  waitForDiffToRender, fileWrapper, waitForContentUpgrade, hasRenderedBody, contextFile, inlineComment, waitForDiffType,
+  currentFindMatch, isLineInPane, jumpToLine
 } from './diff-dom.js';
 import {
   openCommentFormOnLine, enableChat, holdFileContents, mockContextFilesApi, seedComment, reloadComments, cleanupAllComments
@@ -26,24 +27,8 @@ const panel = (page) => page.locator('#diff-container > [data-search-panel]');
 const query = (page) => panel(page).locator('input[data-search]');
 const counter = (page) => panel(page).locator('[data-matches]');
 
-/** The line find is at: [file, side, line]. */
-const current = (page) => page.evaluate(() => {
-  const match = window.prManager.pierreBridge.codeView.search.state.current;
-  return match ? [match.itemId, match.side, match.lineNumber] : null;
-});
-
-/** Whether a line of a file is drawn, and inside the pane. */
-const lineInPane = (page, file, line) => page.evaluate(({ file, line }) => {
-  const host = [...document.querySelectorAll('diffs-container')].find((el) => el.dataset.fileName === file);
-  const row = host?.shadowRoot.querySelector(`[data-content] > [data-line="${line}"]:not([data-line-type="change-deletion"])`);
-  if (!row) return false;
-  const pane = document.getElementById('diff-container').getBoundingClientRect();
-  const box = row.getBoundingClientRect();
-  return box.top >= pane.top && box.bottom <= pane.bottom;
-}, { file, line });
-
 const scrollToEnd = async (page) => {
-  await page.evaluate(() => window.prManager.pierreBridge.scrollToLine('src/zeta.js', 1500, 'RIGHT', { behavior: 'instant' }));
+  await jumpToLine(page, ZETA, 1500);
   await expect.poll(() => hasRenderedBody(page, ALPHA)).toBe(false);
 };
 
@@ -79,19 +64,19 @@ for (const mode of MODES) {
       await expect(query(page)).toBeFocused();
       await page.keyboard.type('* 2;');
       await expect(counter(page)).toHaveText('1/4');
-      expect(await current(page)).toEqual([ALPHA, 'additions', 11]);
-      await expect.poll(() => lineInPane(page, ALPHA, 11)).toBe(true);
+      expect(await currentFindMatch(page)).toEqual([ALPHA, 'additions', 11]);
+      await expect.poll(() => isLineInPane(page, ALPHA, 11)).toBe(true);
 
       contents.release();
       await waitForContentUpgrade(page, ALPHA);
       await expect(counter(page)).toHaveText('1/4');
       await page.keyboard.press('Enter');
       await expect(counter(page)).toHaveText('2/4');
-      expect(await current(page)).toEqual([ALPHA, 'additions', 12]);
+      expect(await currentFindMatch(page)).toEqual([ALPHA, 'additions', 12]);
       await page.keyboard.press('Shift+Enter');
       await page.keyboard.press('Shift+Enter');
       await expect(counter(page)).toHaveText('4/4');
-      await expect.poll(() => lineInPane(page, ALPHA, 81)).toBe(true);
+      await expect.poll(() => isLineInPane(page, ALPHA, 81)).toBe(true);
     });
 
     test('opens a collapsed file to show a match, and the page knows it is open', async ({ page }) => {
@@ -102,7 +87,7 @@ for (const mode of MODES) {
       await page.keyboard.press(FIND);
       await page.keyboard.type('2.0.31');
       await expect(counter(page)).toHaveText('1/1');
-      await expect.poll(() => lineInPane(page, LOCK, 31)).toBe(true);
+      await expect.poll(() => isLineInPane(page, LOCK, 31)).toBe(true);
       await expect(lock).not.toHaveClass(/collapsed/);
       expect(await page.evaluate((file) => window.prManager.isFileCollapsed(file), LOCK)).toBe(false);
 
@@ -115,11 +100,11 @@ for (const mode of MODES) {
     test('finds and shows a line hidden between hunks once the file\'s contents are loaded', async ({ page }) => {
       await openPage(page, mode);
       await waitForContentUpgrade(page, ALPHA);
-      expect(await lineInPane(page, ALPHA, 50)).toBe(false);
+      expect(await isLineInPane(page, ALPHA, 50)).toBe(false);
       await page.keyboard.press(FIND);
       await page.keyboard.type('alpha50 ');
       await expect(counter(page)).toHaveText('1/1');
-      await expect.poll(() => lineInPane(page, ALPHA, 50)).toBe(true);
+      await expect.poll(() => isLineInPane(page, ALPHA, 50)).toBe(true);
     });
 
     test('keys typed in the panel do nothing else on the page', async ({ page }) => {
@@ -191,7 +176,7 @@ for (const mode of MODES) {
       await page.keyboard.type('* 2;');
       await page.keyboard.press('Shift+Enter');
       await expect(counter(page)).toHaveText('4/4');
-      await expect.poll(() => lineInPane(page, ALPHA, 81)).toBe(true);
+      await expect.poll(() => isLineInPane(page, ALPHA, 81)).toBe(true);
       await expect(field).toBeAttached();
       await expect(field).not.toBeInViewport();
       await page.keyboard.press('Escape');
@@ -199,7 +184,7 @@ for (const mode of MODES) {
       // Longer than DiffFind waits for the field.
       await page.waitForTimeout(1200);
       await expect(field).not.toBeFocused();
-      expect(await lineInPane(page, ALPHA, 81)).toBe(true);
+      expect(await isLineInPane(page, ALPHA, 81)).toBe(true);
     });
 
     test('the panel stays, with its matches, over a change of layout and a new render of the diff', async ({ page }) => {
@@ -266,7 +251,7 @@ for (const mode of MODES) {
       await expect(notice).toBeHidden();
       await expect(query(page)).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect.poll(() => lineInPane(page, 'src/big.js', 20050)).toBe(true);
+      await expect.poll(() => isLineInPane(page, 'src/big.js', 20050)).toBe(true);
     });
   });
 }

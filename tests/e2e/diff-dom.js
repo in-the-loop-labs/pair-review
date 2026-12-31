@@ -940,6 +940,31 @@ async function isLineVisible(page, file, line, side = 'RIGHT') {
   );
 }
 
+/** The match the viewer's find is at, as [file, side, line], or null. */
+async function currentFindMatch(page) {
+  return page.evaluate(() => {
+    const match = window.prManager.pierreBridge.codeView.search.state.current;
+    return match ? [match.itemId, match.side, match.lineNumber] : null;
+  });
+}
+
+/** Whether a line of a file (not a deleted one) is drawn, and wholly inside the pane. */
+async function isLineInPane(page, file, line) {
+  return page.evaluate(({ file, line }) => {
+    const host = [...document.querySelectorAll('diffs-container')].find((el) => el.dataset.fileName === file);
+    const row = host?.shadowRoot.querySelector(`[data-content] > [data-line="${line}"]:not([data-line-type="change-deletion"])`);
+    if (!row) return false;
+    const pane = document.getElementById('diff-container').getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    return box.top >= pane.top && box.bottom <= pane.bottom;
+  }, { file, line });
+}
+
+/** Go to a line of the new side at once, whether or not its file is mounted. */
+async function jumpToLine(page, file, line) {
+  await page.evaluate(({ f, l }) => window.prManager.pierreBridge.scrollToLine(f, l, 'RIGHT', { behavior: 'instant' }), { f: file, l: line });
+}
+
 /**
  * Reveal a line that is hidden in a gap, the way every feature does
  * (comments, suggestions, chat links): through `ensureLinesVisible`.
@@ -2485,6 +2510,9 @@ module.exports = {
   scrollDiffToEdge,
   scrollThroughDiff,
   scrollFileIntoView,
+  currentFindMatch,
+  isLineInPane,
+  jumpToLine,
   scrollFileOutOfView,
   headerPosition,
   headerLanding,
