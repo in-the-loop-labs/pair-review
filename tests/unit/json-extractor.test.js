@@ -633,6 +633,9 @@ describe('extractJSON', () => {
         ['any other setting', 'The loader accepts "percent", "kind": "fixed", but an unknown code crashes.'],
         ['several settings', 'It accepts "percent", "kind": "fixed", "unit": "cm", but not "mm".'],
         ['a setting at the end of the sentence', 'The loader accepts "percent", "kind": "fixed".'],
+        ['a setting after a stray quote', 'a 6" pipe reads "codes", "file": "codes.json", but x'],
+        ['a setting after a quote the AI escaped', 'reads \\"codes", "file": "codes.json", but unknown'],
+        ['a setting at the start of a line', 'It reads\\n"codes", "file": "codes.json", but x'],
       ])('should treat the response as unreadable for %s', (_name, description) => {
         expect(extractJSON(wrap(description), 'test').success).toBe(false);
       });
@@ -640,6 +643,24 @@ describe('extractJSON', () => {
       it('should still repair an unpaired quote next to a field with paired ones', () => {
         const json = '{"title": "a 6" pipe", "description": "rename "foo" to bar"}';
         expect(extractJSON(json, 'test').data).toEqual({ title: 'a 6" pipe', description: 'rename "foo" to bar' });
+      });
+
+      it('should treat the response as unreadable for a sentence split across array elements', () => {
+        const json = '{"title": "Units", "reasoning": ["The loader accepts "percent", "fixed", but not "mm"."]}';
+        expect(extractJSON(json, 'test').success).toBe(false);
+      });
+
+      it.each([
+        ['closing quotes in two fields', '{"title": "a 6" pipe", "description": "the 6" pipe leaks"}',
+          { title: 'a 6" pipe', description: 'the 6" pipe leaks' }],
+        ['opening quotes in two fields', '{"title": "rename \\"foo" now", "description": "call \\"bar" here"}',
+          { title: 'rename "foo" now', description: 'call "bar" here' }],
+        ['array elements', '{"reasoning": ["a 6" pipe", "a 5" nail"]}',
+          { reasoning: ['a 6" pipe', 'a 5" nail'] }],
+        ['a field and a nested array', '{"description": "a 6" pipe leaks", "reasoning": ["a 5" nail"]}',
+          { description: 'a 6" pipe leaks', reasoning: ['a 5" nail'] }],
+      ])('should still repair unpaired quotes in %s', (_name, json, expected) => {
+        expect(extractJSON(json, 'test').data).toEqual(expected);
       });
 
       it('should still repair unpaired quotes in different findings', () => {

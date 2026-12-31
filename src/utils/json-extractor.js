@@ -252,38 +252,50 @@ function escapeControlCharactersFrom(text, pos) {
   return text.slice(0, pos) + span + text.slice(end);
 }
 
+// Which way a quote inside a string value faces. An opening quote follows
+// whitespace, an opening bracket or the start of the string, and has text
+// after it. A closing quote follows text, and no word goes on after it.
+const OPENING_QUOTE = /(?<![^\s([{])"(?=\S)/y;
+const CLOSING_QUOTE = /(?<=[^\s([{])"(?![\p{L}\p{N}])/uy;
+
 /**
  * Return true when the repairs turned quoted text from a sentence into fields.
  *
- * Quotes in prose come in pairs. In `reads "codes", "file": "x.json", but`
- * the quote closing `codes` is followed by what looks like the next field, so
- * the string ends there with only its opening quote repaired, and the quote
- * after `x.json` is repaired on its own in the value of that false field. Two
- * strings of one object (or array) with an odd number of repaired quotes each
- * are therefore taken as a split sentence. A single one can be an unpaired
- * quote, such as `a 6" pipe`.
+ * In `reads "codes", "file": "codes.json", but` the quote closing `codes` is
+ * followed by what looks like the next field, so the string ends there, right
+ * after an opening quote. The rest of the sentence becomes the value of that
+ * false field, and the first quote in it is a closing one. An unpaired quote
+ * in a sentence (`a 6" pipe`) does not leave such a pair in two strings.
+ *
+ * Every quote inside a string counts, whether it was repaired or the AI had
+ * escaped it, but only strings of the same object or array are compared.
  *
  * @param {string} text - Repaired JSON text, known to parse
- * @param {Array<number>} repaired - Ascending indices of the `"` characters
- *   that were escaped
  * @returns {boolean}
  */
-function splitsQuotedProse(text, repaired) {
-  const oddStringSeen = []; // one entry per open object or array
-  let next = 0;
+function splitsQuotedProse(text) {
+  const facesAt = (regex, value, index) => {
+    regex.lastIndex = index;
+    return regex.test(value);
+  };
+  // One entry per open object or array: whether the last quote inside its
+  // latest string with quotes is an opening one.
+  const endsOpen = [];
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '{' || ch === '[') {
-      oddStringSeen.push(false);
+      endsOpen.push(false);
     } else if (ch === '}' || ch === ']') {
-      oddStringSeen.pop();
+      endsOpen.pop();
     } else if (ch === '"') {
       const end = nextUnescapedQuote(text, i + 1);
-      const first = next;
-      while (next < repaired.length && repaired[next] < end) next++;
-      if ((next - first) % 2 === 1) {
-        if (oddStringSeen[oddStringSeen.length - 1]) return true;
-        oddStringSeen[oddStringSeen.length - 1] = true;
+      // Decoded, so that the character before a quote is not part of an
+      // escape such as \n.
+      const value = JSON.parse(text.slice(i, end + 1));
+      const first = value.indexOf('"');
+      if (first !== -1) {
+        if (endsOpen[endsOpen.length - 1] && facesAt(CLOSING_QUOTE, value, first)) return true;
+        endsOpen[endsOpen.length - 1] = facesAt(OPENING_QUOTE, value, value.lastIndexOf('"'));
       }
       i = end;
     }
@@ -319,13 +331,12 @@ function repairUnescapedQuotes(text, maxIterations = MAX_QUOTE_REPAIR_ITERATIONS
   let current = text;
   let repairs = 0;
   let lastQuote = -1;
-  const repairedQuotes = [];
 
   for (let attempt = 0; attempt <= maxIterations; attempt++) {
     let message;
     try {
       const data = JSON.parse(current);
-      if (splitsQuotedProse(current, repairedQuotes)) break;
+      if (lastQuote !== -1 && splitsQuotedProse(current)) break;
       return { data: data && typeof data === 'object' ? data : null, text: current, repairs };
     } catch (error) {
       message = error.message;
@@ -347,7 +358,6 @@ function repairUnescapedQuotes(text, maxIterations = MAX_QUOTE_REPAIR_ITERATIONS
     if (q === -1 || q <= lastQuote) break;
     current = current.slice(0, q) + '\\' + current.slice(q);
     lastQuote = q;
-    repairedQuotes.push(q + 1);
     repairs++;
   }
 
