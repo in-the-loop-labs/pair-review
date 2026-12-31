@@ -305,9 +305,8 @@ class SnippetManager {
 
   /**
    * Confirm a destructive delete. Prefers the repo's styled confirmDialog
-   * (available in the chat modal context, where it stacks above via a higher
-   * z-index); falls back to native confirm on pages that don't load it (e.g.
-   * the settings page). Returns true when the user confirms.
+   * (it stacks above the chat modal via a higher z-index); falls back to
+   * native confirm on pages that don't load it. Returns true when the user confirms.
    */
   async _confirmDelete() {
     const message = 'Delete this snippet? This cannot be undone.';
@@ -316,7 +315,8 @@ class SnippetManager {
         title: 'Delete snippet',
         message,
         confirmText: 'Delete',
-        confirmClass: 'btn-danger'
+        confirmClass: 'btn-danger',
+        focusCancel: true
       });
       return choice === 'confirm';
     }

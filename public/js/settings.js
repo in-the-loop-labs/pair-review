@@ -77,6 +77,10 @@ const SOURCE_DISPLAY = {
 const REPOS_SECTION_ID = 'repos-section';
 const REPOS_NAV_TITLE = 'Repositories';
 
+// Stable DOM id for the (static) Councils section, and its nav title.
+const COUNCILS_SECTION_ID = 'councils-section';
+const COUNCILS_NAV_TITLE = 'Councils';
+
 // Stable DOM id for the (static) Chat Snippets section, and its nav title.
 const SNIPPETS_SECTION_ID = 'snippets-section';
 const SNIPPETS_NAV_TITLE = 'Chat Snippets';
@@ -110,6 +114,8 @@ class SettingsPage {
     this.reposVisible = false;
     // Whether the Chat Snippets section is visible (mounted successfully).
     this.snippetsVisible = false;
+    // Mounted CouncilManager instance, if any.
+    this._councilManager = null;
     // Mounted SnippetManager instance, if any.
     this._snippetManager = null;
     // Current active nav target id (scrollspy).
@@ -121,6 +127,12 @@ class SettingsPage {
   async init() {
     this.initTheme();
     this.setupEventDelegation();
+    // Shared components report through window.toast; this page has its own toasts.
+    window.toast = {
+      showSuccess: (message) => this.showToast('success', message),
+      showWarning: (message) => this.showToast('warning', message),
+      showError: (message) => this.showToast('error', message)
+    };
 
     // Providers are needed to render provider dropdowns; load first but do not
     // block settings rendering fatally if it fails. Analysis providers and chat
@@ -129,6 +141,7 @@ class SettingsPage {
     await Promise.all([this.loadProviders(), this.loadChatProviders(), this.loadCouncils()]);
     await this.loadSettings();
     await this.loadRepos();
+    this.mountCouncils();
     this.mountSnippets();
 
     // Build the side navigation once the sections it points at are in the DOM.
@@ -231,6 +244,31 @@ class SettingsPage {
       console.error('Error loading repositories:', error);
       // Leave the section hidden on error — it is supplementary.
     }
+  }
+
+  /** Mount the CouncilManager, in place of an earlier one. */
+  mountCouncils() {
+    const mount = document.getElementById('councils-manager');
+    if (!mount) return;
+
+    this._councilManager?.destroy();
+    this._councilManager = new window.CouncilManager(mount, {
+      getProviders: () => this.providers,
+      getDefaultModel: () => window.resolveProviderModelPair([{
+        provider: this.settingsByKey.default_provider?.value,
+        model: this.settingsByKey.default_model?.value
+      }], this.providers),
+      isDefault: (id) => this.settingsByKey.default_council_id?.value === id,
+      resolveModelDisplay: (provider, model) => this.resolveModelDisplay(provider, model),
+      onCouncils: (councils) => this.setCouncils(councils)
+    });
+  }
+
+  /** Show a new list of councils in the "Default for Analysis" control. */
+  setCouncils(councils) {
+    const changed = JSON.stringify(councils) !== JSON.stringify(this.councils);
+    this.councils = councils;
+    if (changed) this.mountCouncilDropdowns(document.getElementById('settings-sections'));
   }
 
   /**
@@ -741,8 +779,8 @@ class SettingsPage {
   // ─── Section navigation (side nav + scrollspy) ─────────────────────────────
 
   /**
-   * Pure: build the ordered nav items from the rendered sections plus, when
-   * visible, the Repositories section. Derives entirely from `sections` (the
+   * Pure: build the ordered nav items from the rendered sections plus Councils and,
+   * when visible, Chat Snippets and Repositories. Derives entirely from `sections` (the
    * same data renderSections used) so it cannot drift from the page.
    *
    * @param {Array} sections - rendered dynamic sections
@@ -758,6 +796,7 @@ class SettingsPage {
       if (s.badge) item.badge = s.badge;
       return item;
     });
+    items.push({ id: COUNCILS_SECTION_ID, title: COUNCILS_NAV_TITLE });
     // Chat Snippets precedes Repositories so Repositories stays the terminal
     // section (both the static markup and the scrollspy depend on this order).
     if (includeSnippets) {

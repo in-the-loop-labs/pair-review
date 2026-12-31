@@ -1,0 +1,291 @@
+/* Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The "Councils" section of the global settings page (js/components/CouncilManager.js).
+ * The list looks like the one of the SnippetManager. The editor inside is styled by
+ * analysis-config.css; what follows here only fits it to the page.
+ */
+
+.council-manager {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+  --color-accent-ai: #f59e0b; /* The page's switches */
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+/* Only an action that takes a moment shows that it runs. */
+.council-manager[inert] {
+  opacity: 0.6;
+  transition: opacity 0.15s ease 0.3s;
+}
+
+.council-manager__note {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.council-manager__note--error {
+  color: var(--color-danger);
+}
+
+/* --- Buttons --- */
+
+.council-manager__btn {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.council-manager__btn:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+}
+
+.council-manager__btn--delete:hover {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.council-manager__btn--primary,
+.council-manager__btn--primary:hover:not(:disabled) {
+  font-weight: 600;
+  color: #ffffff;
+  background: #0969da;
+  border-color: #0969da;
+}
+
+.council-manager__btn--primary:hover:not(:disabled) {
+  background: #0860ca;
+}
+
+.council-manager__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.council-manager :is(button, summary, select, textarea):focus-visible,
+.council-manager .remember-toggle input:focus-visible + .toggle-switch {
+  outline: 2px solid #f59e0b;
+  outline-offset: 1px;
+}
+
+/* --- List --- */
+
+.council-manager__list {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: 6px;
+}
+
+.council-manager__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.council-manager__row + .council-manager__row {
+  border-top: 1px solid var(--color-border-primary);
+}
+
+.council-manager__details {
+  flex: 1;
+  min-width: 0;
+}
+
+.council-manager__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.council-manager__summary::-webkit-details-marker {
+  display: none;
+}
+
+.council-manager__summary::before {
+  content: '▸';
+  width: 10px;
+  flex-shrink: 0;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--color-text-secondary);
+}
+
+.council-manager__details[open] > .council-manager__summary::before {
+  content: '▾';
+}
+
+.council-manager__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.council-manager__actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* The row is the card's frame, and says its name and type. */
+.council-manager__card .council-card {
+  width: auto;
+  padding: 8px 0 8px 18px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.council-manager__card .council-card-name {
+  display: none;
+}
+
+/* --- New council --- */
+
+.council-manager__new {
+  align-self: stretch;
+}
+
+.council-manager__new > summary {
+  display: inline-block;
+}
+
+.council-manager__new > summary::-webkit-details-marker {
+  display: none;
+}
+
+.council-manager__types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.council-manager__type {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  font: inherit;
+  color: var(--color-text-secondary);
+  text-align: left;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.council-manager__type:hover {
+  border-color: var(--color-accent-primary);
+}
+
+.council-manager__type strong {
+  color: var(--color-text-primary);
+}
+
+/* --- Editor --- */
+
+.council-manager__editor {
+  align-self: stretch;
+}
+
+.council-manager__heading {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  outline: none;
+  scroll-margin-top: calc(var(--settings-header-h) + 64px);
+}
+
+/* Stays in view, so that a long council can be saved from anywhere in it. */
+.council-manager__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 12px 0;
+  background: var(--color-bg-secondary);
+  border-top: 1px solid var(--color-border-primary);
+}
+
+.council-manager__footer .council-manager__btn {
+  padding: 6px 16px;
+  font-size: 13px;
+}
+
+.council-manager .voice-instructions-input {
+  box-sizing: border-box;
+}
+
+/* The dialog hides the checkbox of a level switch, also from the keyboard. */
+.council-manager .remember-toggle {
+  position: relative;
+}
+
+.council-manager .remember-toggle input {
+  display: block;
+  position: absolute;
+  opacity: 0;
+}
+
+.confirm-dialog-container {
+  max-width: calc(100vw - 32px);
+}
+
+@media (max-width: 768px) {
+  .council-manager__row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .council-manager__details {
+    align-self: stretch;
+  }
+
+  .council-manager__actions {
+    gap: 4px;
+  }
+
+  .council-manager__actions .council-manager__btn {
+    padding: 4px 6px;
+  }
+
+  .council-manager .level-voices {
+    margin-left: 0;
+  }
+
+  .council-manager .voice-row {
+    flex-wrap: wrap;
+  }
+
+  .council-manager .voice-model {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .council-manager .voice-provider {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

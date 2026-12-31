@@ -10,7 +10,9 @@
     <link rel="stylesheet" href="/css/council-dropdown.css">
     <link rel="stylesheet" href="/css/council-card.css">
     <link rel="stylesheet" href="/css/snippet-manager.css">
+    <link rel="stylesheet" href="/css/analysis-config.css">
     <link rel="stylesheet" href="/css/settings.css">
+    <link rel="stylesheet" href="/css/council-manager.css">
 </head>
 <body>
     <!-- Main Container -->
@@ -97,6 +99,17 @@
                         <!-- Setting sections rendered dynamically -->
                         <div id="settings-sections"></div>
 
+                        <!-- Councils section -->
+                        <section class="settings-section" id="councils-section">
+                            <div class="section-header">
+                                <h2>Councils</h2>
+                                <p class="section-description">
+                                    Saved sets of AI reviewers for an analysis. Shared councils come from files and are read-only: duplicate one to change it.
+                                </p>
+                            </div>
+                            <div id="councils-manager"></div>
+                        </section>
+
                         <!-- Chat Snippets section -->
                         <section class="settings-section" id="snippets-section">
                             <div class="section-header">
@@ -126,11 +139,21 @@
     </div>
 
     <!-- Toast Container -->
-    <div class="toast-container" id="toast-container"></div>
+    <div class="toast-container" id="toast-container" role="status"></div>
 
     <!-- JavaScript -->
+    <script src="/js/utils/provider-model.js"></script>
+    <script src="/js/components/ConfirmDialog.js"></script>
+    <script src="/js/components/TextInputDialog.js"></script>
+    <script src="/js/components/TimeoutSelect.js"></script>
+    <script src="/js/utils/council-timeout.js"></script>
+    <script src="/js/utils/council-document.js"></script>
+    <script src="/js/components/CouncilConfigTab.js"></script>
+    <script src="/js/components/VoiceCentricConfigTab.js"></script>
+    <script src="/js/components/AdvancedConfigTab.js"></script>
     <script src="/js/components/CouncilDropdown.js"></script>
     <script src="/js/components/CouncilCard.js"></script>
+    <script src="/js/components/CouncilManager.js"></script>
     <script src="/js/components/SnippetManager.js"></script>
     <script src="/js/theme.js"></script>
     <script src="/js/settings.js"></script>

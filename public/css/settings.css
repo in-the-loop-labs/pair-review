@@ -963,7 +963,7 @@ body {
   position: fixed;
   top: 24px;
   right: 24px;
-  z-index: 1000;
+  z-index: 10001; /* Above the dialogs (10000), which ask again after a warning */
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1005,6 +1005,11 @@ body {
 .toast.error .toast-icon {
   background: rgba(239, 68, 68, 0.15);
   color: #ef4444;
+}
+
+.toast.warning .toast-icon {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
 }
 
 .toast-message {
