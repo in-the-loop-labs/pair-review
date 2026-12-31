@@ -1519,6 +1519,70 @@ describe('CouncilProgressModal', () => {
     });
   });
 
+  describe('a failed analysis', () => {
+    const failed = { levels: {}, status: 'failed' };
+    let loaded;
+
+    beforeEach(() => {
+      window.aiPanel = { setAnalysisState: vi.fn() };
+      window.toast = { showError: vi.fn(() => 'the message'), dismissToast: vi.fn() };
+      window.prManager = {
+        resetButton: vi.fn(),
+        analysisHistoryManager: { getSelectedRunId: () => 'earlier-run' },
+        loadAISuggestions: vi.fn(() => new Promise((resolve) => { loaded = resolve; }))
+      };
+    });
+
+    it('says so once and brings back the findings of the selected run when the window is closed', async () => {
+      const { modal } = createTestCouncilProgressModal();
+      modal.currentAnalysisId = 'failed-run';
+
+      modal.updateProgress(failed);
+      modal.updateProgress(failed);
+
+      expect(window.toast.showError.mock.calls.map(([message]) => message)).toEqual(['Analysis failed']);
+      expect(window.prManager.loadAISuggestions.mock.calls).toEqual([[null, 'earlier-run']]);
+      // Loading sets the state of the selected run, so the failure comes after it
+      expect(window.aiPanel.setAnalysisState).not.toHaveBeenCalled();
+      loaded();
+      await vi.waitFor(() => expect(window.aiPanel.setAnalysisState.mock.calls).toEqual([['failed']]));
+    });
+
+    it('closes the message when another analysis starts', () => {
+      const { modal } = createTestCouncilProgressModal();
+      modal.updateProgress(failed);
+      expect(window.toast.dismissToast).not.toHaveBeenCalled();
+
+      vi.spyOn(modal, '_rebuildBodySingleModel').mockImplementation(() => {});
+      vi.spyOn(modal, 'startProgressMonitoring').mockImplementation(() => {});
+      modal.show('next-run');
+
+      expect(window.toast.dismissToast).toHaveBeenCalledWith('the message');
+    });
+
+    it('shows no message over the open window, which already says so', () => {
+      const { modal } = createTestCouncilProgressModal();
+      modal.isVisible = true;
+
+      modal.updateProgress(failed);
+
+      expect(window.toast.showError).not.toHaveBeenCalled();
+      expect(window.prManager.loadAISuggestions).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the panel to an analysis started since', async () => {
+      const { modal } = createTestCouncilProgressModal();
+      modal.currentAnalysisId = 'failed-run';
+
+      const handled = modal._handleFailure(failed);
+      modal.currentAnalysisId = 'next-run';
+      loaded();
+      await handled;
+
+      expect(window.aiPanel.setAnalysisState).not.toHaveBeenCalled();
+    });
+  });
+
   describe('_formatVoiceLabel', () => {
     it('includes tier in parentheses for regular providers', () => {
       const { modal } = createTestCouncilProgressModal();

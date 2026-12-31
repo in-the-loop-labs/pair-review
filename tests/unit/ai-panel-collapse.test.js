@@ -294,6 +294,24 @@ describe('AIPanel collapsed state persistence', () => {
     });
   });
 
+  it('says that the analysis failed instead of showing progress', () => {
+    const panel = createTestPanel({
+      renderFindings: AIPanel.prototype.renderFindings,
+      getFilteredItems: () => [],
+      renderHiddenSeverityNotice: () => '',
+      renderHiddenCommentsNotice: () => '',
+      _bindHiddenCommentsNotice: vi.fn(),
+      updateFindingsHeader: vi.fn(),
+      findingsList: { innerHTML: '' },
+    });
+
+    panel.setAnalysisState('loading');
+    expect(panel.findingsList.innerHTML).toContain('Analyzing PR...');
+    panel.setAnalysisState('failed');
+    expect(panel.findingsList.innerHTML).not.toContain('Analyzing PR...');
+    expect(panel.findingsList.innerHTML).toContain('Analysis failed');
+  });
+
   describe('clearAllFindings preserves user comments', () => {
     it('clears AI findings but preserves user comments', () => {
       const panel = createTestPanel({
