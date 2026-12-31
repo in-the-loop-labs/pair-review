@@ -161,6 +161,21 @@ describe('ConfirmDialog', () => {
     });
   });
 
+  it('cancels an open dialog that another one replaces', async () => {
+    const first = { onConfirm: vi.fn(), onCancel: vi.fn() };
+    const replaced = dialog.show({ message: 'first', ...first });
+    const answer = dialog.show({ message: 'second' });
+
+    expect(await replaced).toBe('cancel');
+    expect(first.onCancel).toHaveBeenCalledTimes(1);
+
+    // The second dialog is still open, and its answer is its own
+    expect(dialog.isVisible).toBe(true);
+    clickConfirm();
+    expect(await answer).toBe('confirm');
+    expect(first.onConfirm).not.toHaveBeenCalled();
+  });
+
   describe('unchanged behaviour for existing callers', () => {
     it('resolves to the string "confirm"', async () => {
       const promise = dialog.show({ message: 'M' });
