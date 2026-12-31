@@ -598,6 +598,8 @@ class LocalManager {
             manager.currentBaseOverride = null;
           }
           await self.loadLocalDiff();
+          // The new diff has none of the cards drawn on the old one
+          await manager._rerenderAllOverlays({ analysisRunId: manager.selectedRunId });
         });
       }
     };
