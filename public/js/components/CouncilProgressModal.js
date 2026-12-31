@@ -55,6 +55,7 @@ class CouncilProgressModal {
     this.isVisible = true;
     this._voiceStates = {};
     this._completionHandled = false;
+    window.toast?.dismissToast(this._failureToast);
 
     // Detect rendering mode
     const configType = options.configType || (councilConfig ? 'advanced' : 'single');
@@ -980,7 +981,11 @@ class CouncilProgressModal {
     }
   }
 
-  _handleFailure(_status) {
+  async _handleFailure(_status) {
+    // The socket and the status request can both report the same end
+    if (this._completionHandled) return;
+    this._completionHandled = true;
+
     if (this._renderMode === 'council') {
       // Voice-centric: mark all non-completed voice-level children as failed
       const vcEls = this.modal.querySelectorAll('[data-vc-voice][data-vc-level]');
@@ -1022,6 +1027,20 @@ class CouncilProgressModal {
     // Flash tab title
     if (window.tabTitle) {
       window.tabTitle.flashFailed();
+    }
+
+    // The open window says so itself. With it closed the reader may be away, so
+    // the message stays until they close it or start another analysis.
+    if (!this.isVisible) {
+      this._failureToast = window.toast?.showError('Analysis failed', 24 * 60 * 60 * 1000);
+    }
+
+    // Starting the analysis cleared the findings: load the selected run's again
+    const analysisId = this.currentAnalysisId;
+    const manager = window.prManager;
+    await manager?.loadAISuggestions?.(null, manager.analysisHistoryManager?.getSelectedRunId());
+    if (this.currentAnalysisId === analysisId) {
+      window.aiPanel?.setAnalysisState?.('failed');
     }
   }
 
