@@ -1875,10 +1875,7 @@
           // comment is posted to GitHub as a file-level comment, and the
           // button says so, as it always has on a context file.
           commentTitle: record.kind === 'context' ? 'Add comment (expanded context - may not submit to GitHub)' : undefined,
-          hoverAtPointer: (event) => {
-            const host = this.files.get(id)?._element;
-            if (host?.isConnected) this._tellPointer(host, event);
-          },
+          rowAtPointer: (event) => this._rowAtPointer(id, event),
         });
         if (this._gutterHiddenByScroll) record._gutter.style.visibility = 'hidden';
       }
@@ -2656,6 +2653,41 @@
         isPrimary: true,
       }));
       return true;
+    }
+
+    /**
+     * The row of a file under the pointer of a drag that started on a gutter
+     * button, with the app's side. On a comment or a suggestion card it is
+     * the line the card belongs to, as for a drag on the line numbers. Null
+     * anywhere else (a separator, the header, outside the file).
+     *
+     * Read from the page and not from the viewer, whose getter answers the
+     * selection's last row once lines are selected (ledger H45). The gutter's
+     * buttons cover the line number, so the elements below them are asked.
+     *
+     * The viewer is told of the pointer too: from @pierre/diffs 1.7 it ends
+     * its hover, and hides the button that was pressed, on a move with a
+     * button held that is not one of its own drags.
+     * @returns {{lineNumber: number, side: 'LEFT'|'RIGHT'}|null}
+     * @private
+     */
+    _rowAtPointer(id, event) {
+      const record = this.files.get(id);
+      const host = record?._element;
+      if (!host?.isConnected) return null;
+      this._tellPointer(host, event);
+      for (const element of host.shadowRoot?.elementsFromPoint?.(event.clientX, event.clientY) || []) {
+        // The page's own elements over the file (the buttons, a form, the
+        // chat panel) are none of its rows, whatever attributes they have,
+        // and the rows below a stuck header are not to be seen.
+        if (element.getRootNode() !== host.shadowRoot) continue;
+        if (element.closest('[data-diffs-header]')) return null;
+        let row = element.closest('[data-line], [data-column-number]');
+        if (!row) row = element.closest('[data-line-annotation], [data-gutter-buffer="annotation"]')?.previousElementSibling;
+        const lineNumber = Number(row?.getAttribute('data-line') ?? row?.getAttribute('data-column-number') ?? NaN);
+        if (Number.isInteger(lineNumber)) return { lineNumber, side: this._appSide(record, PierreBridge._rowSide(row)) };
+      }
+      return null;
     }
 
     /**

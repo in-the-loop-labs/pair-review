@@ -1402,15 +1402,17 @@ async function shiftClickLineNumber(page, { file, line, side = 'additions' }) {
  * Drag that starts on the comment button of the gutter (the application's
  * own drag, `wrapButton` in pierre-gutter.js): point at `from`'s number,
  * press on the button that appears, drag to `to`'s number, let go. The
- * vendor limits it to two lines (ledger H45, H130). The button must be on
- * `from`'s row before the press, and the selection must hold `from` as an
- * end after the release; when either is not so, the gesture is made once
+ * button must be on `from`'s row before the press, and the selection must
+ * hold `from` as an end after the release; when either is not so, the gesture is made once
  * more only if `from`'s row had moved (pressAtMostTwice).
  * @param {Object} options - `{file, from, to}`; `side` of `from` and `toSide`
- *   of `to` as for dragLineNumbers (default 'additions')
- * @returns {Promise<{held: Object|null, released: Object|null}>}
+ *   of `to` as for dragLineNumbers (default 'additions'); `past`: a line to
+ *   drag to first, before going back to `to`; `onDigits`: press where
+ *   `from`'s number is written (a gutter button covers it) and not at the
+ *   comment button's center
+ * @returns {Promise<{past: Object|null|undefined, held: Object|null, released: Object|null}>}
  */
-async function dragFromCommentButton(page, { file, from, to, side = 'additions', toSide = 'additions' }) {
+async function dragFromCommentButton(page, { file, from, to, side = 'additions', toSide = 'additions', past = null, onDigits = false }) {
   const scope = fileWrapper(page, file);
   const wanted = sideColumn(side) === 'deletions' ? 'LEFT' : 'RIGHT';
   // A changed file (the button is a changed file's gutter): its highlighted
@@ -1442,16 +1444,37 @@ async function dragFromCommentButton(page, { file, from, to, side = 'additions',
     if (!at || at.line !== from || at.side !== wanted) {
       return { miss: { what: `the pointer rests on line ${from} (${wanted}) and the comment button is on ${JSON.stringify(at)}`, before: aimed, after: await measureAgain(fromCell), selection: await lineSelection(page, file), pressed: false } };
     }
-    const [a, b] = await beforePress(async () => [
+    const [a, b, c] = await beforePress(async () => [
       await steadyBox(page, button),
       await steadyBox(page, lineNumberCell(scope, to, { side: toSide }).first()),
+      past === null ? null : await steadyBox(page, lineNumberCell(scope, past, { side: toSide }).first()),
     ]);
-    if (!a || !b) throw new Error(`dragFromCommentButton: the button and line ${to} must be on screen`);
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    if (!a || !b || (past !== null && !c)) throw new Error(`dragFromCommentButton: the button and lines ${to} and ${past} must be on screen`);
+    let x = a.x + a.width / 2;
+    if (onDigits) {
+      x = await fromCell.evaluate((cell) => {
+        const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        let text = texts.nextNode();
+        while (text && !text.data.trim()) text = texts.nextNode();
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const box = range.getBoundingClientRect();
+        return (box.left + box.right) / 2;
+      });
+    }
+    await page.mouse.move(x, a.y + a.height / 2);
+    if (onDigits && !(await scope.locator('.pierre-gutter-buttons').first().evaluate((el) => el.matches(':hover')))) {
+      throw new Error(`dragFromCommentButton: the digits of line ${from} are not under the gutter's buttons`);
+    }
     await page.mouse.down();
     const outcome = {};
     try {
-      await page.mouse.move(a.x + a.width / 2, b.y + b.height / 2, { steps: 12 });
+      if (c) {
+        await page.mouse.move(x, c.y + c.height / 2, { steps: 12 });
+        await animationFrames(page, 2);
+        outcome.past = await lineSelection(page, file);
+      }
+      await page.mouse.move(x, b.y + b.height / 2, { steps: 12 });
       await animationFrames(page, 2);
       outcome.held = await lineSelection(page, file);
     } finally {

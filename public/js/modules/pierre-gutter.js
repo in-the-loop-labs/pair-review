@@ -102,13 +102,12 @@
    * @param {Function} [deps.onChatClick] - (start, side, target) => void; no
    *   chat button without it
    * @param {Function} [deps.onCommentClick] - (start, side, target) => void
-   * @param {Function} [deps.hoverAtPointer] - (pointerEvent) => void: tell
-   *   the viewer where the pointer of a drag is, so that getHoveredRow
-   *   answers for it (the viewer itself drops the hover while a button is
-   *   held and none of its own drags is under way)
+   * @param {Function} deps.rowAtPointer - (pointerEvent) => { lineNumber, side } | null:
+   *   the row under the pointer of a drag. Not getHoveredRow: once lines are
+   *   selected, that is the selection's last row wherever the pointer is
    * @returns {HTMLElement}
    */
-  function createGutterButtons({ getHoveredRow, getLineSelection, clearLineSelection, selectLines, onChatClick, onCommentClick, commentTitle, hoverAtPointer }) {
+  function createGutterButtons({ getHoveredRow, getLineSelection, clearLineSelection, selectLines, onChatClick, onCommentClick, commentTitle, rowAtPointer }) {
     const container = document.createElement('div');
     container.className = 'pierre-gutter-buttons';
     // Marks the element as a utility so the viewer recognizes it in pointer path checks.
@@ -150,19 +149,22 @@
 
         const onMove = (me) => {
           if (!dragInfo || me.pointerId !== dragInfo.pointerId) return;
-          // From @pierre/diffs 1.7 the viewer ends its hover on a move with a
-          // button held that is not one of its own drags (this press was
-          // stopped above), so it is told where the pointer is first. It
-          // then answers as before: the row under the pointer, or, once a
-          // selection exists, the selection's last line (ledger H45).
-          // The move it dispatches comes back to this listener: ignored.
+          // rowAtPointer tells the viewer where the pointer is with a move
+          // of its own, which comes back to this listener: ignored.
           if (dragInfo.telling) return;
-          if (hoverAtPointer) {
-            dragInfo.telling = true;
-            try { hoverAtPointer(me); } finally { dragInfo.telling = false; }
+          // The buttons are taller than a row. A press near its edge that
+          // moves a little is still a click, not a drag to the next row.
+          if (!dragInfo.dragged) {
+            const box = container.getBoundingClientRect();
+            if (me.clientX >= box.left && me.clientX <= box.right && me.clientY >= box.top && me.clientY <= box.bottom) return;
           }
-          const cur = getHoveredRow();
-          if (!cur || (cur.lineNumber === dragInfo.startLine && cur.side === dragInfo.side)) return;
+          let cur;
+          dragInfo.telling = true;
+          try { cur = rowAtPointer(me); } finally { dragInfo.telling = false; }
+          if (!cur) return;
+          // On the row it started on it is a click so far, until it has
+          // selected lines: back there, only that line stays selected.
+          if (!dragInfo.dragged && cur.lineNumber === dragInfo.startLine && cur.side === dragInfo.side) return;
           dragInfo.dragged = true;
           // The line the drag started on first, as in the viewer's own
           // ranges, and each end on its own side: the bridge cuts and names
