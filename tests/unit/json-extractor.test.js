@@ -625,6 +625,29 @@ describe('extractJSON', () => {
       expect(result.data.suggestions[0].description).toBe('keep "this" but fix "that" one');
     });
 
+    describe('quoted settings that look like fields (issue #691)', () => {
+      const wrap = (description) => `{"suggestions":[{"file":"a.js","line":3,"title":"Crash","description":"${description}"}]}`;
+
+      it.each([
+        ['a setting named like a field of the finding', 'The loader reads "codes", "file": "codes.json", but an unknown code crashes.'],
+        ['any other setting', 'The loader accepts "percent", "kind": "fixed", but an unknown code crashes.'],
+        ['several settings', 'It accepts "percent", "kind": "fixed", "unit": "cm", but not "mm".'],
+        ['a setting at the end of the sentence', 'The loader accepts "percent", "kind": "fixed".'],
+      ])('should treat the response as unreadable for %s', (_name, description) => {
+        expect(extractJSON(wrap(description), 'test').success).toBe(false);
+      });
+
+      it('should still repair an unpaired quote next to a field with paired ones', () => {
+        const json = '{"title": "a 6" pipe", "description": "rename "foo" to bar"}';
+        expect(extractJSON(json, 'test').data).toEqual({ title: 'a 6" pipe', description: 'rename "foo" to bar' });
+      });
+
+      it('should still repair unpaired quotes in different findings', () => {
+        const json = '{"suggestions": [{"title": "a 6" pipe"}, {"title": "a 5" nail"}]}';
+        expect(extractJSON(json, 'test').data.suggestions).toEqual([{ title: 'a 6" pipe' }, { title: 'a 5" nail' }]);
+      });
+    });
+
     it('should still fail on prose that is not JSON', () => {
       const response = 'I reviewed the code and "everything" looks fine, see {"the" "notes" below} for "details".';
       const result = extractJSON(response, 'test');

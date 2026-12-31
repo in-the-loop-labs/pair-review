@@ -253,6 +253,45 @@ function escapeControlCharactersFrom(text, pos) {
 }
 
 /**
+ * Return true when the repairs turned quoted text from a sentence into fields.
+ *
+ * Quotes in prose come in pairs. In `reads "codes", "file": "x.json", but`
+ * the quote closing `codes` is followed by what looks like the next field, so
+ * the string ends there with only its opening quote repaired, and the quote
+ * after `x.json` is repaired on its own in the value of that false field. Two
+ * strings of one object (or array) with an odd number of repaired quotes each
+ * are therefore taken as a split sentence. A single one can be an unpaired
+ * quote, such as `a 6" pipe`.
+ *
+ * @param {string} text - Repaired JSON text, known to parse
+ * @param {Array<number>} repaired - Ascending indices of the `"` characters
+ *   that were escaped
+ * @returns {boolean}
+ */
+function splitsQuotedProse(text, repaired) {
+  const oddStringSeen = []; // one entry per open object or array
+  let next = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{' || ch === '[') {
+      oddStringSeen.push(false);
+    } else if (ch === '}' || ch === ']') {
+      oddStringSeen.pop();
+    } else if (ch === '"') {
+      const end = nextUnescapedQuote(text, i + 1);
+      const first = next;
+      while (next < repaired.length && repaired[next] < end) next++;
+      if ((next - first) % 2 === 1) {
+        if (oddStringSeen[oddStringSeen.length - 1]) return true;
+        oddStringSeen[oddStringSeen.length - 1] = true;
+      }
+      i = end;
+    }
+  }
+  return false;
+}
+
+/**
  * Repair unescaped `"` characters inside JSON string literals (issue #561),
  * guided by JSON.parse's own error offsets.
  *
@@ -264,8 +303,9 @@ function escapeControlCharactersFrom(text, pos) {
  * same way, one string literal per attempt at the reported offset: the
  * whole-text sanitizer can't be trusted here because each unescaped quote
  * flips its in-string state for the rest of the text. Gives up on any other
- * error, when an attempt makes no progress, or after
- * MAX_QUOTE_REPAIR_ITERATIONS attempts.
+ * error, when an attempt makes no progress, after
+ * MAX_QUOTE_REPAIR_ITERATIONS attempts, or when the result parses only
+ * because quoted text became fields (issue #691, see splitsQuotedProse).
  *
  * Text that already parses is returned unchanged.
  *
@@ -279,11 +319,13 @@ function repairUnescapedQuotes(text, maxIterations = MAX_QUOTE_REPAIR_ITERATIONS
   let current = text;
   let repairs = 0;
   let lastQuote = -1;
+  const repairedQuotes = [];
 
   for (let attempt = 0; attempt <= maxIterations; attempt++) {
     let message;
     try {
       const data = JSON.parse(current);
+      if (splitsQuotedProse(current, repairedQuotes)) break;
       return { data: data && typeof data === 'object' ? data : null, text: current, repairs };
     } catch (error) {
       message = error.message;
@@ -305,6 +347,7 @@ function repairUnescapedQuotes(text, maxIterations = MAX_QUOTE_REPAIR_ITERATIONS
     if (q === -1 || q <= lastQuote) break;
     current = current.slice(0, q) + '\\' + current.slice(q);
     lastQuote = q;
+    repairedQuotes.push(q + 1);
     repairs++;
   }
 
