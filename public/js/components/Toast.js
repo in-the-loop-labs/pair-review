@@ -81,6 +81,7 @@ class Toast {
    * Show an error toast
    * @param {string} message - The message to display
    * @param {number} duration - Duration in ms (default: 5000)
+   * @returns {HTMLElement} The toast, for dismissToast()
    */
   showError(message, duration = 5000) {
     const toast = document.createElement('div');
@@ -97,6 +98,7 @@ class Toast {
 
     toast.querySelector('.toast-message').textContent = message;
     this.showToast(toast, duration);
+    return toast;
   }
 
   /**

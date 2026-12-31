@@ -51,7 +51,7 @@ class AIPanel {
         this.selectedSegment = 'ai'; // Default to AI segment until PR loads
         this.currentIndex = -1; // Current navigation index
         this.currentPRKey = null; // PR-specific key for localStorage
-        this.analysisState = 'unknown'; // 'unknown' | 'loading' | 'complete' | 'none'
+        this.analysisState = 'unknown'; // 'unknown' | 'loading' | 'complete' | 'failed' | 'none'
 
         // Track selected item by stable identifier for restoration
         this.selectedItemKey = null; // Format: "file:lineNumber:itemType:identity"
@@ -792,7 +792,7 @@ class AIPanel {
 
     /**
      * Set the analysis state for empty state display
-     * @param {string} state - 'unknown' | 'loading' | 'complete' | 'none'
+     * @param {string} state - 'unknown' | 'loading' | 'complete' | 'failed' | 'none'
      */
     setAnalysisState(state) {
         this.analysisState = state;
@@ -1210,6 +1210,12 @@ class AIPanel {
                         <div class="empty-state-icon empty-state-icon--success">${this.getEmptyStateIcon('check')}</div>
                         <div class="empty-state-title">No issues found</div>
                         <div class="empty-state-description">AI analysis complete</div>
+                    `;
+                } else if (this.analysisState === 'failed') {
+                    emptyContent = `
+                        <div class="empty-state-icon empty-state-icon--amber">${this.getEmptyStateIcon('sparkle')}</div>
+                        <div class="empty-state-title">Analysis failed</div>
+                        <div class="empty-state-description">Click <strong>Analyze</strong> to try again</div>
                     `;
                 } else {
                     // 'unknown' or 'none' state - analysis hasn't been run yet
