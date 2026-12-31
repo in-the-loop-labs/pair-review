@@ -837,8 +837,7 @@ describe('PRManager initial tour probe is deferred', () => {
 // ----------------------------------------------------------------------
 // Regression: _promptCancelJob must be re-entrant-safe. The pulsing toolbar
 // button stays clickable while ConfirmDialog is open; without a guard a
-// rapid second click overwrites the singleton dialog's callbacks and
-// orphans the first invocation's Promise.
+// rapid second click cancels the open singleton dialog and shows it again.
 // ----------------------------------------------------------------------
 describe('PRManager._promptCancelJob re-entry guard', () => {
   let m;
