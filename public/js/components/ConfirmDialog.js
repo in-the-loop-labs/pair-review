@@ -127,10 +127,14 @@ class ConfirmDialog {
    *   `{ checkboxChecked: boolean }` (always false when no checkboxLabel was given).
    * @param {Function} options.onSecondary - Callback when secondary clicked (optional)
    * @param {Function} options.onCancel - Callback when cancelled (optional)
-   * @returns {Promise<string>} Promise that resolves to 'confirm', 'secondary', or 'cancel'
+   * @returns {Promise<string>} Promise that resolves to 'confirm', 'secondary', or 'cancel'.
+   *   A dialog that is replaced by another before it is answered resolves to 'cancel'.
    */
   show(options = {}) {
     if (!this.modal) return Promise.resolve('cancel');
+
+    // An open question that this one replaces counts as cancelled
+    this.onCancel?.();
 
     return new Promise((resolve) => {
       // Set title

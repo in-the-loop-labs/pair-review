@@ -266,9 +266,9 @@ class PRManager {
     // Re-entry guard for `_promptCancelJob`. The cancel-confirm dialog
     // opens off the same pulsing toolbar button that triggered it, and
     // the button stays clickable while the dialog is up — `ConfirmDialog`
-    // is a singleton, so a second click would overwrite the first
-    // invocation's callbacks and leave its Promise dangling. Held true
-    // for the lifetime of the dialog; cleared in a `finally`.
+    // is a singleton, so a second click would cancel the open dialog and
+    // show it again. Held true for the lifetime of the dialog; cleared in
+    // a `finally`.
     this._cancelPromptOpen = false;
     // Re-entrance latch for the async `_advanceTour` probe loop. Holds the
     // `_tourGen` value the in-flight call belongs to (or -1 when no call
@@ -2117,8 +2117,8 @@ class PRManager {
   async _promptCancelJob({ kind, onCleared }) {
     // Re-entry guard: the pulsing toolbar button stays clickable while the
     // confirm dialog is up. ConfirmDialog is a singleton — a second call to
-    // .show() overwrites the first invocation's callbacks and orphans its
-    // Promise. Drop the second click instead.
+    // .show() cancels the open dialog and shows it again. Drop the second
+    // click instead.
     if (this._cancelPromptOpen) return;
     const helper = typeof window !== 'undefined' ? window.CancelBackgroundJob : null;
     if (!helper) return;
