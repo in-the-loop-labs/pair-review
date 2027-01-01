@@ -956,6 +956,17 @@ describe('pool-enabled PR setup', () => {
       .toHaveBeenCalledWith(poolWorktreeId, review.id);
   });
 
+  it('should start the grace period, in case no tab ever connects', async () => {
+    const poolLifecycle = new worktreePoolLifecycleModule.WorktreePoolLifecycle(db, testConfig);
+    await setupPRReview({
+      db, owner, repo, prNumber, githubToken, config: testConfig, poolLifecycle,
+    });
+
+    // Nothing is connected, so only a pending grace timer can report it in use
+    expect(poolLifecycle._usageTracker.isInUse(poolWorktreeId)).toBe(true);
+    poolLifecycle._usageTracker.reset();
+  });
+
   it('should release pool worktree on failure after acquireForPR', async () => {
     // Make diff generation fail AFTER pool worktree is acquired
     GitWorktreeManager.prototype.generateUnifiedDiff.mockRejectedValue(
@@ -1226,6 +1237,18 @@ describe('restore mode (setupPRReview with restoreMetadata)', () => {
       .toHaveBeenCalledOnce();
     expect(worktreePoolLifecycleModule.WorktreePoolLifecycle.prototype.setReviewOwner)
       .toHaveBeenCalledWith(poolWorktreeId, expect.any(Number));
+  });
+
+  it('should start the grace period in restore mode, in case no tab ever connects', async () => {
+    const poolLifecycle = new worktreePoolLifecycleModule.WorktreePoolLifecycle(db, testConfig);
+    await setupPRReview({
+      db, owner, repo, prNumber, githubToken, config: testConfig, poolLifecycle,
+      restoreMetadata: mockRestoreMetadata,
+    });
+
+    // Nothing is connected, so only a pending grace timer can report it in use
+    expect(poolLifecycle._usageTracker.isInUse(poolWorktreeId)).toBe(true);
+    poolLifecycle._usageTracker.reset();
   });
 
   it('should fall back to fresh setup when restore fails with SHA-not-found error', async () => {

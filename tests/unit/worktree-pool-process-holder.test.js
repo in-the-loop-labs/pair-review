@@ -488,6 +488,72 @@ describe('pool worktrees across two processes sharing one database', () => {
     });
   });
 
+  describe('a server prepares a PR for a browser tab', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function startB() {
+      const b = makeProcess(PID_B);
+      await b.lifecycle.resetAndRehydrate();
+      return b;
+    }
+
+    function acquirePR1(proc) {
+      return proc.lifecycle.acquireForPR(prInfo(1), prData, '/repo', POOL_OPTIONS);
+    }
+
+    it('frees the row after the grace period when the tab never connects, and another process can take it', async () => {
+      const { a } = await aHoldsPR1();
+      const b = await startB();
+      a.lifecycle.releaseIfUnused('pool-1');
+
+      await vi.advanceTimersByTimeAsync(GRACE_PERIOD_MS - 1);
+      expect(poolRow('pool-1')).toMatchObject({ status: 'in_use', holder_pid: PID_A });
+      await expect(acquirePR1(b)).rejects.toThrow(`pid ${PID_A}`);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(poolRow('pool-1')).toMatchObject({ status: 'available', holder_pid: null });
+      await expect(acquirePR1(b)).resolves.toMatchObject({ worktreeId: 'pool-1' });
+      expect(poolRow('pool-1').holder_pid).toBe(PID_B);
+    });
+
+    it.each([
+      ['tab', (a, reviewId) => a.lifecycle.startSession(reviewId, 'ws-a')],
+      ['analysis', (a, reviewId) => a.lifecycle.startAnalysis(reviewId, 'analysis-a')],
+    ])('keeps the row when a %s starts within the grace period', async (_name, start) => {
+      const { a, reviewId } = await aHoldsPR1();
+      const before = poolRow('pool-1');
+      a.lifecycle.releaseIfUnused('pool-1');
+      await vi.advanceTimersByTimeAsync(GRACE_PERIOD_MS - 1);
+
+      await start(a, reviewId);
+      await vi.advanceTimersByTimeAsync(GRACE_PERIOD_MS * 2);
+
+      expect(poolRow('pool-1')).toEqual(before);
+    });
+
+    it('keeps the row when a tab was already connected', async () => {
+      const { a, reviewId } = await aHoldsPR1();
+      await a.lifecycle.startSession(reviewId, 'ws-a');
+      const before = poolRow('pool-1');
+
+      a.lifecycle.releaseIfUnused('pool-1');
+      await vi.advanceTimersByTimeAsync(GRACE_PERIOD_MS * 2);
+
+      expect(poolRow('pool-1')).toEqual(before);
+    });
+
+    it('starts no timer for a terminal headless run, which only acquires the row and sets its review owner', async () => {
+      const { a } = await aHoldsPR1();
+      const before = poolRow('pool-1');
+
+      expect(a.lifecycle._usageTracker.isInUse('pool-1')).toBe(false);
+      await vi.advanceTimersByTimeAsync(GRACE_PERIOD_MS * 2);
+
+      expect(poolRow('pool-1')).toEqual(before);
+    });
+  });
+
   describe('acquire-time races in one process', () => {
     it('a claim cancels the pending grace timer, so it cannot fire during a held refresh', async () => {
       vi.useFakeTimers();
