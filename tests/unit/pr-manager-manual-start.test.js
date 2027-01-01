@@ -192,6 +192,22 @@ describe('PRManager._startGenerationJob', () => {
     expect(mgr._syncSummaryToolbarButton).not.toHaveBeenCalled();
   });
 
+  it('!ok with a reason from the server: shows that reason', async () => {
+    mgr.currentPR = { id: 7, owner: 'o', repo: 'r', number: 3, reviewType: 'pr' };
+    sandbox.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: async () => ({ error: 'Worktree not found for this PR. Please reload the PR.' }),
+    });
+    sandbox.toast = { showError: vi.fn() };
+
+    await mgr._startGenerationJob('tour');
+
+    expect(sandbox.toast.showError).toHaveBeenCalledTimes(1);
+    expect(sandbox.toast.showError).toHaveBeenCalledWith('Worktree not found for this PR. Please reload the PR.');
+    expect(mgr._tourGenerating).toBe(false);
+  });
+
   it('fetch rejects: shows error toast and swallows the error', async () => {
     mgr.currentPR = { id: 7, owner: 'o', repo: 'r', number: 3, reviewType: 'local' };
     sandbox.fetch = vi.fn().mockRejectedValue(new Error('network down'));

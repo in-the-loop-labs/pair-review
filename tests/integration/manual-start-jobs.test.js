@@ -12,7 +12,7 @@
  *   - 400 for an unknown jobKey
  *   - 200 { started: true } and kick the job with trigger: 'manual' when enabled
  *   - 200 { started: false, alreadyRunning: true } when a job is in flight
- *   - 200 { started: false, reason: 'no-diff' } when there is no diff/worktree
+ *   - 200 { started: false, reason: 'no-diff' } when there is no diff
  *
  * The generators are spied so no real provider/CLI runs; we assert on the
  * kickoff call shape (notably trigger: 'manual') rather than on generation.
@@ -30,7 +30,7 @@ import { listenOnLoopback, closeServer } from '../utils/loopback-server';
 
 const prRouter = require('../../src/routes/pr');
 const localRouter = require('../../src/routes/local');
-const { ReviewRepository, run } = require('../../src/database');
+const { ReviewRepository, WorktreeRepository, run } = require('../../src/database');
 const summaryGenerator = require('../../src/ai/summary-generator');
 const tourGenerator = require('../../src/ai/tour-generator');
 const { backgroundQueue } = require('../../src/ai/background-queue');
@@ -104,11 +104,11 @@ async function startServer(app) {
   return server;
 }
 
-async function seedPr(db, { prNumber = 1, repository = 'owner/repo' } = {}) {
+async function seedPr(db, { prNumber = 1, repository = 'owner/repo', worktreePath = os.tmpdir() } = {}) {
   const prData = JSON.stringify({
     state: 'open',
     diff: SAMPLE_DIFF,
-    worktree_path: '/tmp/worktree/pr-1',
+    worktree_path: worktreePath,
     changed_files: [{ file: 'file.js', additions: 1, deletions: 1 }],
     html_url: 'https://github.com/owner/repo/pull/1',
   });
@@ -118,6 +118,7 @@ async function seedPr(db, { prNumber = 1, repository = 'owner/repo' } = {}) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [prNumber, repository, 'My PR', 'A description', 'alice', 'main', 'feature', prData]
   );
+  await new WorktreeRepository(db).getOrCreate({ prNumber, repository, branch: 'feature', path: worktreePath });
 }
 
 async function seedLocal(db) {
@@ -209,7 +210,7 @@ describe('Manual start endpoints', () => {
       const call = summarySpy.mock.calls[0][0];
       expect(call.trigger).toBe('manual');
       expect(call.diffText).toContain('diff --git');
-      expect(call.worktreePath).toBe('/tmp/worktree/pr-1');
+      expect(call.worktreePath).toBe(os.tmpdir());
     });
 
     it('starts a tour job with trigger: manual when enabled', async () => {
@@ -237,7 +238,7 @@ describe('Manual start endpoints', () => {
     it('returns no-diff when the PR has no diff in pr_data', async () => {
       const app = buildApp(db, { summaries: { enabled: true } });
       const server = await startServer(app);
-      // Seed a pr_metadata row whose pr_data has no diff (and no worktree_path).
+      // Seed a pr_metadata row whose pr_data has no diff (and no worktree).
       const prData = JSON.stringify({ state: 'open' });
       await run(
         db,
