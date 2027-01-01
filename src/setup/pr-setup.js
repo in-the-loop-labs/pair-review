@@ -828,6 +828,7 @@ async function setupPRReview({ db, owner, repo, prNumber, githubToken, bindingRe
       // Wire up pool ownership
       if (poolWorktreeId && poolLifecycle) {
         await poolLifecycle.setReviewOwner(poolWorktreeId, reviewId);
+        poolLifecycle.releaseIfUnused(poolWorktreeId);
       }
 
       // Register repo path if not already known
@@ -901,6 +902,7 @@ async function setupPRReview({ db, owner, repo, prNumber, githubToken, bindingRe
   // Persist review→worktree mapping in DB for pool usage tracking
   if (poolWorktreeId) {
     await poolLifecycle.setReviewOwner(poolWorktreeId, reviewId);
+    poolLifecycle.releaseIfUnused(poolWorktreeId);
   }
 
   // Register the repository path for future sessions if it wasn't already known

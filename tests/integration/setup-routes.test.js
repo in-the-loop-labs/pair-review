@@ -118,12 +118,30 @@ describe('POST /api/setup/pr/:owner/:repo/:number', () => {
     expect(res.body.reviewUrl).toBe('/pr/owner/repo/42');
   });
 
+  it('shows a pool worktree another live process is using, without claiming it (#633)', async () => {
+    seedPRMetadata(db);
+    seedWorktree(db, { id: 'pool-abc' });
+    seedPoolEntry(db, { id: 'pool-abc', status: 'in_use' });
+    // This test process: alive, and not the pid the app's pool claims as
+    db.prepare('UPDATE worktree_pool SET holder_pid = ?, holder_claimed_at = ?').run(process.pid, new Date().toISOString());
+    const before = db.prepare('SELECT * FROM worktree_pool').all();
+
+    const app = createApp(db, undefined, { withPool: true });
+    server = await listenOnLoopback(app);
+    const res = await request(server).post('/api/setup/pr/owner/repo/42');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ existing: true, reviewUrl: '/pr/owner/repo/42' });
+    expect(db.prepare('SELECT * FROM worktree_pool').all()).toEqual(before);
+  });
+
   it('reclaims pool worktree when available but still associated with the same PR', async () => {
     seedPRMetadata(db);
     seedWorktree(db, { id: 'pool-abc' });
     seedPoolEntry(db, { id: 'pool-abc', status: 'available', prNumber: 42 });
 
-    const app = createApp(db, undefined, { withPool: true });
+    const poolLifecycle = new WorktreePoolLifecycle(db, {}, { pid: SELF_PID });
+    const app = createApp(db, undefined, { withPool: true, poolLifecycle });
     server = await listenOnLoopback(app);
     const res = await request(server).post('/api/setup/pr/owner/repo/42');
 
@@ -135,6 +153,9 @@ describe('POST /api/setup/pr/:owner/:repo/:number', () => {
     expect(poolEntry.status).toBe('in_use');
     expect(poolEntry.current_review_id).toBeTruthy();
     expect(poolEntry.holder_pid).toBe(SELF_PID);
+    // A grace timer is pending, so the row is freed if no tab connects
+    expect(poolLifecycle._usageTracker.isInUse('pool-abc')).toBe(true);
+    poolLifecycle._usageTracker.reset();
   });
 
   it('falls through to setup when a peer claims the row between the read and the reclaim', async () => {

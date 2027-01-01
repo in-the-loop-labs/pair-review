@@ -1,5 +1,5 @@
 // Copyright 2026 Tim Perkins (tjwp) | SPDX-License-Identifier: Apache-2.0
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { WorktreePoolRepository, WorktreeRepository } = require('../../src/database');
 const { createTestDatabase, closeTestDatabase } = require('../utils/schema');
@@ -8,6 +8,8 @@ const { createTestDatabase, closeTestDatabase } = require('../utils/schema');
 const SELF = 1001;
 /** Another live pair-review process sharing the database. */
 const PEER = 2002;
+/** claimByPR predicate for a database no other live process is using. */
+const noLivePeer = () => false;
 
 describe('WorktreePoolRepository', () => {
   let db;
@@ -186,7 +188,7 @@ describe('WorktreePoolRepository', () => {
       reserveSlot: (pid) => repo.reserveSlot('pool-new', 'owner/repo', 3, pid),
       finalizeReservation: (pid) => repo.finalizeReservation('pool-a', '/tmp/x', 1, pid),
       claimAvailable: (pid) => repo.claimAvailable('owner/repo', pid),
-      claimByPR: (pid) => repo.claimByPR(1, 'owner/repo', pid),
+      claimByPR: (pid) => repo.claimByPR(1, 'owner/repo', pid, noLivePeer),
       reclaimAvailableForPR: (pid) => repo.reclaimAvailableForPR('pool-a', 1, pid),
       markInUse: (pid) => repo.markInUse('pool-a', 1, pid, 'switching'),
       markAvailable: (pid) => repo.markAvailable('pool-a', pid),
@@ -844,7 +846,7 @@ describe('WorktreePoolRepository', () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       setRow('pool-a', { current_pr_number: 42, current_review_id: 3 });
 
-      const result = await repo.claimByPR(42, 'owner/repo', SELF);
+      const result = await repo.claimByPR(42, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeTruthy();
       expect(result.id).toBe('pool-a');
@@ -862,7 +864,7 @@ describe('WorktreePoolRepository', () => {
     it('returns null when no entry matches the PR', async () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
 
-      const result = await repo.claimByPR(999, 'owner/repo', SELF);
+      const result = await repo.claimByPR(999, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeNull();
     });
@@ -871,7 +873,7 @@ describe('WorktreePoolRepository', () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       putInUse('pool-a', 77);
 
-      const result = await repo.claimByPR(77, 'owner/repo', SELF);
+      const result = await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeTruthy();
       expect(result.id).toBe('pool-a');
@@ -881,11 +883,36 @@ describe('WorktreePoolRepository', () => {
       expect(row.holder_pid).toBe(SELF);
     });
 
-    it('takes a same-PR row from another process and reports that pid as previousHolderPid', async () => {
+    it('refuses an in_use row held by another live process, naming its pid, and writes nothing', async () => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
+      putInUse('pool-a', 77, { holder: PEER, reviewId: 8 });
+      const before = getPoolRow('pool-a');
+      const isHeldByLivePeer = vi.fn().mockReturnValue(true);
+
+      await expect(repo.claimByPR(77, 'owner/repo', SELF, isHeldByLivePeer))
+        .rejects.toThrow(`PR #77 is already open or being reviewed in another pair-review process (pid ${PEER}).`);
+
+      expect(isHeldByLivePeer).toHaveBeenCalledWith(expect.objectContaining({ holder_pid: PEER, holder_claimed_at: before.holder_claimed_at }));
+      expect(getPoolRow('pool-a')).toEqual(before);
+    });
+
+    it('takes an available row without asking who held it', async () => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
+      setRow('pool-a', { current_pr_number: 77 });
+
+      await expect(repo.claimByPR(77, 'owner/repo', SELF, () => true)).resolves.toMatchObject({ id: 'pool-a' });
+      expect(getPoolRow('pool-a').holder_pid).toBe(SELF);
+    });
+
+    it('throws TypeError when the predicate is not a function', async () => {
+      await expect(repo.claimByPR(77, 'owner/repo', SELF)).rejects.toThrow(TypeError);
+    });
+
+    it('takes a same-PR row a dead process left behind and reports that pid as previousHolderPid', async () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       putInUse('pool-a', 77, { holder: PEER, reviewId: 8 });
 
-      const result = await repo.claimByPR(77, 'owner/repo', SELF);
+      const result = await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer);
 
       expect(result.id).toBe('pool-a');
       expect(result.previousHolderPid).toBe(PEER);
@@ -900,20 +927,20 @@ describe('WorktreePoolRepository', () => {
       setRow('pool-a', { last_switched_at: '2000-01-01T00:00:00.000Z', holder_claimed_at: '2000-01-01T00:00:00.000Z' });
       const inUse = getPoolRow('pool-a');
 
-      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF)).claim)).resolves.toBe(true);
+      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer)).claim)).resolves.toBe(true);
       expect(getPoolRow('pool-a')).toEqual(inUse);
 
       await repo.markAvailable('pool-a', PEER);
       const available = getPoolRow('pool-a');
-      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF)).claim)).resolves.toBe(true);
+      await expect(repo.undoClaim('pool-a', (await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer)).claim)).resolves.toBe(true);
       expect(getPoolRow('pool-a')).toEqual(available);
     });
 
     it('undoClaim keeps a review ID set since the claim', async () => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       putInUse('pool-a', 77, { holder: PEER });
-      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF);
-      await repo.setCurrentReviewId('pool-a', 9); // the peer finished its setup meanwhile
+      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer);
+      await repo.setCurrentReviewId('pool-a', 9); // another setup of the PR finished meanwhile
 
       await expect(repo.undoClaim('pool-a', claim)).resolves.toBe(true);
 
@@ -928,7 +955,7 @@ describe('WorktreePoolRepository', () => {
     ])('undoClaim leaves the row alone once it belongs to %s', async (_label, change) => {
       await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/a' });
       putInUse('pool-a', 77, { holder: PEER });
-      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF);
+      const { claim } = await repo.claimByPR(77, 'owner/repo', SELF, noLivePeer);
       setRow('pool-a', change);
       const before = getPoolRow('pool-a');
 
@@ -941,7 +968,7 @@ describe('WorktreePoolRepository', () => {
       await repo.create({ id: 'pool-a', repository: 'Owner/Repo', path: '/tmp/a' });
       putInUse('pool-a', 10);
 
-      const result = await repo.claimByPR(10, 'owner/repo', SELF);
+      const result = await repo.claimByPR(10, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeTruthy();
       expect(result.id).toBe('pool-a');
@@ -953,7 +980,7 @@ describe('WorktreePoolRepository', () => {
       putSwitching('pool-a', { holder: PEER });
       const before = getPoolRow('pool-a');
 
-      const result = await repo.claimByPR(42, 'owner/repo', SELF);
+      const result = await repo.claimByPR(42, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeNull();
       expect(getPoolRow('pool-a')).toEqual(before);
@@ -964,7 +991,7 @@ describe('WorktreePoolRepository', () => {
       setRow('pool-a', { status: 'creating', current_pr_number: 42, holder_pid: PEER });
       const before = getPoolRow('pool-a');
 
-      const result = await repo.claimByPR(42, 'owner/repo', SELF);
+      const result = await repo.claimByPR(42, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeNull();
       expect(getPoolRow('pool-a')).toEqual(before);
@@ -979,7 +1006,7 @@ describe('WorktreePoolRepository', () => {
       await repo.create({ id: 'pool-b', repository: 'owner/repo', path: '/tmp/b' });
       setRow('pool-b', { current_pr_number: 55 });
 
-      const result = await repo.claimByPR(55, 'owner/repo', SELF);
+      const result = await repo.claimByPR(55, 'owner/repo', SELF, noLivePeer);
 
       expect(result).toBeTruthy();
       expect(result.id).toBe('pool-b');
@@ -1270,7 +1297,7 @@ describe('WorktreePoolRepository', () => {
 
       // Lookups by PR, such as the file routes, read this same folder
       expect((await worktreeRepo.findByPR(2, 'owner/repo')).id).toBe('pool-c');
-      expect((await repo.claimByPR(2, 'owner/repo', SELF)).id).toBe('pool-c');
+      expect((await repo.claimByPR(2, 'owner/repo', SELF, noLivePeer)).id).toBe('pool-c');
       expect((await worktreeRepo.findById('pool-b')).path).toBe('/tmp/pool-b');
     });
 

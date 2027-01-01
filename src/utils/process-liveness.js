@@ -8,8 +8,8 @@
  * shared resource (e.g. a worktree_pool row) is still running. Every
  * uncertain answer errs toward "alive": wrongly treating a live holder as
  * dead lets this process reclaim a worktree another process is using, which
- * is far worse than leaving a dead holder's worktree parked until the next
- * startup.
+ * is far worse than leaving a dead holder's worktree parked, or refusing to
+ * review its PR, until a later check finds the holder gone.
  */
 
 const os = require('os');

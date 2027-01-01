@@ -150,7 +150,7 @@ describe('WorktreePoolLifecycle', () => {
         expect.objectContaining({ head_sha: 'abc123', head_branch: 'feature-branch' }),
         expect.objectContaining({ owner: 'test', repo: 'repo', number: 123 })
       );
-      expect(deps.poolRepo.claimByPR).toHaveBeenCalledWith(123, 'test/repo', SELF_PID);
+      expect(deps.poolRepo.claimByPR).toHaveBeenCalledWith(123, 'test/repo', SELF_PID, expect.any(Function));
       expect(deps.poolRepo.markInUse).toHaveBeenCalledWith('pair-review--abc', 123, SELF_PID, 'in_use');
     });
 
@@ -358,7 +358,7 @@ describe('WorktreePoolLifecycle', () => {
       expect(deps._mockUsageTracker.cancelGrace).not.toHaveBeenCalled();
     });
 
-    it('logs at info when claimByPR took the row from another process (same PR)', async () => {
+    it('logs at info when claimByPR took a row another process left behind (same PR)', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
       try {
         deps.poolRepo.claimByPR.mockResolvedValue({ ...claimed, previousHolderPid: 777 });
@@ -366,10 +366,24 @@ describe('WorktreePoolLifecycle', () => {
 
         await lifecycle.acquireForPR(prInfo, prData, '/tmp/source', options);
 
-        expect(info).toHaveBeenCalledWith('Taking over pool worktree pair-review--abc from pid 777 (same PR)');
+        expect(info).toHaveBeenCalledWith('Taking over pool worktree pair-review--abc, left behind by pid 777 (same PR)');
       } finally {
         info.mockRestore();
       }
+    });
+
+    it('stops at a claimByPR refusal: no grace change, no git, no other slot', async () => {
+      deps.poolRepo.claimByPR.mockRejectedValue(new Error('PR #123 is taken'));
+
+      await expect(lifecycle.acquireForPR(prInfo, prData, '/tmp/source', options)).rejects.toThrow('PR #123 is taken');
+
+      expect(deps._mockUsageTracker.cancelGrace).not.toHaveBeenCalled();
+      expect(deps.simpleGit).not.toHaveBeenCalled();
+      expect(deps.GitWorktreeManager).not.toHaveBeenCalled();
+      expect(deps.poolRepo.claimAvailable).not.toHaveBeenCalled();
+      expect(deps.poolRepo.reserveSlot).not.toHaveBeenCalled();
+      expect(deps.poolRepo.undoClaim).not.toHaveBeenCalled();
+      expect(deps.poolRepo.markAvailable).not.toHaveBeenCalled();
     });
 
     it('does not log a takeover when the row had no other holder', async () => {
