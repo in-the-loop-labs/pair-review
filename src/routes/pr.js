@@ -19,7 +19,7 @@ const { GitWorktreeManager } = require('../git/worktree');
 const { GitHubClient } = require('../github/client');
 const { PRArgumentParser } = require('../github/parser');
 const { getGeneratedFilePatterns } = require('../git/gitattributes');
-const { getShaAbbrevLength, DEFAULT_SHA_ABBREV_LENGTH } = require('../git/sha-abbrev');
+const { getShaAbbrevLength } = require('../git/sha-abbrev');
 const { normalizeRepository } = require('../utils/paths');
 const { mergeInstructions } = require('../utils/instructions');
 const Analyzer = require('../ai/analyzer');
@@ -386,6 +386,10 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
       console.warn('Error parsing PR data JSON:', error);
     }
 
+    // Not the path in pr_data: reopening a PR can give it another folder without
+    // updating that one.
+    const worktreePath = await new GitWorktreeManager(db).getWorktreePath({ owner, repo, number: prNumber });
+
     // Parse owner and repo from repository field
     const [repoOwner, repoName] = repository.split('/');
 
@@ -429,9 +433,7 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
     }
 
     // Compute SHA abbreviation length from the worktree's git config
-    const shaAbbrevLength = extendedData.worktree_path
-      ? getShaAbbrevLength(extendedData.worktree_path)
-      : DEFAULT_SHA_ABBREV_LENGTH;
+    const shaAbbrevLength = getShaAbbrevLength(worktreePath);
 
     // Detect PR stack via GitHub GraphQL chain-walking
     let stackData = null;
@@ -488,8 +490,8 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
         additions: extendedData.additions || 0,
         deletions: extendedData.deletions || 0,
         diff_content: extendedData.diff || '',
-        worktree_path: extendedData.worktree_path || null,
-        worktree_name: getWorktreeDisplayName(extendedData.worktree_path, req.app.get('config') || {}, repository),
+        worktree_path: worktreePath,
+        worktree_name: getWorktreeDisplayName(worktreePath, req.app.get('config') || {}, repository),
         html_url: extendedData.html_url || `https://github.com/${repoOwner}/${repoName}/pull/${prMetadata.pr_number}`,
         pendingDraft: pendingDraft ? {
           id: pendingDraft.id,
@@ -532,7 +534,7 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
           config,
           reviewId: review.id,
           diffText: extendedData.diff,
-          worktreePath: extendedData.worktree_path,
+          worktreePath,
           reviewContext,
           trigger: 'auto'
         }),
@@ -541,7 +543,7 @@ router.get('/api/pr/:owner/:repo/:number', async (req, res) => {
           config,
           reviewId: review.id,
           diffText: extendedData.diff,
-          worktreePath: extendedData.worktree_path,
+          worktreePath,
           reviewContext,
           trigger: 'auto'
         })
@@ -819,7 +821,7 @@ router.post('/api/pr/:owner/:repo/:number/refresh', async (req, res) => {
  *                                                       (idempotent no-op)
  *   - 200 `{ started: false, reason: 'no-diff' }`   — diff is empty
  *   - 400 `{ error: 'Invalid jobKey' }`             — unknown jobKey
- *   - 404 `{ error: '...' }`                        — PR not found
+ *   - 404 `{ error: '...' }`                        — PR or its worktree not found
  *   - 409 `{ error: '... disabled' }`               — feature disabled in config
  */
 const MANUAL_START_JOB_KEYS = new Set(['summary', 'tour']);
@@ -872,16 +874,23 @@ router.post('/api/pr/:owner/:repo/:number/jobs/:jobKey/start', async (req, res) 
     }
 
     const diffText = extendedData.diff || '';
-    const worktreePath = extendedData.worktree_path || null;
 
     // Unlike local mode, a PR's diff is always persisted in `pr_data` at PR-load
     // time — there is no in-memory cache or working-tree regeneration to fall
     // back on. So an empty diff here genuinely means `pr_data` has no diff, and
     // this `no-diff` cannot be a false negative (no parity fix needed; see the
     // local manual-start handler in local.js for the self-healing variant).
-    if (!diffText || !worktreePath) {
+    if (!diffText) {
       return res.json({ started: false, reason: 'no-diff' });
     }
+
+    // A tab left open can outlive its worktree: the user deletes it, or the pool
+    // gives the folder to another PR.
+    const worktree = await new WorktreeRepository(db).findByPR(prNumber, repository);
+    if (!worktree) {
+      return res.status(404).json({ error: 'Worktree not found for this PR. Please reload the PR.' });
+    }
+    const worktreePath = worktree.path;
 
     // Idempotency: if a job is already in flight for this review/job-type,
     // don't double-start. The frontend already has the in-flight event stream.
