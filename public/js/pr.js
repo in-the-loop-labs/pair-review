@@ -1995,7 +1995,8 @@ class PRManager {
       }
       if (!resp.ok) {
         console.warn(`[StartJob] ${jobKey} start POST failed: ${resp.status}`);
-        window.toast?.showError?.(`Failed to start ${featureLabel} generation (HTTP ${resp.status}).`);
+        const { error } = await resp.json().catch(() => ({}));
+        window.toast?.showError?.(error || `Failed to start ${featureLabel} generation (HTTP ${resp.status}).`);
         return;
       }
       // Optimistic UI: there is no `review:background_job_started` broadcast,

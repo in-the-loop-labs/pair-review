@@ -31,7 +31,7 @@ import { listenOnLoopback, closeServer } from '../../utils/loopback-server';
 const tourGenerator = require('../../../src/ai/tour-generator');
 const summaryGenerator = require('../../../src/ai/summary-generator');
 const stackWalkerModule = require('../../../src/github/stack-walker');
-const { ReviewRepository } = require('../../../src/database');
+const { ReviewRepository, WorktreeRepository } = require('../../../src/database');
 const { localReviewDiffs } = require('../../../src/routes/shared');
 const localReviewModule = require('../../../src/local-review');
 const { run } = require('../../../src/database');
@@ -219,6 +219,9 @@ describe('kickOffTourJob trigger sites', () => {
         INSERT INTO pr_metadata (pr_number, repository, title, description, author, base_branch, head_branch, pr_data)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `, [1, 'owner/repo', 'My PR', 'A description', 'alice', 'main', 'feature', prData]);
+      await new WorktreeRepository(db).getOrCreate({
+        prNumber: 1, repository: 'owner/repo', branch: 'feature', path: '/tmp/worktree/pr-1'
+      });
 
       // Ensure no GitHub token so the pendingDraft branch is skipped
       app.set('config', { tours: { enabled: true }, port: 7247 });
