@@ -2862,7 +2862,8 @@ const NEXT_DETACHED_PR_NUMBER = '(SELECT MIN(0, MIN(pr_number)) - 1 FROM worktre
  * other. When two pool folders are created for one PR at once, the first one's
  * record is detached too, but stale cleanup skips it, as it does every pool folder.
  * A pool folder's record is also detached while the folder switches PRs, and after
- * a switch that failed (see WorktreePoolRepository.claimAvailable).
+ * a switch that failed. If the old PR has another pool folder, that folder's record
+ * gets the PR (see WorktreePoolRepository.claimAvailable).
  */
 class WorktreeRepository {
   /**
@@ -3470,6 +3471,18 @@ class WorktreePoolRepository {
   }
 
   /**
+   * Check if a folder belongs to the pool. Ignores case, because on a
+   * case-insensitive disk two spellings of a path are one folder. A slot still
+   * being created has no folder path yet, so it never matches.
+   * @param {string} worktreePath - Absolute path to the folder
+   * @returns {Promise<boolean>}
+   */
+  async isPoolPath(worktreePath) {
+    const row = await queryOne(this.db, `SELECT id FROM worktree_pool WHERE path = ? COLLATE NOCASE`, [worktreePath]);
+    return !!row;
+  }
+
+  /**
    * Get a pool entry by worktree ID, returning the full row including status.
    * @param {string} id - Pool worktree ID
    * @returns {Promise<Object|undefined>} Pool entry or undefined if not found
@@ -3655,6 +3668,11 @@ class WorktreePoolRepository {
    * changes the folder's files in between, and if the old PR is opened again
    * then, lookups by PR would hand it this folder.
    *
+   * The old PR can have a second pool folder, if two were created for it at once.
+   * That folder's record is detached, so it gets the PR here. Otherwise no record
+   * would have the PR: claimByPR would still find the second folder, but lookups
+   * by PR would not.
+   *
    * A switch that fails does not give the folder back to the old PR, because its
    * files may have changed already. The folder is then available with no PR, and
    * any PR, the old one included, can take it with a normal switch.
@@ -3682,6 +3700,20 @@ class WorktreePoolRepository {
         this.db.prepare(
           `UPDATE worktrees SET pr_number = ${NEXT_DETACHED_PR_NUMBER} WHERE id = ?`
         ).run(entry.id);
+        if (entry.current_pr_number != null) {
+          this.db.prepare(`
+            UPDATE worktrees SET pr_number = @prNumber
+            WHERE id = (
+              SELECT id FROM worktree_pool
+              WHERE current_pr_number = @prNumber AND repository = @repository COLLATE NOCASE
+                AND status IN ('in_use', 'available')
+              ORDER BY status = 'in_use' DESC
+              LIMIT 1
+            ) AND NOT EXISTS (
+              SELECT 1 FROM worktrees WHERE pr_number = @prNumber AND repository = @repository COLLATE NOCASE
+            )
+          `).run({ prNumber: entry.current_pr_number, repository });
+        }
       }
       return entry || null;
     });

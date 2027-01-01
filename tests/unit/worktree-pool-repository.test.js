@@ -617,6 +617,18 @@ describe('WorktreePoolRepository', () => {
     });
   });
 
+  // ── isPoolPath ──────────────────────────────────────────────────────────
+  describe('isPoolPath', () => {
+    it('finds the folder of a pool entry, whatever its case', async () => {
+      await repo.create({ id: 'pool-a', repository: 'owner/repo', path: '/tmp/owner-repo-1' });
+
+      expect(await repo.isPoolPath('/tmp/owner-repo-1')).toBe(true);
+      expect(await repo.isPoolPath('/tmp/Owner-Repo-1')).toBe(true);
+      expect(await repo.isPoolPath('/tmp/owner-repo-10')).toBe(false);
+      expect(await repo.isPoolPath('/tmp')).toBe(false);
+    });
+  });
+
   // ── getPoolEntry ────────────────────────────────────────────────────────
   describe('getPoolEntry', () => {
     it('returns the full pool entry row', async () => {
@@ -1034,6 +1046,51 @@ describe('WorktreePoolRepository', () => {
       await repo.abandonSwitch('pool-a', SELF);
       expect(getPoolRow('pool-a').current_pr_number).toBeNull();
       expect((await repo.claimAvailable('owner/repo', SELF)).id).toBe('pool-a');
+    });
+
+    describe('the old PR has another pool folder', () => {
+      /** pool-a has the PR's record and is next in line; the others have detached records. */
+      async function seedFolders(...others) {
+        for (const [i, id] of ['pool-a', ...others].entries()) {
+          seedWorktree(id, { prNumber: i === 0 ? 7 : -i });
+          await repo.create({ id, repository: 'owner/repo', path: `/tmp/${id}` });
+          setRow(id, { current_pr_number: 7, last_switched_at: `2026-01-0${i + 1}T00:00:00Z` });
+        }
+      }
+      const prNumberOf = id => db.prepare('SELECT pr_number FROM worktrees WHERE id = ?').get(id).pr_number;
+
+      it('gives the PR to its record, whatever the case of the repository', async () => {
+        await seedFolders('pool-b');
+        expect((await repo.claimAvailable('Owner/Repo', SELF)).id).toBe('pool-a');
+        expect(prNumberOf('pool-a')).toBeLessThan(0);
+        expect(prNumberOf('pool-b')).toBe(7);
+      });
+
+      it('prefers a folder in use to a free one', async () => {
+        await seedFolders('pool-b', 'pool-c');
+        putInUse('pool-c', 7, { holder: PEER });
+        await repo.claimAvailable('owner/repo', SELF);
+        expect(prNumberOf('pool-b')).toBeLessThan(0);
+        expect(prNumberOf('pool-c')).toBe(7);
+      });
+
+      it('leaves the PR with the record that has it', async () => {
+        await seedFolders('pool-b');
+        db.prepare('UPDATE worktrees SET pr_number = -9 WHERE id = ?').run('pool-a');
+        seedWorktree('temporary', { prNumber: 7 });
+        await repo.claimAvailable('owner/repo', SELF);
+        expect(prNumberOf('temporary')).toBe(7);
+        expect(prNumberOf('pool-b')).toBeLessThan(0);
+      });
+
+      it('skips a folder of another repository or another PR', async () => {
+        await seedFolders('pool-b', 'pool-c');
+        setRow('pool-b', { repository: 'owner/other' });
+        setRow('pool-c', { current_pr_number: 8 });
+        await repo.claimAvailable('owner/repo', SELF);
+        expect(prNumberOf('pool-b')).toBeLessThan(0);
+        expect(prNumberOf('pool-c')).toBeLessThan(0);
+      });
     });
 
     it('prefers NULL last_switched_at (never used) over oldest', async () => {

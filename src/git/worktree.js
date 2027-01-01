@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const os = require('os');
 const { getConfigDir, DEFAULT_CHECKOUT_TIMEOUT_MS } = require('../config');
-const { WorktreeRepository, generateWorktreeId } = require('../database');
+const { WorktreeRepository, WorktreePoolRepository, generateWorktreeId } = require('../database');
 const { getGeneratedFilePatterns } = require('./gitattributes');
 const { normalizeRepository } = require('../utils/paths');
 const { buildChangedFileEntries } = require('../utils/diff-file-list');
@@ -42,6 +42,7 @@ class GitWorktreeManager {
     this.nameTemplate = options.nameTemplate || '{id}';
     this.db = db;
     this.worktreeRepo = db ? new WorktreeRepository(db) : null;
+    this.poolRepo = db ? new WorktreePoolRepository(db) : null;
   }
 
   /**
@@ -640,7 +641,9 @@ class GitWorktreeManager {
   }
 
   /**
-   * Create a git worktree for a PR and checkout to the PR head commit
+   * Create a git worktree for a PR and checkout to the PR head commit.
+   * If the PR has no record, it gets no folder that is already a pool worktree, even
+   * one named after this PR: another PR's review may have it.
    * @param {Object} prInfo - PR information { owner, repo, number }
    * @param {Object} prData - PR data from GitHub API
    * @param {string} repositoryPath - Local repository path (main git root)
@@ -714,7 +717,7 @@ class GitWorktreeManager {
       // Legacy worktrees used naming format: owner-repo-number
       const legacyDirName = `${prInfo.owner}-${prInfo.repo}-${prInfo.number}`;
       const legacyPath = path.join(this.worktreeBaseDir, legacyDirName);
-      const legacyExists = await this.pathExists(legacyPath);
+      const legacyExists = !await this.poolRepo?.isPoolPath(legacyPath) && await this.pathExists(legacyPath);
 
       if (legacyExists && await this.isValidGitWorktree(legacyPath)) {
         console.log(`Found legacy worktree for PR #${prInfo.number} at ${legacyPath}, adopting it`);
@@ -755,6 +758,10 @@ class GitWorktreeManager {
         owner: prInfo.owner
       });
       worktreePath = path.join(this.worktreeBaseDir, worktreeDirName);
+      // A template without {id} gives the same path each time the PR is opened
+      if (await this.poolRepo?.isPoolPath(worktreePath)) {
+        worktreePath += `-${explicitId || worktreeId}`;
+      }
     }
 
     try {

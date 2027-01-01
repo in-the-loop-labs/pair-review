@@ -45,6 +45,7 @@ describe('opening a PR again while its pool worktree is switched to another PR',
   let db;
   let servers;
   let gates;
+  let setups;
 
   beforeAll(() => {
     origin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reopened-pr-origin-')));
@@ -84,13 +85,14 @@ describe('opening a PR again while its pool worktree is switched to another PR',
     }
     servers = [];
     gates = [];
+    setups = [];
     activeSetups.clear();
   });
 
   afterEach(async () => {
     // Let held setups finish, so nothing writes to the database after it closes
     for (const g of gates) g.release();
-    await Promise.all([...activeSetups.values()].map(s => s.promise));
+    await Promise.all(setups);
     for (const s of servers) {
       s.lifecycle._usageTracker.reset();
       await closeServer(s.http);
@@ -100,7 +102,7 @@ describe('opening a PR again while its pool worktree is switched to another PR',
   });
 
   /** One pair-review server process: its own pid and pool lifecycle, on the shared database. */
-  async function startServer(pid, poolSize) {
+  async function startServer(pid, poolSize, nameTemplate) {
     const fetchGates = new Map();
     const failures = { resetScript: null };
     class TestManager extends GitWorktreeManager {
@@ -119,6 +121,7 @@ describe('opening a PR again while its pool worktree is switched to another PR',
       repos: {
         [REPOSITORY]: {
           path: clone, worktree_directory: path.join(tmp, 'worktrees'), pool_size: poolSize, reset_script: 'reset',
+          worktree_name_template: nameTemplate,
         },
       },
     };
@@ -150,6 +153,7 @@ describe('opening a PR again while its pool worktree is switched to another PR',
     expect(res.status).toBe(200);
     if (res.body.existing) return async () => ({ status: 'complete' });
     const running = activeSetups.get(`pr:owner/repo/${number}`)?.promise;
+    setups.push(running);
     return async () => {
       await running;
       return (await request(server.http).get(`/api/setup/${res.body.setupId}/status`)).body;
@@ -288,5 +292,108 @@ describe('opening a PR again while its pool worktree is switched to another PR',
     expect(poolRows()).toEqual([expect.objectContaining({ id: old.id, status: 'in_use', current_pr_number: next })]);
     expect(recordOf(next).path).toBe(old.path);
     expectOwnFiles(next);
+  });
+
+  describe('the PR has two pool folders', () => {
+    /**
+     * Two processes open PR 102 at once and each creates a folder for it. The one
+     * that finishes last has the PR's record. Its review then ends, and the other
+     * review stays open.
+     */
+    async function openedTwice() {
+      const ended = await startServer(PID, 2);
+      const stillOpen = await startServer(OTHER_PID, 2);
+      const finishes = [];
+      for (const server of [stillOpen, ended]) {
+        const fetching = server.holdFetch(102);
+        const finish = await open(server, 102);
+        await fetching.reached;
+        // The test process has one map of running setups; two processes have one each
+        activeSetups.clear();
+        finishes.push(async () => {
+          fetching.release();
+          expect(await finish()).toMatchObject({ status: 'complete' });
+        });
+      }
+      for (const finish of finishes) await finish();
+
+      const old = poolRows().find(r => r.holder_pid === PID);
+      const other = poolRows().find(r => r.holder_pid === OTHER_PID);
+      expect([old.current_pr_number, other.current_pr_number]).toEqual([102, 102]);
+      expect(recordOf(102).id).toBe(old.id);
+      expect(await ended.lifecycle.releaseAfterHeadless(old.id)).toBe(true);
+      return { ended, stillOpen, old, other };
+    }
+
+    /** The open review finds its folder, and opening the PR again gives that folder too. */
+    async function expectOtherFolder(server, other) {
+      const found = await new GitWorktreeManager(db).getWorktreePath({ owner: 'owner', repo: 'repo', number: 102 });
+      expect(found).toBe(other.path);
+      await openAndFinish(server, 102);
+      expect(recordOf(102)).toMatchObject({ id: other.id, path: other.path });
+      expect(poolRows().find(r => r.id === other.id)).toMatchObject({ status: 'in_use', current_pr_number: 102 });
+      expectOwnFiles(102);
+    }
+
+    it('one is switched to another PR: the PR opens in the other, during the switch and after it', async () => {
+      const { ended, stillOpen, old, other } = await openedTwice();
+      const fetching = ended.holdFetch(101);
+      const finish = await open(ended, 101);
+      await fetching.reached;
+      expect(poolRows().find(r => r.id === old.id).status).toBe('switching');
+      await expectOtherFolder(stillOpen, other);
+
+      fetching.release();
+      expect(await finish()).toMatchObject({ status: 'complete' });
+      expect(recordOf(101).id).toBe(old.id);
+      expectOwnFiles(101);
+      await expectOtherFolder(stillOpen, other);
+    });
+
+    it('one is switched to another PR and that fails: the PR opens in the other', async () => {
+      const { ended, stillOpen, old, other } = await openedTwice();
+      ended.failures.resetScript = new Error('reset script failed');
+      expect(await (await open(ended, 101))()).toMatchObject({ status: 'error' });
+      expect(poolRows().find(r => r.id === old.id)).toMatchObject({ status: 'available', current_pr_number: null });
+      await expectOtherFolder(stillOpen, other);
+    });
+  });
+
+  describe.each(['a name template without {id}', 'an old owner-repo-number folder'])('a pool folder named after the PR: %s', (kind) => {
+    /** Two processes, and a free pool folder that is named after PR 102 and was last used for it. */
+    async function namedAfter102() {
+      const template = kind.startsWith('a name template') ? '{repo}-{pr_number}' : undefined;
+      const name = template ? 'repo-102' : 'owner-repo-102';
+      if (!template) git(clone, 'worktree', 'add', '-q', '--detach', path.join(tmp, 'worktrees', name), 'origin/main');
+      const first = await startServer(PID, 1, template);
+      const second = await startServer(OTHER_PID, 1, template);
+      await reviewedEarlier(first, 102);
+      expect(path.basename(poolRowOf(102).path)).toBe(name);
+      return { first, second };
+    }
+
+    it('the PR opened during the switch gets another folder', async () => {
+      const { first, second } = await namedAfter102();
+      const switching = await switchTo101(first);
+
+      await openAndFinish(second, 102);
+      expect(recordOf(102).path).not.toBe(switching.old.path);
+
+      await switching.finish();
+      expectOwnFiles(101);
+      expectOwnFiles(102);
+    });
+
+    it('the PR opened after the switch gets another folder', async () => {
+      const { first, second } = await namedAfter102();
+      const old = poolRowOf(102);
+      await openAndFinish(first, 101);
+      expect(poolRowOf(101).path).toBe(old.path);
+
+      await openAndFinish(second, 102);
+      expect(recordOf(102).path).not.toBe(old.path);
+      expectOwnFiles(101);
+      expectOwnFiles(102);
+    });
   });
 });
