@@ -2722,6 +2722,7 @@ describe('AI Suggestion Endpoints', () => {
       expect(response.status).toBe(200);
       expect(response.body.hasSuggestions).toBe(false);
       expect(response.body.analysisHasRun).toBe(false);
+      expect(response.body.analysisState).toBe('unknown');
     });
 
     it('should return true when suggestions exist', async () => {
@@ -2751,6 +2752,26 @@ describe('AI Suggestion Endpoints', () => {
       expect(response.status).toBe(200);
       expect(response.body.hasSuggestions).toBe(false);
       expect(response.body.analysisHasRun).toBe(true);
+    });
+
+    it.each([
+      ['completed', { level1: 'success', consolidation: 'failed' }, 'complete'],
+      ['completed', null, 'complete'],
+      ['completed', { level1: 'failed', level2: 'success' }, 'incomplete'],
+      ['completed', { consolidation: 'success', reviewers: 'failed' }, 'incomplete'],
+      ['failed', null, 'failed'],
+      ['cancelled', null, 'unknown'],
+      ['running', null, 'unknown']
+    ])('should return the state of a %s run with outcomes %j as %s', async (status, outcomes, analysisState) => {
+      await run(db, `
+        INSERT INTO analysis_runs (id, review_id, status, level_outcomes)
+        VALUES ('state-run', ?, ?, ?)
+      `, [prId, status, outcomes && JSON.stringify(outcomes)]);
+
+      for (const query of ['', '?runId=state-run']) {
+        const response = await request(server).get(`/api/reviews/${prId}/suggestions/check${query}`);
+        expect(response.body.analysisState).toBe(analysisState);
+      }
     });
 
     it('should calculate stats only from the latest ai_run_id', async () => {
@@ -6965,6 +6986,26 @@ describe('GET /api/reviews/:reviewId/suggestions/check (local mode)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.hasSuggestions).toBe(true);
+  });
+
+  it.each([
+    ['completed', { level1: 'success', consolidation: 'failed' }, 'complete'],
+    ['completed', null, 'complete'],
+    ['completed', { level1: 'failed', level2: 'success' }, 'incomplete'],
+    ['completed', { consolidation: 'success', reviewers: 'failed' }, 'incomplete'],
+    ['failed', null, 'failed'],
+    ['cancelled', null, 'unknown'],
+    ['running', null, 'unknown']
+  ])('should return the state of a %s run with outcomes %j as %s', async (status, outcomes, analysisState) => {
+    await run(db, `
+      INSERT INTO analysis_runs (id, review_id, status, level_outcomes)
+      VALUES ('state-run', ?, ?, ?)
+    `, [reviewId, status, outcomes && JSON.stringify(outcomes)]);
+
+    for (const query of ['', '?runId=state-run']) {
+      const response = await request(server).get(`/api/reviews/${reviewId}/suggestions/check${query}`);
+      expect(response.body.analysisState).toBe(analysisState);
+    }
   });
 
   it('should calculate stats only from the latest ai_run_id', async () => {

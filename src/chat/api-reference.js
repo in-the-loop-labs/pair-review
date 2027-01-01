@@ -201,7 +201,9 @@ curl -s 'http://localhost:{{PORT}}/api/reviews/{{REVIEW_ID}}/suggestions/check'
 
 Optional query param: \`runId\` (specific analysis run UUID).
 
-**Response:** \`{ "hasSuggestions": true, "analysisHasRun": true, "summary": "...", "stats": { "issues": 2, "suggestions": 3, "praise": 1 } }\`
+**Response:** \`{ "hasSuggestions": true, "analysisHasRun": true, "analysisState": "complete", "summary": "...", "stats": { "issues": 2, "suggestions": 3, "praise": 1 } }\`
+
+\`analysisState\` is \`"complete"\`, \`"incomplete"\` (a level or a council reviewer of the run failed, so no suggestions is not a clean review), \`"failed"\`, or \`"unknown"\` (no run, or it is still going or was canceled).
 
 ### Update AI suggestion status
 

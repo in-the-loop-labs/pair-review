@@ -597,9 +597,6 @@ async function launchStackSingleAnalysis(deps, db, config, {
 
     const currentStatus = activeAnalyses.get(analysisId);
     if (currentStatus && currentStatus.status !== 'cancelled') {
-      for (let lvl = 1; lvl <= completionInfo.completedLevel; lvl++) {
-        currentStatus.levels[lvl] = { status: 'completed', progress: `Level ${lvl} complete` };
-      }
       // Derive the terminal consolidation state from the authoritative result —
       // the run finishing does not mean the consolidation step succeeded
       currentStatus.levels[4] = finalizeConsolidationLevel(result, currentStatus.levels?.[4]);

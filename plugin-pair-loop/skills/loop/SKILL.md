@@ -113,6 +113,9 @@ pair-review --local --headless --json --council <handle> [--scope <range>] --ins
     [...], "count": N}` — exit code 0. **Zero suggestions is still
     success.** Record `run.id` (the runId) and `run.review_id` (the
     reviewId, used for write-back and the review URL).
+    `"incomplete": true` means that part of the analysis failed: triage the
+    suggestions it has, but an empty list is not a clean round, so run it
+    again.
   - failure: `{"ok": false, "error": {"message": ...}}`, exit code 1.
 
 ### Round instructions

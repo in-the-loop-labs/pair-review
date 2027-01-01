@@ -27,6 +27,7 @@ const { registerProcess, isAnalysisCancelled, CancellationError } = require('../
 const { AnalysisRunRepository, CommentRepository } = require('../database');
 const { withFileVersions } = require('../providers/comment-version');
 const { mergeInstructions } = require('../utils/instructions');
+const { isIncomplete } = require('../utils/level-outcomes');
 const { GitWorktreeManager } = require('../git/worktree');
 const { buildSparseCheckoutGuidance } = require('./prompts/sparse-checkout-guidance');
 const { generateDiffForExecutable } = require('../routes/executable-analysis');
@@ -1228,8 +1229,6 @@ Or simply ignore any changes to files matching these patterns in your analysis.
       });
 
       // Parse and validate the response
-      // A parse failure here still reports Level 1 success with zero suggestions;
-      // honest per-level parse-failure reporting is a known follow-up to issue #560.
       updateProgress('Processing AI results');
       const parsedSuggestions = this.parseResponse(response, 1);
       logger.success(`${lp}Parsed ${parsedSuggestions.length} valid Level 1 suggestions`);
@@ -1656,13 +1655,20 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
   }
 
   /**
-   * Parse Claude's response into structured suggestions
-   * @param {Object} response - Claude's response
+   * Parse the answer of an analysis level or a council reviewer into suggestions
+   * @param {Object} response - Provider response
    * @param {number} level - Analysis level
    * @param {Array} previousSuggestions - Previous suggestions to check for duplicates
+   * @returns {Array} Suggestions; empty when the answer has none
+   * @throws {Error} When the answer cannot be read, so that the level or
+   *   reviewer fails instead of reporting that it found nothing (issue #709)
    */
   parseResponse(response, level, previousSuggestions = []) {
-    return this.parseResponseWithMeta(response, level, previousSuggestions).suggestions;
+    const { suggestions, parseFailed } = this.parseResponseWithMeta(response, level, previousSuggestions);
+    if (parseFailed) {
+      throw new Error('The AI response could not be parsed');
+    }
+    return suggestions;
   }
 
   /**
@@ -1671,8 +1677,9 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
    * suggestions were found — nothing in the response carried any of our schema
    * keys (suggestions / fileLevelSuggestions / summary). That is distinct from
    * a legitimately empty `suggestions: []` or a summary-only zero-finding
-   * response — consolidation callers use the distinction to fall back instead
-   * of silently reporting success with zero suggestions (issue #560).
+   * response — consolidation callers use the distinction to fall back (issue
+   * #560), and parseResponse to throw, instead of silently reporting success
+   * with zero suggestions.
    *
    * @param {Object} response - Provider response
    * @param {number|string} level - Analysis level (for logging)
@@ -2216,8 +2223,6 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
       });
 
       // Parse and validate the response
-      // A parse failure here still reports Level 2 success with zero suggestions;
-      // honest per-level parse-failure reporting is a known follow-up to issue #560.
       updateProgress('Processing AI results');
       let suggestions = this.parseResponse(response, 2);
       logger.success(`${lp}Parsed ${suggestions.length} valid Level 2 suggestions`);
@@ -2332,8 +2337,6 @@ If you are unsure, use "NEW" - it is correct for the vast majority of suggestion
       });
 
       // Parse and validate the response
-      // A parse failure here still reports Level 3 success with zero suggestions;
-      // honest per-level parse-failure reporting is a known follow-up to issue #560.
       updateProgress('Processing codebase context results');
       let suggestions = this.parseResponse(response, 3);
       logger.success(`${lp}Parsed ${suggestions.length} valid Level 3 suggestions`);
@@ -3451,6 +3454,11 @@ File-level suggestions should NOT have a line number. They apply to the entire f
       }
     }
 
+    // Recorded with the run's other outcomes when a reviewer, or one of its levels, failed
+    const reviewerFailed = successfulVoices.length < voices.length ||
+      successfulVoices.some(v => isIncomplete(v.result.levelOutcomes));
+    const reviewersOutcome = reviewerFailed ? { reviewers: 'failed' } : {};
+
     if (successfulVoices.length === 0) {
       try {
         await analysisRunRepo.update(parentRunId, { status: 'failed' });
@@ -3470,7 +3478,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
 
       // Preserve the surviving reviewer's own outcomes (e.g. a failed intra-run
       // consolidation) — only cross-voice consolidation was skipped here
-      const singleLevelOutcomes = singleResult.levelOutcomes || { consolidation: 'skipped' };
+      const singleLevelOutcomes = { ...(singleResult.levelOutcomes || { consolidation: 'skipped' }), ...reviewersOutcome };
 
       const finalSuggestions = this.validateAndFinalizeSuggestions(
         singleResult.suggestions, fileLineCountMap, validFiles
@@ -3563,7 +3571,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
           summary,
           totalSuggestions: finalSuggestions.length,
           filesAnalyzed: validFiles.length,
-          levelOutcomes: { consolidation: 'success' }
+          levelOutcomes: { consolidation: 'success', ...reviewersOutcome }
         });
       } catch (err) {
         logger.warn(`[ReviewerCouncil] Failed to update parent run: ${err.message}`);
@@ -3586,7 +3594,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         runId: parentRunId,
         suggestions: finalSuggestions,
         summary,
-        levelOutcomes: { consolidation: 'success' }
+        levelOutcomes: { consolidation: 'success', ...reviewersOutcome }
       };
     } catch (error) {
       // Cancellation is not a consolidation failure — propagate so the run is
@@ -3620,7 +3628,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
           summary: fallbackSummary,
           totalSuggestions: fallbackSuggestions.length,
           filesAnalyzed: validFiles.length,
-          levelOutcomes: { consolidation: 'failed' }
+          levelOutcomes: { consolidation: 'failed', ...reviewersOutcome }
         });
       } catch (err) {
         logger.warn(`[ReviewerCouncil] Failed to update parent run: ${err.message}`);
@@ -3631,7 +3639,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         suggestions: fallbackSuggestions,
         summary: fallbackSummary,
         orchestrationFailed: true,
-        levelOutcomes: { consolidation: 'failed' }
+        levelOutcomes: { consolidation: 'failed', ...reviewersOutcome }
       };
     }
   }
@@ -3795,6 +3803,9 @@ File-level suggestions should NOT have a line number. They apply to the entire f
       throw new Error('All council voices failed');
     }
 
+    // Recorded with the run's other outcomes when a reviewer failed
+    const reviewersOutcome = voiceSuccessCount < voiceTasks.length ? { reviewers: 'failed' } : {};
+
     // Pick the best available voice summary for bypass paths.
     // When consolidation/orchestration is skipped, we use the first real voice summary
     // rather than a generic placeholder, so AI-generated summaries aren't lost.
@@ -3826,7 +3837,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         runId,
         suggestions: finalSuggestions,
         summary: bestVoiceSummary || `Council analysis complete: ${finalSuggestions.length} suggestions from single reviewer`,
-        levelOutcomes: { consolidation: 'skipped' }
+        levelOutcomes: { consolidation: 'skipped', ...reviewersOutcome }
       };
     }
 
@@ -3958,7 +3969,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         suggestions: finalSuggestions,
         summary: orchestrationResult.summary,
         ...(consolidationOutcome === 'failed' ? { orchestrationFailed: true } : {}),
-        levelOutcomes: { consolidation: consolidationOutcome }
+        levelOutcomes: { consolidation: consolidationOutcome, ...reviewersOutcome }
       };
     } catch (error) {
       // Cancellation is not a consolidation failure — propagate so the run is
@@ -3983,7 +3994,7 @@ File-level suggestions should NOT have a line number. They apply to the entire f
         suggestions: finalFallback,
         summary: `Council analysis complete (consolidation failed): ${finalFallback.length} suggestions`,
         orchestrationFailed: true,
-        levelOutcomes: { consolidation: 'failed' }
+        levelOutcomes: { consolidation: 'failed', ...reviewersOutcome }
       };
     }
   }
@@ -4035,8 +4046,6 @@ File-level suggestions should NOT have a line number. They apply to the entire f
       });
 
       // Parse response
-      // A parse failure here still reports the voice as completed with zero
-      // suggestions; honest per-voice reporting is a known follow-up to issue #560.
       const suggestions = this.parseResponse(response, level);
       logger.success(`[Council] ${displayLabel}: parsed ${suggestions.length} suggestions`);
 

@@ -441,20 +441,19 @@ function createExecutableProviderClass(id, config) {
         }
       }
 
-      // If result has raw text, try to extract JSON from it
+      // If result has raw text, try to extract JSON from it. Unrelated JSON is
+      // not an answer that found nothing (issue #709).
       if (result && result.raw) {
         const extracted = jsonExtractor.extractJSON(result.raw, 'mapping');
-        if (extracted.success && extracted.data) {
-          return {
-            suggestions: extracted.data.suggestions || [],
-            summary: extracted.data.summary || ''
-          };
+        const data = extracted.success && extracted.data;
+        if (data && (Array.isArray(data.suggestions) || typeof data.summary === 'string')) {
+          return { suggestions: data.suggestions || [], summary: data.summary || '' };
         }
       }
 
-      // Last resort: accept only if the result actually has a suggestions array
-      if (result && typeof result === 'object' && Array.isArray(result.suggestions)) {
-        return { suggestions: result.suggestions, summary: result.summary || '' };
+      // A summary alone is an answer without findings
+      if (result && typeof result.summary === 'string') {
+        return { suggestions: [], summary: result.summary };
       }
 
       throw new Error(`[${id}] Failed to map tool output to suggestion schema`);

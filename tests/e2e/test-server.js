@@ -656,10 +656,11 @@ async function startTestServer(port) {
       `).get(parseInt(reviewId));
       res.json({
         hasSuggestions: result?.count > 0,
-        analysisHasRun: analysisHasRun || result?.count > 0
+        analysisHasRun: analysisHasRun || result?.count > 0,
+        analysisState: analysisHasRun || result?.count > 0 ? 'complete' : 'unknown'
       });
     } catch (e) {
-      res.json({ hasSuggestions: false, analysisHasRun: false });
+      res.json({ hasSuggestions: false, analysisHasRun: false, analysisState: 'unknown' });
     }
   });
 

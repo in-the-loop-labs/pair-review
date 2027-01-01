@@ -1125,10 +1125,32 @@ describe('createExecutableProviderClass', () => {
       expect(result.summary).toBe('ok');
     });
 
-    it('rejects objects without a suggestions array in last-resort fallback', async () => {
+    it('rejects unrelated JSON in raw text instead of reporting no findings', async () => {
       mockConfigDefault('claude');
       actualMockGetProviderClass.mockReturnValue({ isExecutable: false });
-      // Return an object with no suggestions property — e.g., { raw: '...', parsed: false }
+      actualMockCreateProvider.mockReturnValue({
+        execute: vi.fn().mockResolvedValue({ raw: '{"error":"could not map"}', parsed: false })
+      });
+      actualMockExtractJSON.mockReturnValue({ success: true, data: { error: 'could not map' } });
+
+      const P = createExecutableProviderClass('t', { command: 't' });
+      await expect(new P().mapOutputToSchema('{}')).rejects.toThrow('Failed to map tool output');
+    });
+
+    it('accepts a summary alone as an answer without findings', async () => {
+      mockConfigDefault('claude');
+      actualMockGetProviderClass.mockReturnValue({ isExecutable: false });
+      actualMockCreateProvider.mockReturnValue({
+        execute: vi.fn().mockResolvedValue({ summary: 'Looks good' })
+      });
+
+      const P = createExecutableProviderClass('t', { command: 't' });
+      expect(await new P().mapOutputToSchema('{}')).toEqual({ suggestions: [], summary: 'Looks good' });
+    });
+
+    it('rejects an answer that could not be parsed', async () => {
+      mockConfigDefault('claude');
+      actualMockGetProviderClass.mockReturnValue({ isExecutable: false });
       actualMockCreateProvider.mockReturnValue({
         execute: vi.fn().mockResolvedValue({ raw: 'broken', parsed: false })
       });
@@ -1138,10 +1160,9 @@ describe('createExecutableProviderClass', () => {
       await expect(new P().mapOutputToSchema('{}')).rejects.toThrow('Failed to map tool output');
     });
 
-    it('accepts last-resort fallback when suggestions is an array', async () => {
+    it('ignores other fields next to a suggestions array', async () => {
       mockConfigDefault('claude');
       actualMockGetProviderClass.mockReturnValue({ isExecutable: false });
-      // Return an object that doesn't match earlier branches but does have suggestions array
       const mockResult = { suggestions: [{ title: 'Direct' }], summary: 'ok', extraField: true };
       actualMockCreateProvider.mockReturnValue({
         execute: vi.fn().mockResolvedValue(mockResult)

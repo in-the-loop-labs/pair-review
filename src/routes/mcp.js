@@ -26,6 +26,7 @@ const {
   finalizeConsolidationLevel
 } = require('./shared');
 const { safeParseJson } = require('../utils/safe-parse-json');
+const { isIncomplete } = require('../utils/level-outcomes');
 const { resolveLoadSkills, resolveHostBinding } = require('../config');
 const { GitHubClient } = require('../github/client');
 const { resolveSingleProviderModel } = require('../review-config');
@@ -52,11 +53,6 @@ async function handleAnalysisCompletion(analysisId, runId, result, savePersisten
   const currentStatus = activeAnalyses.get(analysisId);
   if (!currentStatus) return;
 
-  for (let i = 1; i <= completionInfo.completedLevel; i++) {
-    if (currentStatus.levels[i]?.status !== 'skipped') {
-      currentStatus.levels[i] = { status: 'completed', progress: `Level ${i} complete` };
-    }
-  }
   // Derive the terminal consolidation state from the authoritative result —
   // the run finishing does not mean the consolidation step succeeded
   currentStatus.levels[4] = finalizeConsolidationLevel(result, currentStatus.levels?.[4]);
@@ -329,6 +325,8 @@ function createMCPServer(db, options = {}) {
               // Enrich historical runs that predate the tier column (migration 22)
               tier: r.tier ?? (r.provider && r.model ? getTierForModel(r.provider, r.model) : null),
               status: r.status,
+              // A level or a council reviewer failed, so no suggestions is not a clean review
+              incomplete: isIncomplete(safeParseJson(r.level_outcomes)),
               summary: r.summary,
               head_sha: r.head_sha,
               total_suggestions: r.total_suggestions,

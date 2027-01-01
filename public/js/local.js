@@ -220,6 +220,7 @@ class LocalManager {
         const filterRunId = runId !== undefined ? runId : manager.selectedRunId;
 
         // First, check if analysis has been run and get summary data for the selected run
+        let analysisState = 'unknown';
         try {
           let checkUrl = `/api/reviews/${reviewId}/suggestions/check`;
           if (filterRunId) {
@@ -228,6 +229,7 @@ class LocalManager {
           const checkResponse = await fetch(checkUrl);
           if (checkResponse.ok) {
             const checkData = await checkResponse.json();
+            analysisState = checkData.analysisState;
 
             // Store summary data in the AI panel for the AI Summary modal
             if (window.aiPanel?.setSummaryData) {
@@ -236,14 +238,14 @@ class LocalManager {
                 stats: checkData.stats
               });
             }
-
-            // Set analysis state based on whether analysis has run (not just whether we have suggestions)
-            if (window.aiPanel?.setAnalysisState) {
-              window.aiPanel.setAnalysisState(checkData.analysisHasRun ? 'complete' : 'unknown');
-            }
           }
         } catch (checkError) {
           console.warn('Error checking analysis status:', checkError);
+        }
+
+        // The state of the run, which decides what the panel says without suggestions
+        if (window.aiPanel?.setAnalysisState) {
+          window.aiPanel.setAnalysisState(analysisState);
         }
 
         let url = `/api/reviews/${reviewId}/suggestions?levels=${filterLevel}`;

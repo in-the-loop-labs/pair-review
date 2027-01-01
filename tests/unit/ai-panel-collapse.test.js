@@ -294,6 +294,28 @@ describe('AIPanel collapsed state persistence', () => {
     });
   });
 
+  it.each([
+    ['complete', 'No issues found'],
+    ['incomplete', 'Part of the analysis failed'],
+    ['failed', 'Analysis failed'],
+    ['unknown', 'Ready for AI Review'],
+  ])('says what an analysis without findings means in state "%s"', (state, title) => {
+    const panel = createTestPanel({
+      renderFindings: AIPanel.prototype.renderFindings,
+      getFilteredItems: () => [],
+      renderHiddenSeverityNotice: () => '',
+      renderHiddenCommentsNotice: () => '',
+      _bindHiddenCommentsNotice: vi.fn(),
+      updateFindingsHeader: vi.fn(),
+      findingsList: { innerHTML: '' },
+    });
+
+    panel.setAnalysisState(state);
+
+    expect(panel.findingsList.innerHTML).toContain(`<div class="empty-state-title">${title}</div>`);
+    expect(panel.findingsList.innerHTML.includes('empty-state-icon--success')).toBe(state === 'complete');
+  });
+
   describe('clearAllFindings preserves user comments', () => {
     it('clears AI findings but preserves user comments', () => {
       const panel = createTestPanel({

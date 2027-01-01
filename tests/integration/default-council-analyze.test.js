@@ -73,6 +73,7 @@ const { run } = require('../../src/database');
 const analysisRoutes = require('../../src/routes/analyses');
 const prRoutes = require('../../src/routes/pr');
 const localRoutes = require('../../src/routes/local');
+const { activeAnalyses } = require('../../src/routes/shared');
 
 /** A valid level-centric advanced config (type: 'advanced'). */
 const advancedConfig = {
@@ -316,6 +317,39 @@ describe('Repo default-council parity in plain Analyze routes', () => {
       const launchedConfig = launchSpy.mock.calls[0][2];
       expect(launchedConfig).toEqual(stored[configType]);
       expect(response.body.councilConfig).toEqual(launchedConfig);
+    });
+  });
+
+  // ============ A FAILED LEVEL IN A RUN THAT COMPLETES ============
+  // The analyzer reports each level itself, so the route must not mark one as
+  // completed when the run ends (#709).
+  describe('a level that failed stays failed when the run completes', () => {
+    async function prUrl() {
+      await run(db, `INSERT INTO pr_metadata (pr_number, repository, title) VALUES (?, ?, ?)`,
+        [42, 'test-owner/test-repo', 'Test PR']);
+      return '/api/pr/test-owner/test-repo/42/analyses';
+    }
+
+    async function localUrl() {
+      const { lastID } = await run(db,
+        `INSERT INTO reviews (pr_number, repository, review_type, local_path, local_head_sha)
+         VALUES (NULL, 'local-repo', 'local', '/tmp/test-project', 'abc123')`);
+      return `/api/local/${lastID}/analyses`;
+    }
+
+    it.each([['PR', prUrl], ['Local', localUrl]])('%s mode', async (_mode, makeUrl) => {
+      analyzeSpy.mockImplementation(async (_reviewId, _path, _metadata, onProgress) => {
+        onProgress({ level: 1, status: 'failed', progress: 'Level 1 failed' });
+        onProgress({ level: 2, status: 'completed', progress: 'Level 2 complete' });
+        return { suggestions: [], summary: null, runId: 'mock-run' };
+      });
+
+      const { body } = await request(server).post(await makeUrl()).send({});
+
+      await vi.waitFor(() => expect(activeAnalyses.get(body.analysisId).status).toBe('completed'));
+      const { levels } = activeAnalyses.get(body.analysisId);
+      expect(levels[1].status).toBe('failed');
+      expect(levels[2].status).toBe('completed');
     });
   });
 

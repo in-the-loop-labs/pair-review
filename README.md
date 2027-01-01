@@ -373,6 +373,7 @@ consolidated suggestion layer the app shows by default):
 {
   "ok": true,                 // false on failure (see below)
   "mode": "local",            // "pr" or "local"
+  "incomplete": false,        // true when a level or a council reviewer failed (see below)
   "consolidation": "success", // "success", "failed", "skipped", or null (see below)
   "run": {
     "id": "…",                 // analysis run id
@@ -419,6 +420,12 @@ consolidated suggestion layer the app shows by default):
 }
 ```
 
+**`incomplete`** is `true` when an analysis level or a council reviewer failed,
+for example because its answer could not be read. The run still completes with
+what the others found and `ok` stays `true`, but an empty `suggestions` is then not
+a clean review. If all of them fail, the run fails (see **On failure**). The
+human-readable output prints a warning.
+
 **`consolidation`** reports the outcome of the final cross-level (and, for a
 council, cross-voice) consolidation step:
 
@@ -429,9 +436,10 @@ council, cross-voice) consolidation step:
 | `"skipped"` | There was nothing to merge — a council that resolved to a single voice or a single level, or an executable provider that returns its own final set. The suggestion set is the intended one; this is a healthy outcome, not a degraded one. |
 | `null` | The run recorded no consolidation stage. |
 
-Only `"failed"` indicates degraded output, so branch on that value rather than on
-`!= "success"` — a single-voice council legitimately reports `"skipped"`. The
-human-readable (non-`--json`) output prints a warning for `"failed"` only.
+Only `"failed"` indicates output that was not merged, so branch on that value
+rather than on `!= "success"` — a single-voice council legitimately reports
+`"skipped"`. The human-readable (non-`--json`) output prints a warning for
+`"failed"` only.
 
 ```bash
 # Treat a degraded run as a failure

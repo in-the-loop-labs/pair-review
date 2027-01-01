@@ -106,7 +106,7 @@ Verify that `runs[0].id` matches the `runId` returned from step 2 to ensure you 
 
 Check the `status` field in `runs[0]`:
 - `"running"`: Analysis is still in progress — keep polling
-- `"completed"`: Analysis finished — proceed to fetch results using the same `runId`
+- `"completed"`: Analysis finished — proceed to fetch results using the same `runId`. Note its `incomplete` field: `true` means that part of the analysis failed
 - `"failed"`: Analysis failed — report the failure to the user
 
 Keep polling until `status` is `completed` or `failed`. Report progress to the user between polls.
@@ -115,7 +115,7 @@ Keep polling until `status` is `completed` or `failed`. Report progress to the u
 
 - If `start_analysis` returns an error, report it to the user with the error message. Common causes: the PR has not been loaded in pair-review yet, the worktree is missing, or invalid parameters.
 - If polling shows `status: "failed"`, report the failure to the user. The `error` field in the run object contains the failure reason.
-- If `get_ai_suggestions` returns an empty list after a completed analysis, this means no issues were found -- report a clean result.
+- If `get_ai_suggestions` returns an empty list after a completed analysis, check the run's `incomplete` field. When it is `true`, part of the analysis failed: report that, not a clean result. Otherwise no issues were found -- report a clean result.
 
 ## 4. Fetch results
 
@@ -159,4 +159,4 @@ Present the curated suggestions to the user, organized by file. For each suggest
 
 Group suggestions by file for easy navigation. Highlight critical issues (bugs, security) prominently.
 
-If no suggestions were found, report that the analysis completed cleanly.
+If the run's `incomplete` field is `true`, say that part of the analysis failed and findings may be missing, whether or not there are suggestions. Otherwise, if no suggestions were found, report that the analysis completed cleanly.
