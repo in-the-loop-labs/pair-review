@@ -75,7 +75,9 @@ class WorktreePoolLifecycle {
    * grab the same slot -- even across independent instances.
    *
    * Decision tree:
-   * 1. Pool worktree already assigned to this PR -> claim atomically, refresh and return
+   * 1. Pool worktree already assigned to this PR -> claim atomically, refresh and return.
+   *    If another live process is using it -> throw, without touching the row or
+   *    the folder and without trying steps 2-4
    * 2. Available (LRU) pool worktree exists -> claim atomically, switch to this PR
    * 3. Pool not full -> create a new pool worktree
    * 4. All slots occupied -> create a standard non-pool worktree (slower fallback)
@@ -91,13 +93,20 @@ class WorktreePoolLifecycle {
     const { poolSize } = options;
 
     // 1. Already assigned to this PR? Atomically claim via DB transaction.
-    const existingPool = await this._poolRepo.claimByPR(prInfo.prNumber, repository, this._pid);
+    // Throws when another live process is using the worktree for this PR.
+    const bootTimeMs = this._getBootTimeMs();
+    const existingPool = await this._poolRepo.claimByPR(
+      prInfo.prNumber,
+      repository,
+      this._pid,
+      (row) => this._isHeldByLivePeer(row, bootTimeMs)
+    );
     if (existingPool) {
       // A grace timer armed for this row's previous use must not fire during
       // the refresh fetch and free the row under this claim.
       this._usageTracker.cancelGrace(existingPool.id);
       if (existingPool.previousHolderPid) {
-        logger.info(`Taking over pool worktree ${existingPool.id} from pid ${existingPool.previousHolderPid} (same PR)`);
+        logger.info(`Taking over pool worktree ${existingPool.id}, left behind by pid ${existingPool.previousHolderPid} (same PR)`);
       }
       const worktreeRecord = await this._worktreeRepo.findById(existingPool.id);
       if (worktreeRecord) {
@@ -110,9 +119,10 @@ class WorktreePoolLifecycle {
           try {
             return await this._refreshPoolWorktree(existingPool, worktreeRecord, prInfo, prData);
           } catch (err) {
-            // Give the row back as it was before the claim: another process
-            // that held it may still be reading the folder, and this tracker
-            // cannot see it. If that process is dead, startup reclaims the row.
+            // Put the row back as it was before the claim. A row that was in_use
+            // with no recorded holder stays in_use: an older version may still be
+            // reading the folder. A row left behind by a dead process goes back
+            // to it, and startup reclaims it.
             try {
               const undone = await this._poolRepo.undoClaim(existingPool.id, existingPool.claim);
               if (undone) {
@@ -623,6 +633,20 @@ class WorktreePoolLifecycle {
   }
 
   /**
+   * Free a worktree the server has just prepared unless a browser tab or an
+   * analysis starts using it within the grace period. Without this, closing
+   * the tab during setup would leave the worktree in_use until the server exits.
+   *
+   * Only for setup done by a server. A terminal headless run releases its own
+   * worktree, and a timer could free it mid-run.
+   *
+   * @param {string} worktreeId - Pool worktree ID
+   */
+  releaseIfUnused(worktreeId) {
+    this._usageTracker.startGraceIfIdle(worktreeId);
+  }
+
+  /**
    * Return the set of active analysis IDs for a worktree.
    *
    * @param {string} worktreeId - Pool worktree ID
@@ -633,26 +657,28 @@ class WorktreePoolLifecycle {
   }
 
   /**
-   * Decide at startup whether the process recorded as holding a pool row is
-   * gone. Used only by resetAndRehydrate; there is no runtime liveness check.
+   * Decide whether another live process holds a pool row. Used at startup
+   * (resetAndRehydrate leaves such rows alone) and when claiming the row a PR
+   * already has (acquireForPR refuses).
    *
-   * Dead when: no holder recorded (legacy rows); the holder is this pid (a
-   * process that has just started holds nothing, so its own pid on a row
-   * means the pid was reused); the claim time is missing, unparseable or
-   * before the OS booted; or the holder process no longer exists. Uncertain
-   * liveness answers count as alive.
+   * False when: no holder recorded (legacy rows); the holder is this pid (at
+   * startup it means the pid was reused, since a process that has just started
+   * holds nothing; later it is this process's own row); the claim time is
+   * missing, unparseable or before the OS booted; or the holder process no
+   * longer exists. Uncertain liveness answers count as alive, and so does a
+   * pid that another program has reused since the claim.
    *
    * @param {{holder_pid: number|null, holder_claimed_at: string|null}} row
    * @param {number} bootTimeMs - OS boot time (ms since epoch)
    * @returns {boolean}
    * @private
    */
-  _isHolderDeadAtStartup(row, bootTimeMs) {
-    if (row.holder_pid == null) return true;
-    if (row.holder_pid === this._pid) return true;
+  _isHeldByLivePeer(row, bootTimeMs) {
+    if (row.holder_pid == null) return false;
+    if (row.holder_pid === this._pid) return false;
     const claimedAtMs = row.holder_claimed_at ? Date.parse(row.holder_claimed_at) : NaN;
-    if (Number.isNaN(claimedAtMs) || claimedAtMs < bootTimeMs) return true;
-    return !this._isProcessAlive(row.holder_pid);
+    if (Number.isNaN(claimedAtMs) || claimedAtMs < bootTimeMs) return false;
+    return this._isProcessAlive(row.holder_pid);
   }
 
   /**
@@ -682,7 +708,7 @@ class WorktreePoolLifecycle {
     const bootTimeMs = this._getBootTimeMs();
     const preserved = await this._poolRepo.resetStaleAndPreserve(
       this._pid,
-      (row) => this._isHolderDeadAtStartup(row, bootTimeMs)
+      (row) => !this._isHeldByLivePeer(row, bootTimeMs)
     );
     if (preserved.length > 0) {
       logger.info(`Pool startup: preserved ${preserved.length} active worktree(s)`);

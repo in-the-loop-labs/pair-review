@@ -27,10 +27,9 @@ PR**. Plus two same-process races found in review that also end with two PRs in
 one directory (see "Acquire-time races").
 
 **Out of scope (do not change):**
-- Two processes reviewing the **same PR** sharing one pool worktree. `claimByPR`
-  keeps sharing it and moves the holder to the newest claimer. The first one to
-  finish can still free it under the other. This is not a regression (`main`
-  frees unconditionally) and is tracked as a separate follow-up.
+- Two processes reviewing the **same PR** sharing one pool worktree. #632 left
+  that as it was; #633 then made `claimByPR` refuse the second live process. The
+  sections below describe the code with #633 applied.
 - The setup and `/pr` fast paths that hand an `in_use` row to the browser.
 - User-initiated deletes (`releaseForDeletion`, `destroyPoolWorktree`, the
   worktree routes): keep `main`'s behaviour; no peer refusals, no new 409s.
@@ -60,7 +59,7 @@ otherwise). The repository never reads `process.pid`.
 | `reserveSlot(id, repo, size, holderPid)` | Insert `creating` row with holder. |
 | `finalizeReservation(id, path, pr, holderPid)` | Also require `holder_pid = holderPid`; return boolean. |
 | `claimAvailable(repo, holderPid)` | `switching` + holder = self. |
-| `claimByPR(pr, repo, holderPid)` | Holder = self. If the row was held by a different pid, return that pid as `previousHolderPid` so the lifecycle can log it. |
+| `claimByPR(pr, repo, holderPid, isHeldByLivePeer)` | If the row is `in_use` and `isHeldByLivePeer(row)`, throw an error naming the holder's pid, before any write (#633). Otherwise holder = self; if the row was held by a different pid (a dead process), return that pid as `previousHolderPid` so the lifecycle can log it. An `in_use` row with no recorded holder is taken. |
 | `create({..., prNumber, holderPid})` | `in_use` insert stamps holder; `available` insert has none. |
 | `reclaimAvailableForPR(id, pr, holderPid)` (new) | Atomic `UPDATE … WHERE id = ? AND status = 'available' AND current_pr_number = ?`; holder = self; boolean. |
 | `markInUse(id, pr, holderPid, fromStatus)` | **Conditional.** `fromStatus = 'switching'`: require `status = 'switching' AND holder_pid = holderPid`. `fromStatus = 'in_use'` (refresh): require `status = 'in_use' AND current_pr_number = pr AND holder_pid = holderPid`. Return boolean. |
@@ -72,13 +71,14 @@ otherwise). The repository never reads `process.pid`.
 
 ### Lifecycle (`WorktreePoolLifecycle`)
 - New `_deps`: `pid` (default `process.pid`), `isProcessAlive`, `getBootTimeMs`.
-- `_isHolderDeadAtStartup(row, bootTimeMs)`: dead if `holder_pid` is NULL; or
-  equals this pid (a just-started process holds nothing, so its pid on a row
-  means a reused pid); or `holder_claimed_at` is missing, unparseable or before
-  boot; else `!isProcessAlive(holder_pid)`. Used **only** at startup; there is
-  no runtime liveness check in this change.
+- `_isHeldByLivePeer(row, bootTimeMs)`: false if `holder_pid` is NULL; or equals
+  this pid (at startup a reused pid, since a just-started process holds nothing;
+  later this process's own row); or `holder_claimed_at` is missing, unparseable
+  or before boot; else `isProcessAlive(holder_pid)`. Startup passes its negation
+  as `isHolderDead`; `acquireForPR` passes it to `claimByPR` (#633).
 - All claims pass `this._pid`. `claimByPR` logs at info when
-  `previousHolderPid` is set: "taking over pool worktree X from pid N (same PR)".
+  `previousHolderPid` is set: "Taking over pool worktree X, left behind by pid N
+  (same PR)".
 - `release()`: delete (no production caller).
 - `releaseForDeletion`: clear tracker, then `forceMarkAvailable` (as `main`).
 - `releaseAfterHeadless`: clear tracker, then `markAvailable(id, self)`;
@@ -89,6 +89,11 @@ otherwise). The repository never reads `process.pid`.
 - `reclaimForPR(id, pr)` (new): calls `reclaimAvailableForPR`; `src/routes/setup.js`
   uses it instead of `poolRepo.markInUse`, and falls through to normal setup
   when it returns false.
+- `releaseIfUnused(id)` (new, #633): starts the grace period if no session or
+  analysis is using the worktree. Called after each successful server-side setup:
+  the fresh and restore paths of `setupPRReview`, and the reclaim path of
+  `src/routes/setup.js`. Not part of `setReviewOwner`, because terminal headless
+  runs call that too and the timer could free their worktree mid-run.
 
 ### Acquire-time races (same process, end with two PRs in one directory)
 1. **Grace timer fires mid-acquire.** A pending grace timer for a row this
@@ -106,9 +111,9 @@ otherwise). The repository never reads `process.pid`.
    holds it. Then, if `!this._usageTracker.isInUse(id)`, call
    `markAvailable(id, self)`, which frees it only if it is back with this
    process (best effort, log failures); rethrow.
-   A row taken from a peer goes back to that peer: it may still be serving the
-   PR and this tracker cannot see it. If the peer is actually dead, the next
-   startup reclaims the row.
+   A row with no recorded holder stays `in_use`: an older version may still be
+   serving the PR. A row left behind by a dead process goes back to it, and the
+   next startup reclaims the row.
 
 ## Tests (same change)
 - `tests/unit/process-liveness.test.js`: invalid pid, success, ESRCH, EPERM,
@@ -138,6 +143,10 @@ otherwise). The repository never reads `process.pid`.
   during a held refresh → row not freed); `markInUse` returning false makes
   `acquireForPR` throw; refresh throws → row freed when not in use, kept when
   the tracker has a session.
+- Grace period after setup (#633): nobody connects → the row is freed and another
+  process can claim it; a tab or an analysis within the period keeps it;
+  acquiring and setting the review owner alone starts no timer. Each of the three
+  call sites has a test that fails without its call.
 - `tests/integration/setup-routes.test.js`: reclaim race — spy on
   `reclaimForPR`, assert it was called with `('pool-abc', 42)` and resolved
   `false`, and the peer's row is unchanged.
@@ -161,4 +170,11 @@ or using for a different PR."
   `main.js` and `server.js`); the own-pid rule depends on it. Say so in its JSDoc.
 - Between `acquireForPR` and `setReviewOwner` the row is `in_use` with a NULL
   review; only the live-holder check protects it from a peer's startup.
-- `claimByPR` still takes a same-PR row from a live peer (out of scope; logged).
+- A server that claimed a row holds it while it has a browser tab on the PR or an
+  analysis running, plus the 30 s grace period, so `claimByPR` refuses other
+  processes for that long even when no analysis is running (#633). A tab opened
+  on a row another process claimed first does not extend that process's claim.
+- A tab can close, or a handed-off `--headless` run can stop, before server-side
+  setup finishes. No session ever ends then, so nothing would start the grace
+  period and the row would stay refused until the server exits. Setup therefore
+  calls `releaseIfUnused` (see Lifecycle).
