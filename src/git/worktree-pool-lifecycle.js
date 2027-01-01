@@ -278,7 +278,8 @@ class WorktreePoolLifecycle {
    * @returns {Promise<{ worktreePath: string, worktreeId: string }>}
    */
   async _switchPoolWorktree(poolEntry, worktreeRecord, prInfo, prData, options) {
-    // Note: poolEntry was already atomically marked 'switching' by claimAvailable()
+    // Note: claimAvailable() already marked the row 'switching' and detached the
+    // folder from its old PR, so opening that PR now cannot find this folder.
     try {
       const git = this._simpleGit(poolEntry.path);
       const worktreeManager = new this._GitWorktreeManager(this.db);

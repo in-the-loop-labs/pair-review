@@ -2861,6 +2861,9 @@ const NEXT_DETACHED_PR_NUMBER = '(SELECT MIN(0, MIN(pr_number)) - 1 FROM worktre
  * PR never find it, and cleanupStaleWorktrees removes the folder by age like any
  * other. When two pool folders are created for one PR at once, the first one's
  * record is detached too, but stale cleanup skips it, as it does every pool folder.
+ * A pool folder's record is also detached while the folder switches PRs, and after
+ * a switch that failed. If the old PR has another pool folder, that folder's record
+ * gets the PR (see WorktreePoolRepository.claimAvailable).
  */
 class WorktreeRepository {
   /**
@@ -3371,7 +3374,8 @@ class WorktreePoolRepository {
 
   /**
    * Roll back a failed PR switch: return a `switching` row held by holderPid
-   * to `available`. Clears review ownership and the holder.
+   * to `available`. Clears review ownership and the holder. The row keeps no PR
+   * (see claimAvailable).
    *
    * @param {string} id - Pool worktree ID
    * @param {number} holderPid - Process that must hold the row
@@ -3463,6 +3467,18 @@ class WorktreePoolRepository {
    */
   async isPoolWorktree(id) {
     const row = await queryOne(this.db, `SELECT id FROM worktree_pool WHERE id = ?`, [id]);
+    return !!row;
+  }
+
+  /**
+   * Check if a folder belongs to the pool. Ignores case, because on a
+   * case-insensitive disk two spellings of a path are one folder. A slot still
+   * being created has no folder path yet, so it never matches.
+   * @param {string} worktreePath - Absolute path to the folder
+   * @returns {Promise<boolean>}
+   */
+  async isPoolPath(worktreePath) {
+    const row = await queryOne(this.db, `SELECT id FROM worktree_pool WHERE path = ? COLLATE NOCASE`, [worktreePath]);
     return !!row;
   }
 
@@ -3646,9 +3662,25 @@ class WorktreePoolRepository {
    * Marks the claimed entry as 'switching', held by holderPid, so no other
    * caller can grab it.
    *
+   * In the same transaction the folder stops being its old PR's: the pool row
+   * loses its PR and the worktrees record is detached (see WorktreeRepository).
+   * This must happen here, not when the switch ends (switchPR): the claimant
+   * changes the folder's files in between, and if the old PR is opened again
+   * then, lookups by PR would hand it this folder.
+   *
+   * The old PR can have a second pool folder, if two were created for it at once.
+   * That folder's record is detached, so it gets the PR here. Otherwise no record
+   * would have the PR: claimByPR would still find the second folder, but lookups
+   * by PR would not.
+   *
+   * A switch that fails does not give the folder back to the old PR, because its
+   * files may have changed already. The folder is then available with no PR, and
+   * any PR, the old one included, can take it with a normal switch.
+   *
    * @param {string} repository - Repository in "owner/repo" format
    * @param {number} holderPid - Process claiming the row
-   * @returns {Promise<Object|null>} Claimed pool entry or null if none available
+   * @returns {Promise<Object|null>} The pool entry as it was before the claim, or
+   *   null if none available
    */
   async claimAvailable(repository, holderPid) {
     assertHolderPid(holderPid, 'claimAvailable');
@@ -3663,8 +3695,25 @@ class WorktreePoolRepository {
       if (entry) {
         const now = new Date().toISOString();
         this.db.prepare(
-          `UPDATE worktree_pool SET status = 'switching', holder_pid = ?, holder_claimed_at = ? WHERE id = ?`
+          `UPDATE worktree_pool SET status = 'switching', current_pr_number = NULL, holder_pid = ?, holder_claimed_at = ? WHERE id = ?`
         ).run(holderPid, now, entry.id);
+        this.db.prepare(
+          `UPDATE worktrees SET pr_number = ${NEXT_DETACHED_PR_NUMBER} WHERE id = ?`
+        ).run(entry.id);
+        if (entry.current_pr_number != null) {
+          this.db.prepare(`
+            UPDATE worktrees SET pr_number = @prNumber
+            WHERE id = (
+              SELECT id FROM worktree_pool
+              WHERE current_pr_number = @prNumber AND repository = @repository COLLATE NOCASE
+                AND status IN ('in_use', 'available')
+              ORDER BY status = 'in_use' DESC
+              LIMIT 1
+            ) AND NOT EXISTS (
+              SELECT 1 FROM worktrees WHERE pr_number = @prNumber AND repository = @repository COLLATE NOCASE
+            )
+          `).run({ prNumber: entry.current_pr_number, repository });
+        }
       }
       return entry || null;
     });

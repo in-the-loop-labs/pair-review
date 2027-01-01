@@ -153,7 +153,7 @@ describe('pool worktrees across two processes sharing one database', () => {
       expect(row.holder_pid).toBe(PID_A);
     });
 
-    it('switching: B leaves the row switching and cannot claim it, even for the PR the row still carries', async () => {
+    it('switching: B leaves the row switching and cannot claim it, even for the PR it had before', async () => {
       seedAvailablePoolWorktree('pool-1', 7);
       const a = makeProcess(PID_A);
       await a.lifecycle.resetAndRehydrate();
@@ -164,13 +164,13 @@ describe('pool worktrees across two processes sharing one database', () => {
 
       expect(poolRow('pool-1').status).toBe('switching');
       expect(poolRow('pool-1').holder_pid).toBe(PID_A);
-      expect(poolRow('pool-1').current_pr_number).toBe(7);
+      expect(poolRow('pool-1').current_pr_number).toBeNull();
       const before = poolRows();
 
       const b = makeProcess(PID_B);
       await expect(b.lifecycle.resetAndRehydrate()).resolves.toEqual([]);
       expect(poolRows()).toEqual(before);
-      // PR 7 is what the row still carries: claimByPR's status filter must refuse it
+      // PR 7 had the folder until A claimed it
       await expectBCannotClaim(b, [7, 2]);
 
       fetch.release({ remote: 'origin', checkoutTarget: 'head-sha' });
