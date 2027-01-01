@@ -195,6 +195,7 @@ router.post('/api/setup/pr/:owner/:repo/:number', async (req, res) => {
               const reviewRepo = new ReviewRepository(db);
               const { review } = await reviewRepo.getOrCreate({ prNumber, repository });
               await poolLifecycle.poolRepo.setCurrentReviewId(poolEntry.id, review.id);
+              poolLifecycle.releaseIfUnused(poolEntry.id);
               return res.json({ existing: true, reviewUrl: `/pr/${owner}/${repo}/${prNumber}` });
             }
             logger.info(`Pool worktree ${worktree.id} was claimed by another process before it could be reclaimed for ${repository} #${prNumber}, re-running setup to reacquire`);

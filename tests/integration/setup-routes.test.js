@@ -140,7 +140,8 @@ describe('POST /api/setup/pr/:owner/:repo/:number', () => {
     seedWorktree(db, { id: 'pool-abc' });
     seedPoolEntry(db, { id: 'pool-abc', status: 'available', prNumber: 42 });
 
-    const app = createApp(db, undefined, { withPool: true });
+    const poolLifecycle = new WorktreePoolLifecycle(db, {}, { pid: SELF_PID });
+    const app = createApp(db, undefined, { withPool: true, poolLifecycle });
     server = await listenOnLoopback(app);
     const res = await request(server).post('/api/setup/pr/owner/repo/42');
 
@@ -152,6 +153,9 @@ describe('POST /api/setup/pr/:owner/:repo/:number', () => {
     expect(poolEntry.status).toBe('in_use');
     expect(poolEntry.current_review_id).toBeTruthy();
     expect(poolEntry.holder_pid).toBe(SELF_PID);
+    // A grace timer is pending, so the row is freed if no tab connects
+    expect(poolLifecycle._usageTracker.isInUse('pool-abc')).toBe(true);
+    poolLifecycle._usageTracker.reset();
   });
 
   it('falls through to setup when a peer claims the row between the read and the reclaim', async () => {

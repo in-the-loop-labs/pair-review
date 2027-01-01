@@ -3,7 +3,7 @@
 
 const logger = require('../utils/logger');
 
-const GRACE_PERIOD_MS = 30_000; // 30 seconds after last WS disconnect
+const GRACE_PERIOD_MS = 30_000; // how long an unused worktree is kept
 
 /**
  * In-memory tracker that determines whether a pool worktree is "in use".
@@ -11,7 +11,8 @@ const GRACE_PERIOD_MS = 30_000; // 30 seconds after last WS disconnect
  * A pool worktree is considered in-use when any of:
  * - At least one WebSocket session is subscribed to its review topic
  * - An AI analysis is running against it
- * - The grace period after the last session disconnect hasn't expired
+ * - A grace period is running: after the last session or analysis ends, after
+ *   startup keeps a worktree, or after the server has prepared one
  *
  * When a worktree becomes idle (all of the above are false), the `onIdle`
  * callback fires so the pool manager can mark it available.
@@ -138,6 +139,16 @@ class WorktreePoolUsageTracker {
    */
   getActiveAnalyses(worktreeId) {
     return new Set(this._analyses.get(worktreeId) || []);
+  }
+
+  /**
+   * Start the grace period for a worktree that nothing is using. Does nothing
+   * if it has a session or an analysis, or if a grace timer is already running.
+   *
+   * @param {string} worktreeId - Pool worktree ID
+   */
+  startGraceIfIdle(worktreeId) {
+    this._checkIdle(worktreeId);
   }
 
   /**

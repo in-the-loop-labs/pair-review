@@ -89,6 +89,11 @@ otherwise). The repository never reads `process.pid`.
 - `reclaimForPR(id, pr)` (new): calls `reclaimAvailableForPR`; `src/routes/setup.js`
   uses it instead of `poolRepo.markInUse`, and falls through to normal setup
   when it returns false.
+- `releaseIfUnused(id)` (new, #633): starts the grace period if no session or
+  analysis is using the worktree. Called after each successful server-side setup:
+  the fresh and restore paths of `setupPRReview`, and the reclaim path of
+  `src/routes/setup.js`. Not part of `setReviewOwner`, because terminal headless
+  runs call that too and the timer could free their worktree mid-run.
 
 ### Acquire-time races (same process, end with two PRs in one directory)
 1. **Grace timer fires mid-acquire.** A pending grace timer for a row this
@@ -138,6 +143,10 @@ otherwise). The repository never reads `process.pid`.
   during a held refresh → row not freed); `markInUse` returning false makes
   `acquireForPR` throw; refresh throws → row freed when not in use, kept when
   the tracker has a session.
+- Grace period after setup (#633): nobody connects → the row is freed and another
+  process can claim it; a tab or an analysis within the period keeps it;
+  acquiring and setting the review owner alone starts no timer. Each of the three
+  call sites has a test that fails without its call.
 - `tests/integration/setup-routes.test.js`: reclaim race — spy on
   `reclaimForPR`, assert it was called with `('pool-abc', 42)` and resolved
   `false`, and the peer's row is unchanged.
@@ -161,6 +170,11 @@ or using for a different PR."
   `main.js` and `server.js`); the own-pid rule depends on it. Say so in its JSDoc.
 - Between `acquireForPR` and `setReviewOwner` the row is `in_use` with a NULL
   review; only the live-holder check protects it from a peer's startup.
-- A server holds a row while the PR's browser tab is open, plus the 30 s grace
-  period, so `claimByPR` refuses other processes for that long even when no
-  analysis is running (#633).
+- A server that claimed a row holds it while it has a browser tab on the PR or an
+  analysis running, plus the 30 s grace period, so `claimByPR` refuses other
+  processes for that long even when no analysis is running (#633). A tab opened
+  on a row another process claimed first does not extend that process's claim.
+- A tab can close, or a handed-off `--headless` run can stop, before server-side
+  setup finishes. No session ever ends then, so nothing would start the grace
+  period and the row would stay refused until the server exits. Setup therefore
+  calls `releaseIfUnused` (see Lifecycle).

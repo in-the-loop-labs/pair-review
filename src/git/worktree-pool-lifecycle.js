@@ -633,6 +633,20 @@ class WorktreePoolLifecycle {
   }
 
   /**
+   * Free a worktree the server has just prepared unless a browser tab or an
+   * analysis starts using it within the grace period. Without this, closing
+   * the tab during setup would leave the worktree in_use until the server exits.
+   *
+   * Only for setup done by a server. A terminal headless run releases its own
+   * worktree, and a timer could free it mid-run.
+   *
+   * @param {string} worktreeId - Pool worktree ID
+   */
+  releaseIfUnused(worktreeId) {
+    this._usageTracker.startGraceIfIdle(worktreeId);
+  }
+
+  /**
    * Return the set of active analysis IDs for a worktree.
    *
    * @param {string} worktreeId - Pool worktree ID
