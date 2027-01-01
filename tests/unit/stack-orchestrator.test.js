@@ -517,6 +517,26 @@ describe('executeStackAnalysis', () => {
     expect(capturedAnalysisIds.get(10)).toBeTruthy();
   });
 
+  it('keeps a failed level failed when the run completes', async () => {
+    const deps = createMockDeps({
+      Analyzer: vi.fn().mockImplementation(function () {
+        this.analyzeLevel1 = vi.fn().mockImplementation(async () => {
+          const [status] = sharedModule.activeAnalyses.values();
+          status.levels[1] = { status: 'failed', progress: 'Level 1 failed' };
+          return { suggestions: [] };
+        });
+      }),
+    });
+    const params = createDefaultParams(deps, { prNumbers: [10] });
+    initActiveState(params.stackAnalysisId, params.prNumbers);
+
+    await executeStackAnalysis(params);
+
+    const [status] = sharedModule.activeAnalyses.values();
+    expect(status.status).toBe('completed');
+    expect(status.levels[1].status).toBe('failed');
+  });
+
   it('preserves cancelled status from launcher instead of collapsing to failed', async () => {
     const deps = createMockDeps();
     // Make the analyzer throw a cancellation error

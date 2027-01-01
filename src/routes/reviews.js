@@ -22,6 +22,7 @@ const { GitWorktreeManager } = require('../git/worktree');
 const { normalizeRepository, normalizeRepoPath } = require('../utils/paths');
 const { resolveFormat, formatAdoptedComment: formatComment } = require('../utils/comment-formatter');
 const { safeParseJson } = require('../utils/safe-parse-json');
+const { isIncomplete } = require('../utils/level-outcomes');
 const { getPRFileContentSpecs } = require('../utils/pr-file-blob-cache');
 const validateReviewId = require('./middleware/validate-review-id');
 const { reviewScope, scopeIncludes, includesBranch } = require('../local-scope');
@@ -402,6 +403,20 @@ router.delete('/api/reviews/:reviewId/comments', validateReviewId, async (req, r
 // ==========================================================================
 
 /**
+ * What the page says about a run when it has no findings to show. Only a run
+ * that completed without a failed level or reviewer can say that it found no
+ * issues.
+ * @param {Object} run - Analysis run record
+ * @returns {'complete'|'incomplete'|'failed'|'unknown'} 'unknown' for a run
+ *   that is still going or was canceled
+ */
+function getAnalysisState(run) {
+  if (run.status === 'failed') return 'failed';
+  if (run.status !== 'completed') return 'unknown';
+  return isIncomplete(safeParseJson(run.level_outcomes)) ? 'incomplete' : 'complete';
+}
+
+/**
  * GET /api/reviews/:reviewId/suggestions/check
  * Check whether AI suggestions exist for a review and return summary stats.
  * Query params:
@@ -457,9 +472,14 @@ router.get('/api/reviews/:reviewId/suggestions/check', validateReviewId, async (
       }
     }
 
+    const analysisState = selectedRun
+      ? getAnalysisState(selectedRun)
+      : (hasSuggestions ? 'complete' : 'unknown');
+
     res.json({
       hasSuggestions: hasSuggestions,
       analysisHasRun: analysisHasRun,
+      analysisState: analysisState,
       summary: summary,
       stats: stats
     });

@@ -1352,6 +1352,36 @@ describe('AnalysisHistoryManager', () => {
     });
   });
 
+  describe('the run that a page opens on', () => {
+    const failed = { id: 'failed', status: 'failed', total_suggestions: 0 };
+    const canceled = { id: 'canceled', status: 'cancelled', total_suggestions: 0 };
+    const running = { id: 'running', status: 'running', total_suggestions: 0 };
+    const clean = { id: 'clean', status: 'completed', total_suggestions: 0 };
+    const reviewer = { id: 'reviewer', status: 'completed', total_suggestions: 2, parent_run_id: 'failed' };
+    const findings = { id: 'findings', status: 'completed', total_suggestions: 3 };
+    const older = { id: 'older', status: 'completed', total_suggestions: 1 };
+
+    it.each([
+      ['the earlier findings after a failed run', [failed, reviewer, clean, findings, older], 'findings', 'failed'],
+      ['the earlier findings after a canceled run', [canceled, findings], 'findings', null],
+      ['a failed run when no earlier one has findings', [failed, clean], 'failed', null],
+      ['a clean run', [clean, findings], 'clean', null],
+      ['a run that is still going', [running, findings], 'running', null]
+    ])('is %s', async (_name, runs, selected, marked) => {
+      const onSelectionChange = vi.fn();
+      const manager = new AnalysisHistoryManager({ reviewId: 1, mode: 'pr', onSelectionChange });
+      manager.init();
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ runs }) });
+
+      await manager.loadAnalysisRuns();
+
+      expect(manager.selectedRunId).toBe(selected);
+      expect(onSelectionChange.mock.calls.map(([id]) => id)).toEqual([selected]);
+      // The button is highlighted for a failed run that isn't shown
+      expect(manager.getNewRunId()).toBe(marked);
+    });
+  });
+
   describe('clearNewRunIndicator()', () => {
     it('should be called when user selects the new run', async () => {
       const manager = new AnalysisHistoryManager({
@@ -1715,6 +1745,14 @@ describe('AnalysisHistoryManager', () => {
       expect(html).not.toContain('L1');
       expect(html).not.toContain('L2');
       expect(html).not.toContain('L3');
+    });
+
+    it('renders an R slot for a council with a failed reviewer', () => {
+      const html = manager.renderLevelIndicators({
+        level_outcomes: { consolidation: 'success', reviewers: 'failed' }
+      });
+      expect(html).toMatch(/level-failed[^<]*R\u2717/);
+      expect(html).toContain('C\u2713');
     });
 
     it('prefers level_outcomes over legacy levels_config when both are present', () => {

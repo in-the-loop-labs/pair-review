@@ -206,7 +206,8 @@ class AnalysisHistoryManager {
    * Load analysis runs from the API (initial load only)
    *
    * This method is intended for initial page load. On first load it selects the
-   * latest run; on subsequent calls it preserves the current selection when that
+   * latest run, or the latest one with findings when the latest run failed or
+   * was canceled; on subsequent calls it preserves the current selection when that
    * run still exists. For refreshing after a new analysis completes, use
    * refresh(), which has logic to optionally preserve the user's current
    * selection while surfacing a new run indicator.
@@ -233,7 +234,11 @@ class AnalysisHistoryManager {
     const currentRun = this.selectedRunId
       ? this.runs.find(run => String(run.id) === String(this.selectedRunId))
       : null;
-    const runToSelect = currentRun || latestRun;
+    const runToSelect = currentRun || this._initialRun();
+    if (!currentRun && runToSelect !== latestRun && latestRun.status === 'failed') {
+      this.newRunId = latestRun.id;
+      this.showNewRunIndicator();
+    }
     const shouldTriggerCallback = String(this.selectedRunId) !== String(runToSelect.id);
     await this.selectRun(runToSelect.id, shouldTriggerCallback);
 
@@ -242,6 +247,21 @@ class AnalysisHistoryManager {
 
     this.show();
     return this.runs;
+  }
+
+  /**
+   * The run that a page opens on. A failed or canceled run has nothing to show,
+   * so the findings of an earlier one stay in view, as they do on a page that is
+   * open when a run fails.
+   * @returns {Object} The latest run when no earlier one has findings
+   * @private
+   */
+  _initialRun() {
+    const latestRun = this.runs[0];
+    if (latestRun.status !== 'failed' && latestRun.status !== 'cancelled') return latestRun;
+    return this.runs.find(run =>
+      run.status === 'completed' && run.total_suggestions > 0 && !run.parent_run_id
+    ) || latestRun;
   }
 
   /**
@@ -883,7 +903,7 @@ class AnalysisHistoryManager {
   }
 
   /**
-   * Render level indicators (L1/L2/L3/C) with tri-state outcomes
+   * Render level indicators (L1/L2/L3/R/C) with tri-state outcomes
    * (success / failed / skipped).
    *
    * Prefers persisted `level_outcomes` when available. Falls back to
@@ -907,6 +927,7 @@ class AnalysisHistoryManager {
       addSlot('L1', outcomes.level1);
       addSlot('L2', outcomes.level2);
       addSlot('L3', outcomes.level3);
+      addSlot('R', outcomes.reviewers); // council reviewers, when one failed
       addSlot('C', outcomes.consolidation);
     } else if (config) {
       // Legacy fallback: derive from config only. No failure state, no C slot.

@@ -51,7 +51,7 @@ class AIPanel {
         this.selectedSegment = 'ai'; // Default to AI segment until PR loads
         this.currentIndex = -1; // Current navigation index
         this.currentPRKey = null; // PR-specific key for localStorage
-        this.analysisState = 'unknown'; // 'unknown' | 'loading' | 'complete' | 'none'
+        this.analysisState = 'unknown'; // 'unknown' | 'loading' | 'complete' | 'incomplete' | 'failed' | 'none'
 
         // Track selected item by stable identifier for restoration
         this.selectedItemKey = null; // Format: "file:lineNumber:itemType:identity"
@@ -792,7 +792,7 @@ class AIPanel {
 
     /**
      * Set the analysis state for empty state display
-     * @param {string} state - 'unknown' | 'loading' | 'complete' | 'none'
+     * @param {string} state - 'unknown' | 'loading' | 'complete' | 'incomplete' | 'failed' | 'none'
      */
     setAnalysisState(state) {
         this.analysisState = state;
@@ -1204,12 +1204,25 @@ class AIPanel {
                             <p>Analyzing PR...</p>
                         </div>
                     `;
+                } else if (this.analysisState === 'incomplete') {
+                    // A level or a council reviewer failed: not a clean review
+                    emptyContent = `
+                        <div class="empty-state-icon empty-state-icon--amber">${this.getEmptyStateIcon('sparkle')}</div>
+                        <div class="empty-state-title">Part of the analysis failed</div>
+                        <div class="empty-state-description">The rest found no issues. Click <strong>Analyze</strong> to try again.</div>
+                    `;
                 } else if (this.analysisState === 'complete') {
                     // Analysis ran, but no issues found
                     emptyContent = `
                         <div class="empty-state-icon empty-state-icon--success">${this.getEmptyStateIcon('check')}</div>
                         <div class="empty-state-title">No issues found</div>
                         <div class="empty-state-description">AI analysis complete</div>
+                    `;
+                } else if (this.analysisState === 'failed') {
+                    emptyContent = `
+                        <div class="empty-state-icon empty-state-icon--amber">${this.getEmptyStateIcon('sparkle')}</div>
+                        <div class="empty-state-title">Analysis failed</div>
+                        <div class="empty-state-description">Click <strong>Analyze</strong> to try again</div>
                     `;
                 } else {
                     // 'unknown' or 'none' state - analysis hasn't been run yet
@@ -1238,7 +1251,7 @@ class AIPanel {
                         <div class="empty-state-description">Add comments in the diff view.</div>
                     `;
                 } else {
-                    // Analysis not run yet ('unknown' or 'none')
+                    // No complete analysis ('unknown', 'none', 'incomplete' or 'failed')
                     emptyContent = `
                         <div class="empty-state-icon empty-state-icon--amber">${this.getEmptyStateIcon('sparkle')}</div>
                         <div class="empty-state-title">No items yet</div>

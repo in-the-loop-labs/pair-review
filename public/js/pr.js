@@ -6499,7 +6499,7 @@ class PRManager {
       const filterRunId = runId !== undefined ? runId : this.selectedRunId;
 
       // First, check if analysis has been run for this PR and get summary for the selected run
-      let analysisHasRun = false;
+      let analysisState = 'unknown';
       try {
         const id = this.currentPR.id;
         let checkUrl = `/api/reviews/${id}/suggestions/check`;
@@ -6509,7 +6509,7 @@ class PRManager {
         const checkResponse = await fetch(checkUrl);
         if (checkResponse.ok) {
           const checkData = await checkResponse.json();
-          analysisHasRun = checkData.analysisHasRun;
+          analysisState = checkData.analysisState;
 
           // Store summary data in the AI panel for the AI Summary modal
           if (window.aiPanel?.setSummaryData) {
@@ -6526,7 +6526,7 @@ class PRManager {
       // Set the analysis state on the AI panel BEFORE loading suggestions
       // This ensures the correct empty state is shown
       if (window.aiPanel?.setAnalysisState) {
-        window.aiPanel.setAnalysisState(analysisHasRun ? 'complete' : 'unknown');
+        window.aiPanel.setAnalysisState(analysisState);
       }
 
       let url = `/api/reviews/${this.currentPR.id}/suggestions?levels=${filterLevel}`;

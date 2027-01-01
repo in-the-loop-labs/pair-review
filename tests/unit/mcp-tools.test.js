@@ -258,6 +258,20 @@ describe('MCP tools via in-memory client', () => {
       expect(content.runs[0].completed_at).toBeDefined();
     });
 
+    it('should mark a run with a failed level as incomplete', async () => {
+      const incomplete = async () => {
+        const result = await client.callTool({
+          name: 'get_ai_analysis_runs',
+          arguments: { repo: 'test/repo', prNumber: 1 },
+        });
+        return JSON.parse(result.content[0].text).runs[0].incomplete;
+      };
+      expect(await incomplete()).toBe(false);
+
+      await new AnalysisRunRepository(db).update('run-001', { levelOutcomes: { level1: 'failed', level2: 'success' } });
+      expect(await incomplete()).toBe(true);
+    });
+
     it('should return empty runs for review with no analysis', async () => {
       const reviewRepo = new ReviewRepository(db);
       await reviewRepo.createReview({ prNumber: 99, repository: 'empty/repo' });
@@ -1081,14 +1095,15 @@ describe('start_analysis tool', () => {
       repository: 'skip-repo',
     });
 
-    // Mock analyzeLevel1 to return a result with level2Result indicating levels 1+2 completed
-    analyzeLevel1Spy.mockResolvedValue({
-      runId: 'mock-run-id',
-      suggestions: [{ type: 'bug', title: 'Test bug', file: 'test.js', line_start: 1 }],
-      summary: 'Found 1 issue',
-      level2Result: {
-        suggestions: [{ type: 'improvement', title: 'Improvement', file: 'test.js', line_start: 5 }],
-      },
+    // Like the real analyzer, report levels 1 and 2 as they finish
+    analyzeLevel1Spy.mockImplementation(async (_reviewId, _path, _metadata, onProgress) => {
+      onProgress({ level: 1, status: 'completed', progress: 'Level 1 complete' });
+      onProgress({ level: 2, status: 'completed', progress: 'Level 2 complete' });
+      return {
+        runId: 'mock-run-id',
+        suggestions: [{ type: 'bug', title: 'Test bug', file: 'test.js', line_start: 1 }],
+        summary: 'Found 1 issue',
+      };
     });
 
     const result = await client.callTool({
@@ -1115,6 +1130,29 @@ describe('start_analysis tool', () => {
     expect(status.levels[3].status).toBe('skipped');
     // Level 4 (orchestration) should be completed
     expect(status.levels[4].status).toBe('completed');
+  });
+
+  it('should keep a failed level failed when the run completes', async () => {
+    await new ReviewRepository(db).upsertLocalReview({
+      localPath: '/tmp/partial-repo',
+      localHeadSha: 'partial123',
+      repository: 'partial-repo',
+    });
+    analyzeLevel1Spy.mockImplementation(async (_reviewId, _path, _metadata, onProgress) => {
+      onProgress({ level: 1, status: 'failed', progress: 'Level 1 failed' });
+      onProgress({ level: 2, status: 'completed', progress: 'Level 2 complete' });
+      return { runId: 'mock-run-id', suggestions: [], summary: '' };
+    });
+
+    const result = await client.callTool({
+      name: 'start_analysis',
+      arguments: { path: '/tmp/partial-repo', headSha: 'partial123', skipLevel3: true },
+    });
+    const { analysisId } = JSON.parse(result.content[0].text);
+
+    await vi.waitFor(() => expect(activeAnalyses.get(analysisId).status).toBe('completed'));
+    expect(activeAnalyses.get(analysisId).levels[1].status).toBe('failed');
+    expect(activeAnalyses.get(analysisId).levels[2].status).toBe('completed');
   });
 
   it('should mark uncompleted levels as failed when analysis fails immediately', async () => {

@@ -2112,13 +2112,6 @@ router.post('/api/pr/:owner/:repo/:number/analyses', async (req, res) => {
           return;
         }
 
-        for (let i = 1; i <= completionInfo.completedLevel; i++) {
-          currentStatus.levels[i] = {
-            status: 'completed',
-            progress: `Level ${i} complete`
-          };
-        }
-
         // Derive the terminal consolidation (level 4) state from the
         // authoritative result — the run finishing does not mean the
         // consolidation step succeeded, and some council paths never emit a

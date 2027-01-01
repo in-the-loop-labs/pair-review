@@ -247,6 +247,20 @@ describe('buildHeadlessJson', () => {
    * (and every council voice). Without a top-level signal a machine consumer
    * cannot distinguish that from a real consolidated review (issue #557).
    */
+  it.each([
+    [{ level1: 'failed', level2: 'success' }, true],
+    [{ consolidation: 'success', reviewers: 'failed' }, true],
+    [{ level1: 'success', consolidation: 'failed' }, false],
+    [null, false]
+  ])('reports a run with outcomes %j as incomplete: %s', async (outcomes, incomplete) => {
+    seedRun(db, { id: 'outcomes-run', reviewId, overrides: { level_outcomes: outcomes && JSON.stringify(outcomes) } });
+
+    const doc = await buildHeadlessJson(db, 'outcomes-run', 'pr');
+
+    expect(doc.incomplete).toBe(incomplete);
+    expect(doc.ok).toBe(true);
+  });
+
   describe('consolidation outcome hoisting', () => {
     it('surfaces consolidation: "failed" at the top level while keeping ok: true', async () => {
       const failedRunId = 'consolidation-failed-run';
@@ -368,6 +382,18 @@ describe('emitHeadlessResult', () => {
 
     expect(output()).toContain('WARNING: consolidation failed');
     expect(output()).toContain('raw union of');
+  });
+
+  it('warns in the human-readable output when a level failed', async () => {
+    seedRun(db, {
+      id: 'emit-incomplete-run',
+      reviewId,
+      overrides: { level_outcomes: JSON.stringify({ level1: 'failed', level2: 'success', consolidation: 'success' }) }
+    });
+
+    await emitHeadlessResult(db, { runId: 'emit-incomplete-run', mode: 'pr', flags: {} });
+
+    expect(output()).toContain('WARNING: part of the AI analysis failed');
   });
 
   it('does not warn when consolidation succeeded', async () => {

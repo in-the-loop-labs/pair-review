@@ -23,6 +23,7 @@ const { GlobalSettingsService } = require('./settings/global-settings-service');
 const { redirectConsoleToStderr } = require('./mcp-stdio');
 const { getChangedFiles } = require('./routes/executable-analysis');
 const { safeParseJson } = require('./utils/safe-parse-json');
+const { isIncomplete } = require('./utils/level-outcomes');
 const { includesBranch, parseScopeArg, VALID_SCOPE_RANGES, EMPTY_SCOPE_MESSAGE } = require('./local-scope');
 const { storePRData, resolvePrHostBinding, registerRepositoryLocation, findRepositoryPath } = require('./setup/pr-setup');
 const { resolvePreflightBinding, setupHostParam, bindingRepositoryForHost } = require('./utils/host-resolution');
@@ -1712,7 +1713,7 @@ async function performHeadlessReview(args, config, db, flags, options, externalP
         githubClient
       });
       analysisSummary = analysisResult.summary;
-      console.log('AI analysis completed successfully');
+      console.log(isIncomplete(analysisResult.levelOutcomes) ? INCOMPLETE_WARNING : 'AI analysis completed successfully');
     } catch (analysisError) {
       console.error(`AI analysis failed: ${analysisError.message}`);
       console.error('Suggestions (if any) have been saved to the database.');
@@ -2447,6 +2448,8 @@ async function handleHeadlessAnalysis(prArgs, config, db, flags, poolLifecycle) 
   await emitHeadlessResult(db, { runId, mode, flags });
 }
 
+const INCOMPLETE_WARNING = 'WARNING: part of the AI analysis failed, so findings may be missing.';
+
 /**
  * Build the machine-readable JSON document for a completed headless run.
  *
@@ -2457,8 +2460,9 @@ async function handleHeadlessAnalysis(prArgs, config, db, flags, poolLifecycle) 
  * @param {Object} db - Database instance
  * @param {string} runId - Analysis run id
  * @param {'pr'|'local'} mode - Review mode (passthrough)
- * @returns {Promise<Object>} { ok, mode, consolidation, run, suggestions, count }
- *   where `consolidation` is 'success' | 'failed' | 'skipped' | null — see the
+ * @returns {Promise<Object>} { ok, mode, incomplete, consolidation, run, suggestions, count }
+ *   where `incomplete` is true when a level or a council reviewer failed, and
+ *   `consolidation` is 'success' | 'failed' | 'skipped' | null — see the
  *   inline comment on the field for what each value means for `suggestions`.
  */
 async function buildHeadlessJson(db, runId, mode) {
@@ -2479,6 +2483,9 @@ async function buildHeadlessJson(db, runId, mode) {
     // see buildHeadlessErrorJson for the failure shape.
     ok: true,
     mode,
+    // A level or a council reviewer failed, so an empty `suggestions` is not a
+    // clean review
+    incomplete: isIncomplete(run?.level_outcomes),
     // Hoisted out of `run.level_outcomes` because it materially changes what
     // `suggestions` contains. When consolidation throws, every analyzer path
     // falls back to storing the raw union of all levels (and, for a council, all
@@ -2537,7 +2544,8 @@ function buildHeadlessErrorJson({ mode, error }) {
  * suggestions is still success — operational errors propagate to main()'s catch.
  *
  * Both output modes flag a failed consolidation, which completes the run but
- * replaces the consolidated review with the raw union of every level/voice.
+ * replaces the consolidated review with the raw union of every level/voice, and
+ * a failed level or council reviewer, whose findings are missing.
  *
  * Exported for unit testing.
  *
@@ -2569,6 +2577,10 @@ async function emitHeadlessResult(db, { runId, mode, flags }) {
   }
   lines.push(`  Config type: ${run.config_type || 'standard'}`);
   lines.push(`  Status:      ${run.status || '(unknown)'}`);
+  if (doc.incomplete) {
+    lines.push('');
+    lines.push(`  ${INCOMPLETE_WARNING}`);
+  }
   // A failed consolidation still completes the run, so the status line alone
   // understates it — call out that the listing below is unconsolidated.
   if (doc.consolidation === 'failed') {
